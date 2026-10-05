@@ -1,0 +1,42 @@
+# NJT purchase agent config (starter).
+# Values marked TBC are defaults until NJT confirms. See docs/questions.md.
+
+llm:
+  provider: anthropic
+  model: claude-sonnet-5-5            # quality baseline; compare claude-haiku-4-5-20251001 once the eval exists
+  temperature: 0
+  max_tokens: 2000
+  # Fill from Anthropic's pricing page before M3 so cost reports are right.
+  input_cost_usd_per_mtok: null
+  output_cost_usd_per_mtok: null
+  usd_to_inr: null
+
+pricing:
+  sheet_dir: data/raw/pricing/        # first .xlsx found here
+  tolerance_pct: 5                    # TBC: NJT mentioned 5%, sometimes 10%
+  plausible_unit_price_inr: [3000, 150000]
+  price_shorthand_k_threshold: 1000   # a price below this in a price position is read as thousands, flagged price_scaled_k
+  target_basis_gst: excl              # TBC
+
+senders:
+  njt_senders: []                     # TBC: NJT staff names exactly as they appear in the exports (from Alakh)
+
+extraction:
+  previous_messages_context: 3
+
+timezone: Asia/Kolkata
+
+outputs:
+  db_path: data/processed/njt.db
+  records_csv: data/out/records.csv
+  google_sheet_id: null               # Vero TEST sheet for M6, never NJT's real sheet
+  google_service_account_json_env: GOOGLE_SA_JSON
+
+eval:
+  gold_dir: gold/
+  min_gold_messages: 50
+  holdout_fraction: 0.5
+  random_seed: 42
+
+versions:
+  pipeline_version: "0.1.0"

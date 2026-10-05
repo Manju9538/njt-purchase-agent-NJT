@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# NJT confidential data: raw chats, pricing sheet, cache, outputs, gold labels. Never commit.
+data/
+gold/
+
+# PyCharm
+.idea/
