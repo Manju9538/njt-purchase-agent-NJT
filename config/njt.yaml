@@ -1,42 +1,145 @@
-# NJT purchase agent config (starter).
-# Values marked TBC are defaults until NJT confirms. See docs/questions.md.
+# NJT purchase agent config.
+# Values marked TBC are defaults until NJT confirms. Each has an entry in docs/questions.md.
+# Only Vishal changes channel.live_sending, outputs.google_sheet_id and pricing.rules_confirmed.
 
 llm:
-  provider: anthropic
-  model: claude-sonnet-5-5            # quality baseline; compare claude-haiku-4-5-20251001 once the eval exists
-  temperature: 0
-  max_tokens: 2000
-  # Fill from Anthropic's pricing page before M3 so cost reports are right.
-  input_cost_usd_per_mtok: null
-  output_cost_usd_per_mtok: null
-  usd_to_inr: null
+  provider: openai
+  model: gpt-6.1-sol                  # Vishal, 8 Oct 2026 (DEC-014). Supports structured outputs and reasoning effort
+  document_model: null                # must accept PDF file inputs; can be the same as model
+  compare_model: gpt-6-luna           # cheaper model to compare once the eval exists
+  reasoning_effort: low               # gpt-6.1-sol accepts low | medium | high | xhigh | max (OpenAI model page, 8 Oct 2026)
+  temperature: null                   # send only if set AND the model accepts it (not documented for gpt-6.1-sol)
+  prompt_cache: explicit              # explicit: cache breakpoint after the static prefix (instructions + schema), reused by every call | implicit: OpenAI picks the breakpoint | off
+  max_output_tokens: 4000             # includes reasoning tokens
+  pdf_detail: high                    # Responses API detail for PDF page images (auto | low | high)
+  # Standard tier, USD per 1M tokens, from developers.openai.com/api/docs/pricing (checked 8 Oct 2026).
+  input_cost_usd_per_mtok: 2.00
+  cached_input_cost_usd_per_mtok: 0.10
+  cache_write_cost_usd_per_mtok: 2.50   # writing the cache costs 1.25x normal input; the cache lives 30 min
+  output_cost_usd_per_mtok: 10.00
+  usd_to_inr: null                    # set to report costs in rupees too
 
 pricing:
-  sheet_dir: data/raw/pricing/        # first .xlsx found here
-  tolerance_pct: 5                    # TBC: NJT mentioned 5%, sometimes 10%
+  source: xlsx                        # xlsx now; sheets_api in C2
+  template_path: "data/raw/pricing/roce/NJ Quotation Template - ROCE.xlsx"  # rates, K, C and variables (DEC-031; master or template: questions.md P25). Private test copies in roce/oracles/
+  sheet_dir: data/raw/pricing/legacy/ # legacy engine only: the old vendor Proposal Form (DEC-019)
+  master_sheet_id: null               # C2
+  rules_confirmed: false              # false → every priced offer flagged pricing_rules_unconfirmed
+  tolerance_pct: 5                    # DEC-024
+  target_includes_gst: true           # TBC (P17): the template's quote includes NJT's GST, so cash target = quote ÷ (1 + njt_gst_rate). false → cash target = quote
+  njt_gst_rate: 0.18
+  gst_compare_divisors:               # DEC-020: divide the trader's price by this before comparing with the cash target
+    cash: 1.0
+    plus_gst: 1.0                     # "X + gst": compare X
+    incl_gst: 1.09                    # "X incl gst": traders bill 9%
+    unknown: 1.0                      # treated as cash, flagged gst_terms_assumed_cash
+  priced_brands: [Dell, HP, Lenovo]   # TBC (P10): the template has no brand term; other brands → Ask NJT. Apple only through extras.mac
+  ram_ddr4_from_gen: 6                # DEC-021: RAM type not stated → DDR3 below 6th gen, DDR4 6th-12th,
+  ram_ddr5_from_gen: 13               #   DDR5 13th and above (no DDR5 rates yet: Ask NJT, P21). A stated type wins, but the old sheet's RAM check still rejects impossible ones
+  storage_ssd_sizes_gb: [128, 240, 256, 480, 512]    # DEC-022: storage type not stated → SSD at these sizes,
+  storage_hdd_sizes_gb: [160, 320, 500, 750, 1000]   #   HDD at these (1 TB HDD), flagged storage_type_assumed
+  storage_250_ssd_from_gen: 10        # DEC-022: 250 GB → HDD below this gen, the 256 SSD entry from it
+  extras:                             # TBC (P19): NJT's quotation-skill rules, not in the template. Off → Mac/Chromebook go to Ask NJT; a GPU is ignored
+    mac: true                         # base SP × the template's Mac SP factor; Apple-silicon Macs → Ask NJT
+    chromebook: true                  # base SP × the template's Chromebook SP factor
+    gpu: true                         # quote + (GPU GB ÷ 2, rounded down) × the template's GPU-per-2GB amount
+  import_condition_basis: grade_a     # DEC-023: "Import" isn't used. An offer the LLM reads as import is still priced on this basis, flagged import_basis_assumed (to decide)
+  ask_gst_terms: true                 # ask traders "cash or GST bill?" when unstated
+  ram_type_rule: sheet_gen_rule       # legacy engine only
+  below_8th_untyped_ram: price_both_then_ask  # legacy engine only
+  storage_512_label: ssd_when_ssd_or_unknown   # legacy engine only
+  missing_cpu_gen: ask                # TBC (P14): "i5" with no generation → ask the trader (ask) or use the sheet's generic I3/I5/I7 row (use_generic_row)
+  missing_screen: ask                 # DEC-032: screen not stated → ask the trader (ask), or price with no screen adjustment, flagged screen_not_stated (sheet_blank)
+  unknown_device_type: ask           # DEC-032: device type not stated → ask the trader (ask), or price as a laptop, flagged device_type_assumed (laptop)
+  upgrade_policy: full_value          # TBC: or cap_at_requirement
+  condition_attribute_pricing: none   # battery/display/paint recorded only (TBC)
   plausible_unit_price_inr: [3000, 150000]
   price_shorthand_k_threshold: 1000   # a price below this in a price position is read as thousands, flagged price_scaled_k
-  target_basis_gst: excl              # TBC
 
-senders:
+demand:
+  source: open_demand                 # open_demand now; to_purchase in C2
+  overlapping_rows: alternative_pools # never add up quantities across rows
+  desktops_enabled: false             # TBC: does NJT buy desktops?
+
+decide:
+  large_lot_qty: 100                  # TBC
+  large_lot_value_inr: 500000         # TBC
+  ask_timeout_hours: 24               # no answer to an ask → unclear_after_ask (Escalations)
+  lost_after_hours: 48                # no reply after a counter → Lost (no_reply)
+  not_in_demand_reply: false
+
+negotiation:                          # TBC: all placeholders until NJT gives limits
+  opening_factor: 1.00                # first counter = target × this
+  max_rounds: 2
+  walk_away_factor: null              # null → 1 + tolerance_pct/100
+
+autonomy:                             # off | suggest | approve | auto
+  ask_missing: auto
+  counter_at_target: approve
+  acknowledge: off
+  not_needed: off
+  escalation_hold: off
+  document_items: suggest             # PDF/Excel items never get automatic counters
+
+guardrails:
+  subject_to_confirmation_text: "subject to confirmation"
+  banned_phrases: ["confirmed", "confirm the order", "deal done", "deal final", "we will buy", "we'll buy", "purchase order", "PO ", "payment", "advance", "pakka", "final hai", "le lenge"]
+  takeover_pause_hours: 12
+
+channel:
+  provider: meta_cloud                # meta_cloud (test number) now; bsp in C3
+  bsp_name: null                      # C3, once NJT picks a partner
+  live_sending: false                 # only Vishal sets true, for the pilot
+  allowed_test_recipients: []         # Vishal's / Alakh's numbers, E.164, e.g. "+9198xxxxxxxx"
+  pilot_traders_only: true            # record everyone, reply only to pilot traders
+  njt_staff_numbers: []               # forwarded offers from these are tagged forwarded_by; never auto-replied
+  graph_api_version: null             # set from Meta's docs at B1
+
+senders:                              # exports only
   njt_senders: []                     # TBC: NJT staff names exactly as they appear in the exports (from Alakh)
 
+media:
+  store: local                        # local in dev; gdrive or s3 for the pilot (C3)
+  local_dir: data/media/
+  gdrive_folder_id: null
+
+pushes:
+  enabled: false
+  daily_cap: 200                      # keep under Meta's unverified-business limit (~250/day; re-check at setup)
+  follow_up_after_hours: 24
+  max_follow_ups: 1
+  max_requirements_per_push: 5
+  summary_max_chars: 300
+  stop_words: ["stop", "unsubscribe", "band karo", "mat bhejo"]
+  templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
+    requirement_push: njt_requirement_push
+    requirement_follow_up: njt_requirement_followup
+    offer_follow_up: njt_offer_followup
+
+documents:
+  pdf_enabled: true
+  xlsx_enabled: false                 # enable only if C1 shows Excel stock lists
+  max_pages: 20                       # above this → Escalations
+  max_file_mb: 50                     # OpenAI: each input file must be under 50 MB (official docs, Oct 2026)
+
 extraction:
-  previous_messages_context: 3
+  previous_messages_context: 8        # earlier messages shown to the LLM; revisions like "17 final" need the original offer in view
 
 timezone: Asia/Kolkata
 
 outputs:
   db_path: data/processed/njt.db
   records_csv: data/out/records.csv
-  google_sheet_id: null               # Vero TEST sheet for M6, never NJT's real sheet
+  google_sheet_id: null               # Vero TEST sheet until Vishal switches to NJT's
   google_service_account_json_env: GOOGLE_SA_JSON
+  tabs: [Offers Log, Winning, Lost, Escalations, Pending Replies, Traders, Pushes, Control]
 
 eval:
   gold_dir: gold/
+  synthetic_dir: eval/synthetic/
   min_gold_messages: 50
   holdout_fraction: 0.5
   random_seed: 42
 
 versions:
-  pipeline_version: "0.1.0"
+  pipeline_version: "0.3.0"
