@@ -1,16 +1,19 @@
 {
   "permissions": {
     "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./data/raw/**)",
+      "Read(./data/media/**)",
+      "Read(./gold/**)",
+      "Edit(./.claude/settings.json)",
+      "Bash(git push)",
       "Bash(git push *)",
-      "PowerShell(git push *)",
       "Bash(git remote add *)",
-      "PowerShell(git remote add *)",
-      "Bash(git remote set-url *)",
-      "PowerShell(git remote set-url *)",
-
-      "Read(/.env)",
-      "Read(/data/raw/**)",
-      "Read(/gold/**)"
+      "Bash(git remote set-url *)"
+    ],
+    "ask": [
+      "Edit(./config/njt.yaml)"
     ]
   }
 }
