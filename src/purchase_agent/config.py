@@ -24,6 +24,17 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config" / "njt.yaml"
 
 
+class ModelPrices(BaseModel):
+    """USD per 1M tokens. Cached and cache-write rates default to the input rate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: float
+    cached_input: float | None = None
+    cache_write: float | None = None
+    output: float
+
+
 class LLMConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
@@ -36,10 +47,7 @@ class LLMConfig(BaseModel):
     prompt_cache: Literal["explicit", "implicit", "off"] = "explicit"
     max_output_tokens: int = 4000
     pdf_detail: Literal["auto", "low", "high"] = "high"
-    input_cost_usd_per_mtok: float | None = None
-    cached_input_cost_usd_per_mtok: float | None = None
-    cache_write_cost_usd_per_mtok: float | None = None
-    output_cost_usd_per_mtok: float | None = None
+    prices: dict[str, ModelPrices] = {}  # by model name; a call's cost uses the prices of the model it called
     usd_to_inr: float | None = None
 
 
@@ -47,30 +55,31 @@ class ExtractionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     previous_messages_context: int = 8
+    item_lines_per_call: int = 50  # more lines naming a processor than this: the message is read in parts (DEC-053)
 
 
 class PricingExtrasConfig(BaseModel):
-    """NJT's quotation-skill rules the template doesn't apply (questions.md P19). Off → Mac and
-    Chromebook offers go to Ask NJT; a GPU is ignored, as the template does."""
+    """NJT's interim Mac and Chromebook rule (DEC-033), until their ERP logic arrives. Off → that
+    kind goes to Ask NJT."""
 
     model_config = ConfigDict(extra="forbid")
 
     mac: bool = True
     chromebook: bool = True
-    gpu: bool = True
 
 
 class PricingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source: Literal["xlsx", "sheets_api"] = "xlsx"
+    master_path: Path = Path("data/raw/pricing/roce/Master Quotation Sheet.xlsx")
     template_path: Path = Path("data/raw/pricing/roce/NJ Quotation Template - ROCE.xlsx")
     sheet_dir: Path = Path("data/raw/pricing/legacy/")
     master_sheet_id: str | None = None
+    template_sheet_id: str | None = None
     rules_confirmed: bool = False
     tolerance_pct: float = 5
     target_includes_gst: bool = True
-    njt_gst_rate: float = 0.18
+    cash_gst_factor: float = 1.09  # DEC-054: a cash price counts at × this against the GST-inclusive quote
     gst_compare_divisors: dict[str, float] = {"cash": 1.0, "plus_gst": 1.0, "incl_gst": 1.09, "unknown": 1.0}
     priced_brands: list[str] = ["Dell", "HP", "Lenovo"]
     ram_ddr4_from_gen: int = 6
@@ -79,7 +88,6 @@ class PricingConfig(BaseModel):
     storage_hdd_sizes_gb: list[float] = [160, 320, 500, 750, 1000]
     storage_250_ssd_from_gen: int = 10
     extras: PricingExtrasConfig = PricingExtrasConfig()
-    import_condition_basis: Literal["grade_a", "as_is"] = "grade_a"
     ask_gst_terms: bool = True
     ram_type_rule: Literal["sheet_gen_rule"] = "sheet_gen_rule"
     below_8th_untyped_ram: Literal[
@@ -91,6 +99,7 @@ class PricingConfig(BaseModel):
     missing_cpu_gen: Literal["ask", "use_generic_row"] = "ask"
     missing_screen: Literal["sheet_blank", "ask"] = "ask"
     unknown_device_type: Literal["laptop", "ask"] = "ask"
+    brand_from_model: bool = True
     upgrade_policy: Literal["full_value", "cap_at_requirement"] = "full_value"
     condition_attribute_pricing: Literal["none"] = "none"
     plausible_unit_price_inr: tuple[int, int] = (3000, 150000)
@@ -136,6 +145,10 @@ class Secrets(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
 
     openai_api_key: SecretStr | None = None
+    google_sa_json: str | None = None  # path to the service account's JSON key (outputs.google_service_account_json_env)
+    infobip_api_key: SecretStr | None = None  # NJT's Infobip API key (Phase II); any value for the fake
+    webhook_secret: SecretStr | None = None  # the Basic-auth password Infobip sends with webhooks; without it all are refused
+    agent_sending_enabled: bool = False  # the kill switch's .env half (AGENT_SENDING_ENABLED); the Control tab is the other
 
 
 @lru_cache(maxsize=1)
