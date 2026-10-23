@@ -1,0 +1,368 @@
+"""Requirement pushes and one follow-up (spec §12; milestone B3).
+
+    uv run python -m purchase_agent.njt.pushes --dry-run    # what would go, and to whom
+    uv run python -m purchase_agent.njt.pushes --send       # Vishal or NJT only: never on a timer (spec §12)
+
+What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop rows only with
+demand.desktops_enabled; only pushes.brands when set), one line each ("Dell/HP/Lenovo i5 8th/10th, i7 8th,
+Ryzen 5 5000 series 60 pcs"), as many as fit pushes.max_requirements_per_push and summary_max_chars, then
+"+N more, reply LIST". One line with single spaces, as Meta requires of a template variable; never a price.
+On the fake (channel.provider: fake), only invented requirements (--demand eval/synthetic/...): Hard rule 5.
+
+To whom. Traders in the Traders tab whose opted_in and agent_enabled are ticked (and pilot, with
+pilot_traders_only); while channel.live_sending is false, only allowed_test_recipients; never NJT staff;
+never a trader who sent STOP, unless NJT ticks opted_in again with a later opted_in_at. Every push is a
+template (njt_requirement_push) through the guardrails (kill switch, opt-in), sent under its own id so a retry
+can't send it twice, within pushes.daily_cap templates in any 24 hours (follow-ups included). Sending needs
+pushes.enabled.
+
+After (the timer jobs, only when the sheet was read). One follow-up template (njt_requirement_followup)
+pushes.follow_up_after_hours later, if the trader hasn't written since. A message within the 24-hour window
+after a push or its follow-up: the push counts as replied, its offers carry push_id, and the pushed
+requirements they fit (by the line sent: rows shift) are recorded first (spec §8). If the push left
+requirements out, the full list follows as free text, once; "LIST" asks for it any time. STOP (or a variant in
+pushes.stop_words) opts the trader out: no more templates, the Traders tab's opted_in unticked (a row added
+if the number isn't there), one confirmation. Free-text replies wait for the quiet window (DEC-018).
+
+Prints counts, masked numbers and the summary (requirements, never prices).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from purchase_agent.config import Settings
+from purchase_agent.core.channel.base import Channel
+from purchase_agent.core.message import Message
+from purchase_agent.core.store import Store
+from purchase_agent.njt import guardrails, replies
+from purchase_agent.njt.conversation import EVERY_SEND, LIST_ASKS, Conversation
+from purchase_agent.njt.demand import Demand, Requirement
+from purchase_agent.njt.vocabulary import Cpu
+
+BRANDS = {"dell": "Dell", "hp": "HP", "lenovo": "Lenovo", "apple": "Apple", "asus": "Asus", "acer": "Acer"}
+LIST_MAX_CHARS = 3500  # a WhatsApp text holds 4096 characters
+
+
+def _one_line(text: str) -> str:
+    """Single spaces, no line breaks or tabs: Meta rejects them in template variables."""
+    return " ".join(str(text or "").split())
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}th" if 11 <= n % 100 <= 13 else f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th') }"
+
+
+def _cpus(cpus: tuple[Cpu, ...], unmapped: tuple[str, ...]) -> str:
+    """i5 8th/10th, i7 8th, Ryzen 5 5000 series: a tier's generations together. A tier wanted with and without
+    a generation is shown both ways ("i5, i5 8th"); spellings the mapping doesn't know are shown as written."""
+    groups: dict[str, list[str]] = {}
+    for c in cpus:
+        if c.family == "ryzen":
+            name = f"Ryzen {c.tier}" + (" Pro" if c.pro else "")
+            groups.setdefault(name, []).append(f"{c.gen}000 series" if c.gen else "")
+        elif c.family in ("pentium", "celeron"):
+            groups.setdefault(c.family.title(), []).append("")
+        else:
+            groups.setdefault(c.tier, []).append(_ordinal(c.gen) if c.gen else "")
+    parts = []
+    for name, gens in groups.items():
+        named = "/".join(dict.fromkeys(g for g in gens if g))
+        parts += ([name] if "" in gens else []) + ([f"{name} {named}"] if named else [])
+    return ", ".join(parts + [u.lower() for u in unmapped])
+
+
+def requirement_line(r: Requirement) -> str:
+    brands = "/".join(BRANDS.get(b, b.title()) for b in sorted(r.brands, key=lambda b: list(BRANDS).index(b) if b in BRANDS else 99))
+    models = "/".join(m.strip() for m in r.model_text.replace("\n", ",").split(",") if m.strip())
+    words = [w for w in ("desktop" if r.device == "desktop" else "", brands, models, _cpus(r.processors, r.unmapped)) if w]
+    return _one_line(" ".join(words) + (f" {r.qty:g} pcs" if r.qty else ""))
+
+
+def summary(lines: list[tuple[str, str]], max_lines: int, max_chars: int) -> tuple[str, list[str], int]:
+    """(one-line summary, the requirement ids it names, how many it leaves out). Lines that don't fit are left
+    out ("+N more") and later shorter ones still tried; a single line too long on its own is shortened."""
+    room = max_chars - len(" | +99 more, reply LIST")
+    shown: list[tuple[str, str]] = []
+    for req_id, line in lines:
+        if len(shown) >= max_lines:
+            break
+        if not shown and len(line) > room:
+            line = line[: room - 1].rstrip() + "…"
+        if len(" | ".join(t for _, t in [*shown, (req_id, line)])) <= room:
+            shown.append((req_id, line))
+    more = len(lines) - len(shown)
+    text = " | ".join(t for _, t in shown) + (f" | +{more} more, reply LIST" if more else "")
+    return text, [i for i, _ in shown], more
+
+
+def _words(text: str) -> str:
+    return " ".join(text.lower().replace(".", " ").replace("!", " ").split())
+
+
+class Pushes:
+    def __init__(self, s: Settings, store: Store, channel: Channel, talk: Conversation) -> None:
+        self.s, self.store, self.ch, self.talk = s, store, channel, talk
+        self.p = s.pushes
+        self.counts: dict[str, int] = {}
+
+    def _count(self, what: str) -> None:
+        self.counts[what] = self.counts.get(what, 0) + 1
+
+    # --- what and to whom ---------------------------------------------------------------------------------
+
+    def lines(self, demand: Demand) -> list[tuple[str, str]]:
+        brands = {b.lower() for b in self.p.get("brands") or []}
+        return [(r.req_id, requirement_line(r)) for r in demand.active if not brands or r.brands & brands]
+
+    def _opted_out(self, phone: str, trader: dict) -> bool:
+        """Sent STOP, and NJT hasn't ticked opted_in again since (with a later opted_in_at)."""
+        at = self.store.opted_out().get(phone)
+        return bool(at) and not (guardrails._yes(trader.get("opted_in")) and (trader.get("opted_in_at") or "") > at[:10])
+
+    def recipients(self, now: datetime) -> list[dict]:
+        """Traders who may get a template now; why the others can't is counted."""
+        out = []
+        for phone, trader in self.talk.traders.items():
+            problems = guardrails.recipient_problems(f"+{phone}", self.talk._context(phone, now))
+            if self._opted_out(phone, trader) or not guardrails._yes(trader.get("opted_in")):
+                problems.append("not opted in")
+            if problems:
+                self._count(f"not pushed: {problems[0]}")
+            else:
+                out.append(trader)
+        return out
+
+    def room(self, now: datetime) -> int:
+        """Templates still allowed in the last 24 hours (pushes.daily_cap)."""
+        return max(0, self.p["daily_cap"] - self.store.templates_since((now - timedelta(hours=24)).isoformat()))
+
+    # --- sending ----------------------------------------------------------------------------------------
+
+    def push(self, demand: Demand, now: datetime, dry_run: bool) -> list[dict]:
+        """One push per recipient: sent (unless dry_run), and returned with its status."""
+        if not dry_run and not self.p.get("enabled"):
+            raise SystemExit("pushes.enabled is false: nothing is sent")
+        lines = self.lines(demand)
+        if not lines:
+            self._count("no open requirements")
+            return []
+        text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
+        named = dict(lines)
+        template = self.p["templates"]["requirement_push"]
+        models = [r.model_text for r in demand.active if r.req_id in ids]
+        room, made = self.room(now), []
+        for trader in self.recipients(now):
+            if len(made) >= room:
+                self._count("left for later: daily cap")
+                continue
+            phone = guardrails._digits(trader.get("phone"))
+            category = (self.p.get("categories") or {}).get(template)
+            row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone, "trader": _one_line(trader.get("name")),
+                   "req_ids": ids, "lines": [named[i] for i in ids], "summary": text, "more": more, "template": template,
+                   "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category),
+                   "label_numbers": sorted(guardrails.label_numbers(models)), "status": "dry_run", "created_at": now.isoformat()}
+            if not dry_run:
+                self.store.add_push({**row, "status": "waiting"})
+                self._send(row, "status", ("waiting",), template, now)
+                row["status"] = self.store.pushes("push_id = ?", (row["push_id"],))[0]["status"]
+            made.append(row)
+        return made
+
+    def _send(self, row: dict, column: str, from_states: tuple, template: str, now: datetime) -> bool:
+        """A template through the guardrails, under its own id (the push id, "-f" for the follow-up)."""
+        name = row["trader"] or "there"
+        follow = column != "status"
+        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.PUSH_PREVIEW).format(name=name, summary=row["summary"])
+        context = self.talk._context(row["chat_id"], now)
+        context.label_numbers = set(row.get("label_numbers") or [])
+        action = "requirement_follow_up" if follow else "requirement_push"
+        problems = guardrails.problems(guardrails.Outgoing(f"+{row['chat_id']}", preview, action, template=True), context)
+        if problems:
+            self.store.update_push(row["push_id"], **{column: "blocked", "detail": "; ".join(problems)[:500]})
+            self._count(f"{action} blocked")
+            return False
+        if not self.store.claim_push(row["push_id"], column, from_states):
+            return False
+        try:
+            provider_id = self.ch.send_template(f"+{row['chat_id']}", template, self.p["language"], [name, row["summary"]],
+                                                client_id=row["push_id"] + ("-f" if follow else ""))
+        except Exception as e:
+            unknown = not hasattr(e, "response")  # no answer: it may have gone; a delivery report may settle it
+            self.store.update_push(row["push_id"], **{column: "unconfirmed" if unknown else "failed",
+                                                      "detail": f"{type(e).__name__}: {e}"[:300]})
+            self._count(f"{action} {'unconfirmed' if unknown else 'failed'}")
+            return False
+        self._sent(row, column, provider_id, preview, now)
+        return True
+
+    def _sent(self, row: dict, column: str, provider_id: str, preview: str, now: datetime) -> None:
+        follow = column != "status"
+        fields = {column: "sent", ("follow_up_at" if follow else "sent_at"): now.isoformat(), "detail": None}
+        if follow:
+            category = (self.p.get("categories") or {}).get(self.p["templates"]["requirement_follow_up"])
+            fields.update(follow_up_category=category, follow_up_cost_inr=(self.p.get("rates_inr") or {}).get(category))
+        else:
+            fields["provider_message_id"] = provider_id
+        self.store.update_push(row["push_id"], **fields)
+        self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"], chat_name=f"+{row['chat_id']}",
+                                       sender="NJT agent", sender_role="agent", direction="outbound", sent_at=now,
+                                       text=preview, msg_type="text"))
+        self._count(f"{'requirement_follow_up' if follow else 'requirement_push'} sent")
+
+    def follow_ups(self, now: datetime) -> None:
+        """One follow-up per push, pushes.follow_up_after_hours later, if the trader hasn't written since. The
+        job calls this only after reading the sheet, so a missing kill switch or Traders tab never uses one up."""
+        if not self.p.get("enabled") or self.p.get("max_follow_ups", 1) < 1:
+            return
+        for row in self.store.pushes("status = 'sending' OR follow_up = 'sending'"):  # a run stopped mid-send
+            column = "status" if row["status"] == "sending" else "follow_up"
+            self.store.update_push(row["push_id"], **{column: "unconfirmed", "detail": "a run stopped while sending"})
+        due = (now - timedelta(hours=self.p["follow_up_after_hours"])).isoformat()
+        for row in self.store.pushes("status = 'sent' AND follow_up IS NULL AND replied_at IS NULL AND sent_at <= ?", (due,)):
+            last = self.store.last_inbound_at(row["chat_id"])
+            if last and last > row["sent_at"]:
+                continue  # they wrote since: no follow-up
+            trader = self.talk.traders.get(row["chat_id"]) or {}
+            if self._opted_out(row["chat_id"], trader):
+                continue
+            if self.room(now) < 1:
+                self._count("follow-ups left for later: daily cap")
+                return
+            self._send(row, "follow_up", (None,), self.p["templates"]["requirement_follow_up"], now)
+
+    def on_status(self, message_id: str, status: str, now: datetime) -> None:
+        """A delivery report on a push or follow-up (by Infobip's id or our own client id)."""
+        for row in self.store.pushes("provider_message_id = ? OR push_id = ? OR push_id || '-f' = ?",
+                                     (message_id, message_id, message_id)):
+            follow = message_id.endswith("-f")
+            column = "follow_up" if follow else "status"
+            if row[column] == "unconfirmed" and status in ("pending", "delivered", "seen"):
+                self._sent(row, column, message_id, "(template, confirmed by a delivery report)", now)
+            if not follow:
+                undelivered = status in ("undeliverable", "rejected", "expired")
+                rank = {"delivered": 1, "seen": 2}
+                if undelivered or rank.get(status, 0) > rank.get(row["delivery"] or "", 0):
+                    self.store.update_push(row["push_id"], delivery="undelivered" if undelivered else status)
+
+    # --- replies ------------------------------------------------------------------------------------------
+
+    def on_message(self, m: Message, records: list[dict], demand: Demand | None, now: datetime) -> list[dict]:
+        """A trader's message: STOP, LIST, or a reply to a push. Returns the records, matched to the push."""
+        words = _words(m.text)
+        if words in {_words(w) for w in self.p["stop_words"]}:
+            self._stop(m, now)
+            return records
+        window = timedelta(hours=self.s.conversation["window_hours"])
+        push = next((p for p in reversed(self.store.pushes("chat_id = ? AND status IN ('sent', 'unconfirmed')", (m.chat_id,)))
+                     if (p["sent_at"] or p["created_at"]) <= m.sent_at.isoformat()
+                     and m.sent_at - datetime.fromisoformat(max(p["sent_at"] or p["created_at"], p["follow_up_at"] or "")) <= window),
+                    None)
+        listed = words in {_words(w) for w in self.p.get("list_words") or []}  # "LIST": always
+        in_words = any(a.get("kind") in LIST_ASKS for r in records for a in r.get("asks") or [])  # "koi requirement?" (DEC-046)
+        asked = demand is not None and (listed or in_words and not self._list_sent_lately(m.chat_id, now))
+        if not push:
+            if asked:
+                self._full_list(m.chat_id, demand, now)
+            return records
+        if push["status"] == "unconfirmed":  # a reply: it went
+            self.store.update_push(push["push_id"], status="sent", sent_at=push["sent_at"] or push["created_at"])
+        first = not push["replied_at"]
+        if first:
+            self.store.update_push(push["push_id"], replied_at=m.sent_at.isoformat())
+            self._count("push replies")
+        if demand and (asked or (first and push["more"])) and not push["list_sent_at"] or asked:
+            if self._full_list(m.chat_id, demand, now):
+                self.store.update_push(push["push_id"], list_sent_at=now.isoformat())
+        rows = {r.req_id: requirement_line(r) for r in demand.active} if demand else {}
+        out = []
+        for r in records:
+            if r.get("item_index") is None:
+                out.append(r)
+                continue
+            r = {**r, "push_id": push["push_id"]}
+            # the rows it fits whose line was in the push (row numbers shift when NJT edits the tab; the line doesn't)
+            hits = [i for i in (r.get("requirement_ids") or "").split(", ") if i and rows.get(i) in push["lines"]]
+            if hits:
+                r.update(requirement_ref=demand.ref(hits), requirements=demand.describe(hits), requirement_ids=", ".join(hits),
+                         flags=", ".join(filter(None, [r.get("flags"), "matched_pushed_requirement"])))
+            out.append(r)
+        return out
+
+    def _list_sent_lately(self, chat: str, now: datetime) -> bool:
+        """The full list went to this chat within pushes.list_resend_hours: a question in words doesn't resend it."""
+        since = (now - timedelta(hours=self.p.get("list_resend_hours", 24))).isoformat()
+        return any(r["action"] == "requirement_list" and r["created_at"] >= since and r["status"] not in ("cancelled", "expired")
+                   for r in self.store.outgoing(EVERY_SEND, chat))
+
+    def _full_list(self, chat: str, demand: Demand, now: datetime) -> bool:
+        lines, total, lang = [], 0, self.talk.lang(chat, now)  # in the trader's language (DEC-056)
+        for _, line in self.lines(demand):
+            if total + len(line) > LIST_MAX_CHARS:
+                lines.append(f"{'aur' if lang == 'hi' else 'and'} {len(self.lines(demand)) - len(lines)} more")
+                break
+            lines.append(line)
+            total += len(line) + 3
+        return bool(lines) and self.talk._out(chat, [], "requirement_list", None, replies.requirement_list(lines, lang), now,
+                                              label_models=[r.model_text for r in demand.active], defer=True)
+
+    def _stop(self, m: Message, now: datetime) -> None:
+        new = self.store.add_opt_out(m.chat_id, now.isoformat())
+        trader = self.talk.traders.get(m.chat_id)
+        if trader:
+            trader["opted_in"] = "FALSE"  # this run, before the Traders tab is updated
+        if new:  # one confirmation, not one per STOP (spec §12)
+            self._count("opted out")
+            self.talk._out(m.chat_id, [], "opt_out_confirmation", None, replies.OPT_OUT[self.talk.lang(m.chat_id, now)], now,
+                           defer=True, reply_to=m.message_id)
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    from purchase_agent.config import ROOT, get_secrets, get_settings
+    from purchase_agent.jobs import IST, channel, output_sheet, read_sheet, sync_sheet
+    from purchase_agent.njt import sources
+
+    ap = argparse.ArgumentParser(description="Push NJT's open requirements to opted-in traders (spec §12).")
+    how = ap.add_mutually_exclusive_group(required=True)
+    how.add_argument("--dry-run", action="store_true", help="print what would go, to whom; send nothing")
+    how.add_argument("--send", action="store_true", help="send (needs pushes.enabled; Vishal or NJT only)")
+    ap.add_argument("--demand", type=Path, help="requirements from this file instead of NJT's live To Purchase (testing)")
+    args = ap.parse_args()
+    s = get_settings()
+    synthetic = ROOT / "eval" / "synthetic"
+    if s.channel["provider"] == "fake" and not (args.demand and synthetic in args.demand.resolve().parents):
+        raise SystemExit("on the fake, push invented requirements only: --demand eval/synthetic/to_purchase.csv (Hard rule 5)")
+    if args.send and not s.pushes.get("enabled"):
+        raise SystemExit("pushes.enabled is false: nothing is sent")
+    store = Store(ROOT / s.channel["webhook_db"])
+    talk = Conversation(s, store, channel(s))
+    sheet = output_sheet(s)
+    if not sheet:
+        raise SystemExit("the Traders tab is needed: set outputs.google_sheet_id")
+    read_sheet(sheet, talk)
+    for note in sources.refresh(s):
+        print(note)
+    demand = Demand.load(args.demand or sources.demand_path(s), s.demand)
+    pushes = Pushes(s, store, talk.ch, talk)
+    now = datetime.now(IST)
+    text, ids, more = summary(pushes.lines(demand), s.pushes["max_requirements_per_push"], s.pushes["summary_max_chars"])
+    print(f"summary ({len(ids)} requirements shown, {more} left out; no prices):\n  {text or '(no open requirements)'}")
+    on = get_secrets().agent_sending_enabled and talk.sending_enabled
+    print(f"kill switch: sending {'on' if on else 'OFF'}; templates left in the last 24 h: {pushes.room(now)}")
+    rows = pushes.push(demand, now, dry_run=args.dry_run)
+    sent = [r for r in rows if r["status"] == "sent"]
+    print(f"Traders tab: {len(talk.traders)} traders; " + (f"would go to {len(rows)}" if args.dry_run else f"sent to {len(sent)} of {len(rows)}"))
+    for i, row in enumerate(rows, start=1):
+        print(f"  trader {i} (…{row['chat_id'][-4:]}): {row['template']} {'' if args.dry_run else row['status']}")
+    for why, n in pushes.counts.items():
+        print(f"  {why}: {n}")
+    if not args.dry_run:
+        sync_sheet(s, store, sheet, sources.warnings(s))
+
+
+if __name__ == "__main__":
+    main()

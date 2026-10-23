@@ -1,0 +1,216 @@
+"""Every outgoing message passes here before it is sent (Hard rules 1 and 3, spec §10). `problems` lists why a
+message may not go; it goes only when the list is empty. njt/conversation.py's send() (replies) and
+njt/pushes.py's _send() (templates) are the only callers of the channel's send methods, and call them only
+after `problems` came back empty.
+
+A message may go only if:
+- the kill switch is off on both sides: AGENT_SENDING_ENABLED in .env and the Control tab's sending_enabled;
+- the recipient passes (`recipient_problems`): never an NJT staff number; always a trader whose agent_enabled
+  is ticked in the Traders tab (and pilot, with pilot_traders_only); and while channel.live_sending is false,
+  also one of channel.allowed_test_recipients;
+- no person is handling the chat (takeover), and free text stays inside the 24-hour window; a template
+  (a push or follow-up) goes only to a trader whose opted_in is ticked (Hard rule 1);
+- it contains no banned phrase, in any case (no commitment: never "confirmed", "PO", "payment", "dispatch"...);
+- any price in it comes from a price template, carries "subject to confirmation", is never for a lot
+  (DEC-026), and is at most the walk-away of the item on its line (on a line naming several items or none:
+  the lowest walk-away of the message's items).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+PRICE_ACTIONS = {"counter_at_target"}  # the only templates that may carry a price
+_SHORTHAND = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|lakhs?|lacs?)\b")
+_RUPEES = re.compile(r"(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)")
+_GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d,])")
+_BARE = re.compile(r"(?<![\d./])(?<!\d,)(?<!qty )(?<!qty)(?<!qty: )\d{4,}(?![\d]|,\d|/\d|\s*(?:series|pcs?\b|pieces?|nos\b|units?|qty))")  # 17500, 17500/-, 17500/pc; not 16/1000 or 17,500
+# trade shorthand without the k (glossary: "17.5" is ₹17,500): a number below 1000 that isn't RAM, storage, a
+# quantity, a generation, a screen, hours or a share
+_SMALL = re.compile(r"(?<![\w.,/])(?<!ryzen )(?<!ryzen)(\d{1,3}(?:\.\d+)?)(?!\d|[.,]\d|\s*(?:k\b|lakh|lac|%|\"|''|inch|in\b|gb|tb|pcs?\b|pieces?|"
+                    r"nos\b|units?|qty|gen\b|st\b|nd\b|rd\b|th\b|hours?|hrs?|days?|mins?|minutes?|x\b|/\d|-\d|series|more\b))")
+
+
+WRITTEN_BY_LLM = {"llm_reply"}  # actions whose text the LLM drafts (DEC-046); every other message is a template
+LLM_REPLY_MAX_CHARS = 300
+# Numbers written as words, English and Hindi ("fifty pieces", "ek lakh"): never in a reply the LLM wrote
+_NUMBER_WORDS = re.compile(r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|"
+                           r"forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|lakh|lakhs|lac|crore|dozen|"
+                           r"ek|teen|chaar|char|paanch|panch|chhe|chah|saat|aath|nau|das|gyarah|barah|pandrah|bees|pachees|"
+                           r"tees|chalees|pachas|pachaas|assi|nabbe|sau|hazaar|hazar|hazzar|karod)\b", re.I)  # not "do" or "saath": English "do", Hindi "with"
+
+
+@dataclass
+class Outgoing:
+    phone: str  # E.164
+    text: str
+    action: str
+    walk_aways: dict[str, float] = field(default_factory=dict)  # item label → walk-away per piece, trader's terms
+    lot: bool = False  # DEC-026: a lot never gets a price
+    template: bool = False  # a WhatsApp template (outside the 24-hour window)
+
+
+@dataclass
+class Context:
+    now: datetime
+    kill_env: bool  # AGENT_SENDING_ENABLED
+    kill_sheet: bool  # the Control tab's sending_enabled
+    live_sending: bool
+    allowed: set[str]  # digits of channel.allowed_test_recipients
+    staff: set[str]  # digits of channel.njt_staff_numbers
+    trader: dict | None  # the Traders tab row for the recipient, if any
+    pilot_only: bool
+    takeover_until: datetime | None
+    last_inbound_at: datetime | None
+    window_hours: float
+    confirmation: str
+    banned: list[str]
+    label_numbers: set[str] = field(default_factory=set)  # numbers in the items' names: never prices
+    llm_banned: list[str] = field(default_factory=list)  # more words an LLM-written reply may not use (DEC-046)
+
+
+def _digits(number: str | None) -> str:
+    return "".join(c for c in number or "" if c.isdigit())
+
+
+def _yes(value) -> bool:
+    return str(value).strip().upper() in ("TRUE", "YES", "Y", "1")
+
+
+def label_numbers(labels: list[str]) -> set[str]:
+    """The numbers in the items' own names (5490, 840, 15.6, 8, 256): never read as prices."""
+    return {n for name in labels for n in re.findall(r"\d+(?:\.\d+)?", name)}
+
+
+def prices(text: str, numbers: set[str]) -> list[float]:
+    """Every amount in the text that reads as a price: 17.5k, 1.2 lakh, Rs 17,500, 17,500, 17500 or 17500/-,
+    and the trade shorthand 17.5 or 17 (thousands). Numbers in the items' names are not prices."""
+    low = text.lower()
+    found = [float(n) * (1000 if unit == "k" else 100000) for n, unit in _SHORTHAND.findall(low)]
+    found += [float(n.replace(",", "")) for n in _RUPEES.findall(low)]
+    found += [float(n.replace(",", "")) for n in _GROUPED.findall(low)]
+    found += [float(n) for n in _BARE.findall(low) if n not in numbers]
+    found += [float(n) * 1000 for n in _SMALL.findall(low) if n not in numbers and float(n) >= 3]
+    return found
+
+
+def _banned(text: str, phrases: list[str]) -> list[str]:
+    low = text.lower()
+    return [p.strip() for p in phrases if re.search(rf"(?<!\w){re.escape(p.strip().lower())}(?!\w)", low)]
+
+
+def recipient_problems(phone: str, c: Context) -> list[str]:
+    """Who may get a message at all: checked before a draft is made, and again before it is sent."""
+    out = []
+    number = _digits(phone)
+    if number in c.staff:
+        out.append("never a message to an NJT staff number")
+    if not (c.trader and _yes(c.trader.get("agent_enabled"))):
+        out.append("the agent isn't enabled for this trader (Traders tab)")
+    elif c.pilot_only and not _yes(c.trader.get("pilot")):
+        out.append("not a pilot trader (channel.pilot_traders_only)")
+    if not c.live_sending and number not in c.allowed:
+        out.append("live sending is off and the number isn't in channel.allowed_test_recipients")
+    return out
+
+
+def problems(o: Outgoing, c: Context) -> list[str]:
+    out = []
+    if not o.text.strip():
+        out.append("empty message")
+    if not (c.kill_env and c.kill_sheet):
+        out.append("kill switch: sending is off (AGENT_SENDING_ENABLED and the Control tab must both allow it)")
+    out += recipient_problems(o.phone, c)
+    if c.takeover_until and c.takeover_until > c.now:
+        out.append("a person is handling this chat (takeover)")
+    if not o.template and (not c.last_inbound_at or c.now - c.last_inbound_at > timedelta(hours=c.window_hours)):
+        out.append("outside the 24-hour window: only templates may go")
+    if o.template and not (c.trader and _yes(c.trader.get("opted_in"))):
+        out.append("a template goes only to a trader who opted in (Traders tab)")
+    if hits := _banned(o.text, c.banned):
+        out.append(f"commits NJT: {', '.join(hits)}")
+    if o.action in WRITTEN_BY_LLM:  # DEC-046: no number of any kind in a reply the LLM wrote, nothing like a promise, short
+        if any(ch.isdigit() for ch in o.text) or _NUMBER_WORDS.search(o.text):
+            out.append("a number in a reply the LLM wrote")
+        if hits := _banned(o.text, c.llm_banned):
+            out.append(f"sounds like a promise: {', '.join(hits)}")
+        if len(o.text) > LLM_REPLY_MAX_CHARS:
+            out.append(f"an LLM-written reply longer than {LLM_REPLY_MAX_CHARS} characters")
+    return out + _price_problems(o, c)
+
+
+@dataclass
+class AlertContext:
+    kill_env: bool  # AGENT_SENDING_ENABLED
+    kill_sheet: bool  # the Control tab's sending_enabled
+    live_sending: bool
+    allowed: set[str]  # digits of channel.allowed_test_recipients
+
+
+def alert_problems(phone: str, recipients: list[str], c: AlertContext) -> list[str]:
+    """An alert to the business's own people (DEC-049): only to alerts.recipients, only with the kill switch off, and
+    while live sending is off only to allowlisted numbers (Hard rule 1). Counts and a link only: no price check needed."""
+    out = []
+    number = _digits(phone)
+    if not (c.kill_env and c.kill_sheet):
+        out.append("kill switch: sending is off (AGENT_SENDING_ENABLED and the Control tab must both allow it)")
+    if number not in {_digits(r) for r in recipients}:
+        out.append("not in alerts.recipients")
+    if not c.live_sending and number not in c.allowed:
+        out.append("live sending is off and the number isn't in channel.allowed_test_recipients")
+    return out
+
+
+def counter_gates(record: dict, counters_sent: int, trader: dict | None, s) -> list[str]:
+    """Why a counter can't go on its own (DEC-046): empty when every gate in autonomy.auto_counter holds, and the
+    counter is sent without a buyer's approval (still through problems() above). Any reason: a buyer approves it.
+    A flag stops it unless autonomy.auto_counter.allowed_flags names it, so a flag added later stops it too."""
+    g = s.autonomy.get("auto_counter") or {}
+    if not g.get("enabled"):
+        return ["automatic counters are off"]
+    out = []
+    if not s.pricing.rules_confirmed:
+        out.append("pricing rules not confirmed (pricing.rules_confirmed)")
+    if record.get("attachment_kind") in ("pdf", "spreadsheet") or _yes((trader or {}).get("lot_seller")):
+        out.append("a lot: never a price (DEC-026)")
+    if record.get("llm_confidence") != "high":
+        out.append(f"read with {record.get('llm_confidence') or 'unknown'} confidence")
+    flags = {f.strip() for f in (record.get("flags") or "").split(",") if f.strip()}
+    if hits := sorted(flags - set(g.get("allowed_flags") or [])):
+        out.append(f"assumed, derived or unusual: {', '.join(hits)}")
+    if (record.get("ratio") or 0) > g.get("max_ratio", 0):
+        out.append(f"their price is {record.get('ratio'):.2f}x target, above {g.get('max_ratio')}x")
+    value = (record.get("their_price_inr") or 0) * (record.get("qty") or 0)
+    if not record.get("qty"):
+        out.append("quantity not stated")
+    elif value > g.get("max_value_inr", 0):
+        out.append(f"worth {value:,.0f}, above {g.get('max_value_inr'):,}")
+    if counters_sent + 1 > g.get("max_round", 0):
+        out.append(f"counter {counters_sent + 1}: only the first {g.get('max_round')} go on their own")
+    if not _yes((trader or {}).get(g.get("trader_column", "auto_counter"))):
+        out.append(f"trader not ticked {g.get('trader_column', 'auto_counter')} in the Traders tab")
+    return out
+
+
+def _price_problems(o: Outgoing, c: Context) -> list[str]:
+    if not prices(o.text, c.label_numbers):
+        return []
+    out = []
+    if o.lot:
+        out.append("a price for a lot: never sent (DEC-026)")
+    if o.action not in PRICE_ACTIONS:
+        out.append(f"a price in a {o.action} message: only a price template may carry one")
+    if c.confirmation.lower() not in o.text.lower():
+        out.append(f"a price without '{c.confirmation}'")
+    if not o.walk_aways:
+        return out + ["a price with no walk-away to check it against"]
+    lowest = min(o.walk_aways.values())
+    for line in o.text.splitlines():
+        named = [w for name, w in o.walk_aways.items() if name.lower() in line.lower()]
+        cap = named[0] if len(named) == 1 else lowest  # several items or none on the line: the strictest
+        if any(p > cap + 0.5 for p in prices(line, c.label_numbers)):
+            out.append("a price above the walk-away")
+            break
+    return out
