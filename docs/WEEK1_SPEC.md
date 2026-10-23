@@ -1,5 +1,7 @@
 # Week 1 spec — NJT Purchase Agent
 
+> **Superseded by `docs/BUILD_SPEC.md` (7 Oct 2026).** Kept for history only. Don't build from it.
+
 Period: week 1 (week of 4 Oct 2026). Owner: Vishal.
 
 ---

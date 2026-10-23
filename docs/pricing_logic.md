@@ -1,11 +1,17 @@
 # Pricing logic
 
-How `njt/pricing.py` prices an offer with NJT's Target-ROCE quotation template (DEC-019, DEC-031). Symbolic on purpose: every number is read from the template at runtime, by named range.
+How `njt/pricing.py` prices an offer with NJT's Target-ROCE model (DEC-019, DEC-031, DEC-033). Symbolic on purpose: every number is read from NJT's sheets at runtime.
 
-**Checked 11 Oct 2026** against NJT's template (9 rows, Google's cached values) and the private test copy (the same 9 rows plus 15 invented rows, recalculated by LibreOffice), using `tests/test_pricing.py`:
-- **Quotes:** all 33 reproduced exactly.
-- **In-between values:** each one the quote is built from also matches. Google's cached values differ from a recalculation by about 1e-10 relative, because K is a long fraction.
-- **Offer path** (structured fields → template labels): of the 24 test-copy rows, 20 get the sheet's quote for both grades. The other 4 are refused by agreed rules:
+**Two sheets (DEC-033).**
+- **The master quotation sheet** is NJT's main sheet. From it come the selling prices (8/256 and 16/512), K and C for each grade, RAM and storage rates, and the GST %. Its tabs are found by their header labels, since it has no named ranges.
+- **"NJ Quotation Template - ROCE"** supplies the formula and whatever the master lacks: processor generations, RAM rates by DDR type, and the quote settings (floor, standard deduction, not-working %, 16/512 cut-off, series/screen/touch/GPU amounts, Mac and Chromebook factors).
+- **Where both hold a value, the master's wins.** `PriceTemplate.differences` lists the template's processor and storage values that disagree with the master or fill a gap (labels only), and the pipeline prints it at start. An offer priced on a processor or storage value the master lacks is flagged `rate_from_template`. RAM rates by DDR type come from the template by design and aren't flagged.
+- **13 Oct files:** the template's 8/256 selling prices differ from the master's for 31 of 48 laptop processors (P28). Everything else they share matches.
+
+**Checked 13 Oct 2026** with `tests/test_pricing.py`:
+- **Template formula:** 36 rows reproduced (NJT's 14 template rows plus 22 invented ones covering touch, GPU, Mac, Chromebook, dead units, desktops and the floor). They were recalculated by Excel, because the downloaded template holds no computed values. Quotes are exact; the values in between match to 1e-9.
+- **Master:** the engine's selling prices, K and C reproduce the master's own buy prices (K × SP − C, rounded, never below 0) for all 214 processor and grade cells.
+- **Offer path:** of the 36 rows, 28 price exactly as the sheet does; the 4 Mac and Chromebook rows price by NJT's interim rule (the factor on CP, not the sheet's SP), checked against the same formula with that one change; 4 are refused:
   - 13th gen with DDR4: the old RAM check
   - a bare Pentium (P16)
   - "I5" with no generation (P14)
@@ -15,82 +21,88 @@ How `njt/pricing.py` prices an offer with NJT's Target-ROCE quotation template (
 
 ```
 R   SP config      16/512 if the processor row's gen ≥ Gen_16_512, else 8/256   (gen blank → 0)
-S   base SP        the processor row's SP for that config                       (not found → no quote)
-T   SP adjustment  Premium_Adj | Entry_Adj by series; Disp_LT14_Adj if screen < 14, Disp_GE15_Adj if ≥ 15
-U   SP             S + T
-V W K, C           K_by_Grade, C_by_Grade for "<Type> <Grade>", else "<Type> As Is"
-X   buy at std     K × SP − C
-Y   std RAM        16GB DDR4 (16/512); 8GB DDR4 if gen ≥ 7, else 8GB DDR3 (8/256)
-Z   std SSD        512SSD (16/512) or 256SSD (8/256)
-AA  processor      X − Y − Z
-AB AC              offered RAM and storage values (not found → 0)
-N   quote          ROUND(MAX(Quote_Floor, MAX(0, AA) × (NotWorking_Pct if Not Working) + AB + AC − Std_Deduction), 0)
+S   base SP        the processor's SP for that config                           (not found → no quote)
+T U K, C           for "<Type> <Grade>", else "<Type> As Is"
+V   base CP        K × SP − C
+W   CP additions   Premium_Adj | Entry_Adj by series; Disp_LT14_Adj if screen < 14, Disp_GE15_Adj if ≥ 15;
+                   Touch_Adj if touch; INT(GPU GB ÷ 2) × GPU_Adj_per_2GB   (all in rupees)
+X   CP             V + W
+Z   std RAM        16GB DDR4 (16/512); 8GB DDR4 if gen ≥ 7, else 8GB DDR3 (8/256)
+AA  std SSD        512SSD (16/512) or 256SSD (8/256)
+AB  processor      X − Z − AA
+AC AD              offered RAM and storage values (not found → 0)
+N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not Working) + AC + AD − Std_Deduction), 0)
 ```
 
 - **The template's own arithmetic.** The engine follows it operation for operation, so the floats match. ROUND is spreadsheet rounding (half away from zero). Lookups are case-insensitive, and the first match wins.
-- **K and C** are read as the values the template computes. If NJT changes how K is built (P18), the engine follows automatically.
+- **K and C** are the values the master computes. Since 13 Oct, C includes GST and a capex charge; the engine follows whatever the master computes.
 - **Two grades are priced:** Grade A and As Is. Grade B is never priced (DEC-023).
-- **Cash target** = quote ÷ (1 + `njt_gst_rate`) while `target_includes_gst` is true (P17; Vishal's decision, pending Vishesh). If the quote turns out to be cash, the switch goes to false and cash target = quote.
-- **Comparing with a trader's price** (DEC-020, `gst_compare_divisors`): the trader's price is divided by a factor before comparing.
+- **Cash target** = quote ÷ 1.09 (`pricing.cash_gst_factor`). The quote includes GST (P17, answered 13 Oct), and NJT counts a cash price at × 1.09 against it: "15K cash" is 16,350 incl GST (DEC-054, NJT 23 Oct). Until 23 Oct it was quote ÷ 1.18, the master's GST %, which judged offers about 8% more expensive than NJT does.
+- **Comparing with a trader's price** (DEC-020, `gst_compare_divisors`): the trader's price is divided by a factor and compared with the cash target. That is NJT's own comparison, the price in GST-inclusive terms against the quote:
 
-  | Trader's terms | Compared as |
-  |---|---|
-  | cash X | X |
-  | "X + gst" | X |
-  | "X incl gst" | X ÷ 1.09 |
-  | not stated | treated as cash, flagged `gst_terms_assumed_cash` |
+  | Trader's terms | Compared as | NJT's view |
+  |---|---|---|
+  | cash X | X | X × 1.09 against the quote |
+  | "X + gst" | X | the same, while traders bill 9% (P36) |
+  | "X incl gst" | X ÷ 1.09 | X against the quote |
+  | not stated | treated as cash, flagged `gst_terms_assumed_cash` | |
 
-## Rules the template doesn't have
+  Counters and the walk-away are worked out the same way and given in the trader's own terms. A cash counter at target is quote ÷ 1.09, rounded down to 100.
+
+## Rules outside the template's formula
 
 | Rule | Source | Engine |
 |---|---|---|
 | RAM validity | the old Proposal Form's RAM check (DEC-031) | 13th gen+ must be DDR5; 8th–12th must be DDR4; below 8th, DDR5 is rejected. A processor with no generation in its label isn't checked. Rejected → `impossible_config`, no price. |
-| Mac | NJT's quotation skill (P19) | base SP × `Mac_Factor`, laptop tables, K and C. Apple silicon → Ask NJT. Flags `mac_sp_factor`, `skill_rule_unconfirmed` |
-| Chromebook | skill (P19) | base SP × `Chromebook_Factor`. Flags `chromebook_sp_factor`, `skill_rule_unconfirmed` |
-| GPU | skill (P19) | quote + (GB ÷ 2, rounded down) × `GPU_Adj_per_2GB`, before the floor and the rounding. Flags `gpu_uplift`, `skill_rule_unconfirmed`. The template's label calls this an "SP uplift" (P19). |
+| Mac | NJT's message, 13 Oct (DEC-033); interim until NJT's ERP logic | base CP × `Mac_Factor`, then the formula as usual, on the laptop tables, K and C. The template puts the factor on SP instead (P27). Apple silicon → Ask NJT. Flags `mac_cp_factor`, `interim_rule` |
+| Chromebook | same | base CP × `Chromebook_Factor`. Flags `chromebook_cp_factor`, `interim_rule` |
 
-- **Where the skill's rules live:** `njt/pricing_extras.py`, each with its own switch under `pricing.extras`.
-- **Switched off:** Mac and Chromebook offers go to Ask NJT and are never priced as a plain laptop. A GPU is ignored, as the template does, with the flag `gpu_ignored`.
+- **Where the interim rule lives:** `njt/pricing_extras.py`, each kind with its own switch under `pricing.extras`. Switched off, that kind goes to Ask NJT; it's never priced as a plain laptop.
+- **GPU and touch** are part of NJT's formula now (column W), not extras.
 
 ## From an offer to template labels (`njt/vocabulary.py`)
 
-- **Matching by format.** Labels are matched by their format ("I5-10TH", "8GB DDR4", "256SSD"), never from a list typed into the code.
+- **Matching by format.** Labels are matched by their format ("I5-10TH", "8GB DDR4", "256SSD"), never from a list typed into the code. The two sheets' labels are matched ignoring case and spaces ("16 GB DDR4" = "16GB DDR4").
   - If two labels mean the same thing at different prices, the field is ambiguous and goes to Ask NJT.
-  - A bare "Pentium" always goes to Ask NJT, because it could be either Pentium row (P16).
-  - These labels can't be reached from an offer and escalate: AMD A-series processors, dual-drive storage, "no RAM" and "no HDD".
-- **Ask, don't assume (DEC-032).** Anything the price depends on that the trader didn't write is asked, in the one ask that lists every missing field. The only things filled in are those covered by agreed rules: DEC-021, DEC-022 and series (below).
+  - A bare "Pentium" always goes to Ask NJT (P16).
+  - "No RAM" or "no SSD/HDD" written (read as 0) lands on the template's "NO RAM" and "no HDD" rows, so the standard part comes off as DEC-019 swaps any part (DEC-051). Two drives land on a combined row ("256 GB SSD - 1TB"), either order, never on their sum; a pair the table lacks, including any two-drive desktop, is Ask NJT.
+  - AMD A-series processors still can't be reached from an offer and escalate.
+- **Ask, don't assume (DEC-032).** Anything the price depends on that the trader didn't write is asked: one question per message, in a set order (DEC-034). The only things filled in are those covered by agreed rules: DEC-021, DEC-022 and series (below).
 - **RAM type not stated (DEC-021),** by a generation the trader wrote: below 6th gen → DDR3; 6th–12th → DDR4; 13th and above → DDR5.
-  - The template has no DDR5 rates, so 13th gen and above goes to Ask NJT (P21).
+  - The sheets have no DDR5 rates, so 13th gen and above goes to Ask NJT (P21).
   - With no written generation (Ryzen, Core M), the agent asks for the RAM type.
   - A stated type wins, subject to the RAM check.
 - **Storage type not stated (DEC-022),** flagged `storage_type_assumed`:
   - 128/240/256/480/512 → SSD; 160/320/500/750/1000 → HDD.
-  - 250 → HDD below 10th gen, the 256 SSD entry from 10th gen. With no written generation, the agent asks SSD or HDD, even if it is also asking for the generation.
+  - 250 → HDD below 10th gen, the 256 SSD entry from 10th gen. With no written generation, the agent asks SSD or HDD.
   - Any other size → the agent asks.
-  - A stated "250 GB SSD" has no template entry → Ask NJT (P26).
-- **Brand (P10):** Dell, HP and Lenovo are priced. Other brands go to Ask NJT, and Apple is priced only through the Mac rule.
+  - A stated "250 GB SSD" has no entry → Ask NJT (P26).
+- **Brand (P10):** Dell, HP and Lenovo are priced. Other brands go to Ask NJT, Chromebooks included (an Acer or Asus Chromebook goes to Ask NJT), and Apple is priced only through the Mac rule.
+- **Desktop Macs** (iMac, Mac mini) take the laptop path, so the agent asks for screen and touch too (P19, open).
 - **Asked when not stated:**
   - generation (P14)
-  - screen size, for laptops (P15)
+  - screen size and touch, for laptops (P15, DEC-033)
   - working or dead
   - laptop or desktop (an all-in-one goes to Ask NJT)
   - a dedicated graphics card ("integrated" or "no graphics" counts as stated: none)
   - per piece or lot, unless qty is 1 (in `normalise.py`)
-- **Series** not stated → no uplift, flagged `series_not_stated`. A trader can't answer this: it's NJT's classification from the model (P22).
+- **Series** not stated → no addition, flagged `series_not_stated`. A trader can't answer this: it's NJT's classification from the model (P22).
 - **Grade B** is never priced: the pipeline escalates it (DEC-023).
-- **Desktops** ignore the screen.
+- **"Import"** isn't one of NJT's grades: a trader who writes it is asked Grade A or As Is (DEC-023).
+- **Desktops** have no screen or touch in the template.
 - **Every priced result** carries `pricing_rules_unconfirmed` until `pricing.rules_confirmed` is true. A target at the quote floor is flagged `target_at_floor`.
 
 ## Safety
 
-- **Formula check at load.** The first laptop row and the first desktop row in Summary must hold the formulas `pricing.py` mirrors (LibreOffice's `FALSE()` spelling is accepted). If NJT changes them, loading stops with `SheetChanged`. Missing named ranges and non-numeric rates stop it too.
-- **Which file.** The engine reads `pricing.template_path`, and every result records its `sheet_hash`. Private test copies go in `data/raw/pricing/roce/oracles/`.
+- **Formula check at load.** The first laptop row and the first desktop row in Summary must hold the formulas `pricing.py` mirrors (LibreOffice's `FALSE()` spelling is accepted). If NJT changes them, loading stops with `SheetChanged`. Missing named ranges, non-numeric settings, and master headers, K, C or GST rows that can't be found stop it too.
+- **Which files.** The engine reads `pricing.master_path` and `pricing.template_path`, and every result records a `sheet_hash` of both. Private test copies go in `data/raw/pricing/roce/oracles/`; superseded copies in `roce/archive/`.
 
 ## Not proven by the test rows
 
 - **Rounding ties:** no row lands on one.
-- **The skill's rules:** no formula in the template uses them, so there's no oracle. The tests check how they relate to the template formula instead: SP scaled by the factor, quote moved by the GPU amount.
-- **Live rates:** the template's rate tables are a snapshot. Master or template is P25; live reading is P12.
+- **Mac and Chromebook on CP:** NJT's sheet has no formula for it (the template's is on SP), so there's no oracle. The tests check the relationship instead: the base CP scaled by the factor, nothing else changed.
+- **Live rates:** the downloaded files are snapshots. Reading the live master is P12.
+- **Excel as the oracle:** the template rows were recalculated by Excel, not Google Sheets. On 9 Oct, LibreOffice matched Google's own results on every quote; Excel uses the same standard functions.
 
 ## Legacy engine
 
