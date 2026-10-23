@@ -1,16 +1,17 @@
-"""Offline run over exported chats: parse → extract (LLM) → normalise → price.
+"""Offline run over exported chats: parse → extract (LLM) → normalise → match demand → price → decide.
 
-    uv run python -m purchase_agent.pipeline --chat eval/synthetic/chats --staff "Ravi (NJT Purchase)"
+    uv run python -m purchase_agent.pipeline --chat eval/synthetic/chats --staff "Ravi (NJT Purchase)" \
+        --demand eval/synthetic/to_purchase.csv [--to-sheet] [--read-files]
 
-Every trader message gets at least one record (coverage); the run stops if one doesn't. Outcome
-rules, tabs and the output sheet come in A4, so `status` and `ratio` here are preliminary.
-Nothing is sent anywhere. Records go to a CSV (default data/out/records.csv).
+Every trader message gets at least one record (coverage); the run stops if one doesn't. Nothing is
+sent to traders. A PDF or Excel list exported with the chat is read only with --read-files. Records go
+to a CSV (default data/out/records.csv); --to-sheet also writes the tabs to outputs.google_sheet_id,
+for invented chats only until that sheet is NJT's own (Hard rule 5).
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
 from collections import Counter
 from pathlib import Path
@@ -18,50 +19,100 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
+from purchase_agent.core import documents
 from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
+from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
-from purchase_agent.njt.extract import ITEM_INTENTS, PROMPT_VERSION, ExtractedItem, extract
+from purchase_agent.njt import sources
+from purchase_agent.njt.decide import TABS, Rules, decide, route
+from purchase_agent.njt.demand import Demand
+from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
+                                        extract, extract_document)
 from purchase_agent.njt.normalise import normalise
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
 INBOUND_ROLES = {"trader", "unknown"}
+SYNTHETIC = ROOT / "eval" / "synthetic"  # invented chats: the only ones a non-NJT sheet may hold
 
 
 class Record(BaseModel):
     record_id: str
     message_id: str
     chat: str
+    sender: str | None = None
+    sender_phone: str | None = None
     line_no: int | None
     sent_at: str
     intent: str | None = None
+    asks: list[dict] = []  # what the message asks NJT (DEC-046): [{kind, summary}], kind requirements, best_price...
     item_index: int | None = None
     item: str = ""
     condition: str | None = None
     gst_terms: str | None = None
     qty: int | None = None
     their_price_inr: float | None = None
-    status: str
+    status: str  # what processing found: priced, incomplete, ask_njt...
+    llm_confidence: str | None = None  # the item's reading: high / medium / low (an automatic counter needs high)
+    outcome: str = ""  # spec §9, from njt/decide.py
+    tab: str = ""  # where the record appears besides the Offers Log
     target_basis: str | None = None
     target_inr: float | None = None  # cash target: the comparison basis
+    target_grade_a_inr: float | None = None  # a stock list's row with no grade stated: both cash targets, shown to the
+    target_as_is_inr: float | None = None  # buyer only, never compared or sent (DEC-045)
     quote_inr: float | None = None  # the template's quote for that grade (GST-inclusive, P17)
     ratio: float | None = None
+    demand_match: str | None = None  # match, partial, none or no_demand_data (spec §8); items only
+    requirement_ref: str = ""  # the To Purchase rows the item fits
+    requirements: str = ""  # those rows as written in that version (records CSV only: no sheet tab shows it)
+    requirement_ids: str = ""  # the fitting rows' ids ("2, 4"): a reply to a push prefers the pushed ones (B3)
+    push_id: str = ""  # the push this message answers, if any (spec §12)
     missing: str = ""
     reason: str = ""
     flags: str = ""
+    attachment_kind: str | None = None  # on a stock list's items too: pdf or spreadsheet (B4)
     media_ref: str | None = None
+    page: int | None = None  # a stock list item's page (PDF) and row (the sheet's row, or the list's serial number)
+    row: int | None = None
+    sheet: str = ""  # a spreadsheet item's sheet
     sheet_labels: str = ""
+    battery: str | None = None  # DEC-027's Grade A checks, as the trader wrote them (asked when not stated)
+    display: str | None = None
+    paint: str | None = None
+    offer_status: str = ""  # spec §6.4's lifecycle, kept by the conversation layer (B2); "" offline
+    thread_id: str = ""  # the offer this version belongs to: its sheet rows are keyed by it (B2); "" offline
+    last_counter_inr: float | None = None  # our last counter, in the trader's GST terms
+    lost_reason: str = ""  # price_above_band / trader_declined / no_reply
     model: str | None = None
     prompt_version: str | None = None
     pipeline_version: str
     config_hash: str
     sheet_hash: str
+    demand_hash: str = ""  # which To Purchase version it was matched against (njt/sources.py); "" without demand
+
+
+ASSUMABLE = {"working", "touch", "gpu_gb", "screen_in"}  # what a stock list's row may leave out (list_assumptions)
+ASSUMED_FLAGS = {"working": "working_assumed", "touch": "touch_assumed", "gpu_gb": "gpu_assumed",
+                 "screen_blank": "screen_not_stated"}
+
+
+def _both_grades(priced, cfg) -> dict:
+    """Grade A and As Is cash targets, for the buyer (DEC-045)."""
+    both = {g: target_for(priced, g, cfg)[1] for g in ("grade_a", "as_is")}
+    return dict(target_grade_a_inr=both["grade_a"] and round(both["grade_a"], 2),
+                target_as_is_inr=both["as_is"] and round(both["as_is"], 2))
+
+
+def _split(joined: str) -> list[str]:
+    return joined.split(", ") if joined else []
 
 
 def _summary(i: ExtractedItem) -> str:
     cpu = f"{i.cpu_tier or '?'}" + (f"-{i.cpu_gen}" if i.cpu_gen else "")
-    ram = f"{i.ram_gb:g}" if i.ram_gb else "?"
-    storage = (f"{i.storage_gb:g}" if i.storage_gb else "?") + (f" {i.storage_type}" if i.storage_type else "")
+    ram = f"{i.ram_gb:g}" if i.ram_gb is not None else "?"  # 0: "no RAM" written
+    storage = (f"{i.storage_gb:g}" if i.storage_gb is not None else "?") + (f" {i.storage_type}" if i.storage_type else "")
+    if i.storage2_gb is not None:
+        storage += f" + {i.storage2_gb:g}" + (f" {i.storage2_type}" if i.storage2_type else "")
     parts = [p for p in (i.brand, i.model_raw) if p] + [cpu, f"{ram}/{storage}"]
     if i.screen_in:
         parts.append(f'{i.screen_in:g}"')
@@ -75,34 +126,55 @@ def _summary(i: ExtractedItem) -> str:
 
 
 class Pipeline:
-    def __init__(self, settings: Settings, sheet: PriceTemplate, llm: LLM) -> None:
+    def __init__(self, settings: Settings, sheet: PriceTemplate, llm: LLM, demand: Demand | None = None,
+                 export_files: bool = False) -> None:
         self.s = settings
         self.sheet = sheet
         self.llm = llm
+        self.demand = demand  # None: no demand data, so rule 6 rules nothing out
+        self.export_files = export_files  # read lists found next to exported chats (--read-files); live files always
+        self.rules = Rules.from_settings(settings)
         self.calls: list[dict] = []  # one entry per extraction call: counts only, no text
 
     def _base(self, m: Message, suffix: str = "") -> dict:
         return dict(
-            record_id=m.message_id[:16] + suffix, message_id=m.message_id, chat=m.chat_name,
+            record_id=m.message_id + suffix, message_id=m.message_id, chat=m.chat_name,
+            sender=m.sender, sender_phone=m.sender_phone,
             line_no=m.line_no, sent_at=m.sent_at.isoformat(), pipeline_version=self.s.pipeline_version,
             config_hash=self.s.config_hash, sheet_hash=self.sheet.sheet_hash, media_ref=m.media_ref,
+            demand_hash=self.demand.source_hash if self.demand else "",
         )
 
     def _failed(self, m: Message, suffix: str, what: str, e: Exception, **extra) -> Record:
-        return Record(**self._base(m, suffix), model=self.s.llm.model, prompt_version=PROMPT_VERSION,
-                      status="needs_human", reason=f"{what} failed: {type(e).__name__}: {e}"[:300], **extra)
+        return Record(**{**self._base(m, suffix), "model": self.s.llm.model, "prompt_version": PROMPT_VERSION,
+                         "status": "needs_human", "reason": f"{what} failed: {type(e).__name__}: {e}"[:300], **extra})
 
     def process(self, m: Message, context: list[Message]) -> list[Record]:
-        """At least one record per inbound message, whatever fails (coverage invariant)."""
+        """At least one record per inbound message, whatever fails (coverage invariant), each with
+        its outcome and tab."""
+        records = self._records(m, context)
+        usable_text = any(r.item_index is not None for r in records)  # the text (or caption) held an offer
+        return [self.decided(r, usable_text) for r in records]
+
+    def decided(self, r: Record, usable_text: bool = False) -> Record:
+        d = decide(r.status, rules=self.rules, flags=_split(r.flags), missing=_split(r.missing), ratio=r.ratio,
+                   qty=r.qty, unit_price_inr=r.their_price_inr, attachment_kind=r.attachment_kind,
+                   usable_text=usable_text, demand_match=r.demand_match)
+        return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
+
+    def _records(self, m: Message, context: list[Message]) -> list[Record]:
         if m.deleted:
             return [Record(**self._base(m), status="deleted")]
-        records = []
-        if m.attachment_kind:  # stored and linked, never read here (PDF reading arrives in B4)
-            records.append(Record(**self._base(m, "-att"), status="attachment_linked", reason=m.attachment_kind))
+        records, listed = [], None
+        if m.attachment_kind:  # stored and linked; a stock list is read (B4), anything else never is
+            listed = self.document(m, context)
+            records = listed if listed is not None else [Record(
+                **self._base(m, "-att"), status="attachment_linked", reason=m.attachment_kind, attachment_kind=m.attachment_kind)]
             if not m.text:
                 return records
+        list_items = any(r.item_index is not None for r in listed or [])
         try:
-            result = extract(self.llm, m, context)
+            result = extract(self.llm, m, context, self.s.extraction.item_lines_per_call)
         except Exception as e:  # API error, refusal, truncated output
             self.calls.append({"line": m.line_no, "source": "error"})
             return records + [self._failed(m, "", "extraction", e)]
@@ -111,59 +183,180 @@ class Pipeline:
         self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
                            **({} if result.from_cache else u.__dict__)})
         ex = result.parsed
-        versions = dict(model=result.model, prompt_version=result.prompt_version, intent=ex.intent)
+        versions = dict(model=result.model, prompt_version=result.prompt_version, intent=ex.intent,
+                        asks=[a.model_dump() for a in ex.asks])
         if not ex.items:
             status = "needs_human" if ex.intent in ITEM_INTENTS else "not_an_offer"
             reason = f"{ex.intent} but no items extracted" if status == "needs_human" else ""
+            if status == "needs_human" and list_items:  # "stock list attached": the offer is the list, read above
+                status, reason = "not_an_offer", "the offer is the attached list"
             return records + [Record(**self._base(m), **versions, status=status, reason=reason)]
-        return records + [self._item(m, item, versions) for item in ex.items]
+        # Record ids use the item's position, not the LLM's item_index, so they can't collide.
+        caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
+        if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
+            caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, "caption_with_list"]))}) for r in caption]
+        return records + caption
 
-    def _item(self, m: Message, item: ExtractedItem, versions: dict) -> Record:
+    def document(self, m: Message, context: list[Message]) -> list[Record] | None:
+        """A stock list sent as a PDF or spreadsheet (spec §13): every row an item, priced and routed like a text
+        item, plus the file's own record. The caption goes with the file, for terms that cover the whole list
+        (it is also read on its own, by _records). None when the file isn't one to read (another kind, switched
+        off, not on disk, or next to an export without export_files): it is linked for a buyer as before."""
+        d = self.s.documents
+        if (not {"pdf": d["pdf_enabled"], "spreadsheet": d["xlsx_enabled"]}.get(m.attachment_kind)
+                or (m.source == "export" and not self.export_files) or not (path := self.file(m))):
+            return None
+        kind = m.attachment_kind
+        own = dict(**self._base(m, "-att"), attachment_kind=kind)
         try:
-            return self._price_item(m, item, versions)
-        except Exception as e:
-            return self._failed(m, f"-{item.item_index}", "pricing", e, intent=versions["intent"],
-                                item_index=item.item_index, item=_summary(item))
+            doc = documents.read(path, pages_per_call=d["pages_per_call"], rows_per_call=d["rows_per_call"],
+                                 max_pages=d["max_pages"], max_rows=d["max_rows"], max_mb=d["max_file_mb"],
+                                 source_sheet=d.get("source_sheet_marker"), merge=d.get("merge_repeated_rows", True))
+        except documents.TooLarge as e:
+            return [Record(**own, status="document_too_large", reason=f"{kind}: {e}")]
+        except (documents.Unreadable, OSError) as e:
+            return [Record(**own, status="document_unreadable", reason=f"{kind}: {e}")]
+        records: list[Record] = []
+        failed, notes, list_prices, kinds = 0, [], [], set()
+        for chunk in doc.chunks:
+            try:
+                result = extract_document(self.llm, m, chunk, context, self.s.llm.document_model, d["max_output_tokens"])
+            except Exception as e:  # this part only: the others' items stand
+                self.calls.append({"line": m.line_no, "source": "error"})
+                failed += 1
+                records.append(self._failed(m, f"-x{failed}", f"reading {chunk.label}", e, attachment_kind=kind,
+                                            model=self.s.llm.document_model or self.s.llm.model,
+                                            prompt_version=DOCUMENT_PROMPT_VERSION))
+                continue
+            self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
+                               **({} if result.from_cache else result.usage.__dict__)})
+            ex = result.parsed
+            kinds.add(ex.document_kind)
+            versions = dict(model=result.model, prompt_version=DOCUMENT_PROMPT_VERSION, intent="new_offer")
+            for it in ex.items:
+                # the page within the part the model saw, made the file's page; one outside the part is a misreading
+                page = chunk.first_page + it.page - 1 if doc.kind == "pdf" and it.page and 1 <= it.page <= chunk.pages else None
+                row = None if doc.kind == "xls" else it.row  # an old .xls had no row numbers from us: the model's would be guesses
+                merged = chunk.counts.get(row) if row else None  # one line for identical rows: its count is the quantity
+                if merged and it.qty in (None, 1):
+                    it = it.model_copy(update={"qty": merged})
+                n = sum(r.item_index is not None for r in records) + 1
+                r = self.item(m, f"-d{n}", it, versions, listed=True)
+                flags = ", ".join(filter(None, [r.flags, "identical_rows_merged" if merged else ""]))
+                records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
+                                                    "sheet": chunk.sheet}))
+            list_prices += [ex.list_price_text] if ex.list_price_text else []
+            notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
+        items = sum(r.item_index is not None for r in records)
+        if not items and failed:  # nothing read: one record, for a buyer to open the file (Escalations)
+            why = "; ".join(r.reason for r in records)
+            return [Record(**own, status="attachment_linked", reason=f"{kind}: nothing read: {why}"[:300])]
+        unit = ("page" if doc.kind == "pdf" else "row") + ("s" if doc.size != 1 else "")
+        merged = f" ({doc.lines} after merging identical rows)" if doc.lines and doc.lines < doc.size else ""
+        read = f"{kind}: {f'{doc.size} {unit}{merged}, ' if doc.size else ''}{items} items read" + (f", {failed} parts failed" if failed else "")
+        # A price for the whole list goes to a buyer: it can't be split across the rows (DEC-026)
+        status = f"{kind}_no_items" if not items else "document_lot_price" if list_prices else "document_read"
+        if not items and kinds and kinds <= PAPERWORK:  # an invoice, e-way bill, ledger…: recorded, not a buyer's job (DEC-048)
+            status = "document_not_offer"
+        reason = "; ".join([read, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
+                            *(k.replace("_", " ") for k in sorted(kinds - {"stock_list", "other"})), *dict.fromkeys(notes)])
+        return [Record(**own, status=status, reason=reason[:300]), *records]
 
-    def _price_item(self, m: Message, item: ExtractedItem, versions: dict) -> Record:
+    def _list_assumptions(self, q) -> dict:
+        """What documents.list_assumptions fills in for a stock list's row that leaves it out."""
+        a = self.s.documents.get("list_assumptions") or {}
+        fill = {k: a[k] for k in ("working", "touch", "gpu_gb") if a.get(k) is not None and getattr(q, k) is None}
+        if a.get("screen") == "blank" and q.screen_in is None:
+            fill["screen_blank"] = True
+        return fill
+
+    def file(self, m: Message) -> Path | None:
+        """The message's file on disk: stored on receipt (live, under the project) or next to an export."""
+        if not m.media_ref or m.media_ref.startswith("http"):
+            return None
+        ref = Path(m.media_ref)
+        bases = [Path(m.source_file).parent] if m.source_file else []
+        for p in [ref] if ref.is_absolute() else [b / ref for b in [*bases, ROOT]]:
+            if p.is_file():
+                return p
+        return None
+
+    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
+        """One offer item's record, before decide(). The eval also runs gold items through here."""
+        try:
+            return self._price_item(m, suffix, item, versions, listed)
+        except Exception as e:
+            return self._failed(m, suffix, "pricing", e, intent=versions["intent"], asks=versions.get("asks", []), model=versions["model"],
+                                prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
+                                qty=item.qty)
+
+    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         cfg = self.s.pricing
         n = normalise(item, cfg)
+        summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
+        q = n.query
+        dm = self.demand.match(q.device_type, q.brand, q.model, q.cpu_tier, q.cpu_gen) if self.demand else None
+        demand = dict(demand_match=dm.result if dm else "no_demand_data",
+                      requirement_ref=self.demand.ref(dm.req_ids) if dm else "",
+                      requirements=self.demand.describe(dm.req_ids) if dm else "",
+                      requirement_ids=", ".join(dm.req_ids) if dm else "")
+        if dm:
+            n.flags += [*dm.flags, *(["demand_partial"] if dm.result == "partial" else [])]
         if n.condition == "grade_b":  # never priced: a buyer handles it (DEC-023)
-            return Record(**self._base(m, f"-{item.item_index}"), **versions, item_index=item.item_index,
-                          item=_summary(item), condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
+            return Record(**self._base(m, suffix), **versions, **demand, item_index=item.item_index,
+                          item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
                           flags=", ".join(dict.fromkeys(n.flags)))
         priced = self.sheet.price(n.query)
         flags = n.flags + priced.flags
         missing = list(dict.fromkeys(priced.missing_fields + n.missing))
         basis = target = quote = ratio = None
+        grades: dict = {}
+        reference = False
+        if listed and (fill := self._list_assumptions(q)):
+            # A stock list's row: what the list leaves out is assumed, never asked (Vishal, 19 Oct; N8 with NJT).
+            # The targets that gives are for the buyer only: never compared with the trader's price, never sent.
+            missing = [f for f in missing if f not in ASSUMABLE]
+            if priced.status == "incomplete":
+                again = self.sheet.price(q.model_copy(update=fill))
+                flags += [ASSUMED_FLAGS[k] for k in fill] + [f for f in again.flags if f not in flags]
+                if again.status == "priced":
+                    grades, reference = _both_grades(again, cfg), True
+                elif again.status in ("ask_njt", "impossible_config"):  # the template can't price it even so
+                    priced = again
         if priced.status == "priced":
             basis, target, tflags = target_for(priced, n.condition, cfg)
+            if listed and basis is None:  # a stock list's row with no grade stated: both, for the buyer only (DEC-045)
+                grades = _both_grades(priced, cfg)
             flags += tflags
             quote = priced.targets[basis].quote_inr if basis else None
-            if target and target > 0 and n.unit_price_inr:
+            gst_asked = n.gst_terms == "unknown" and cfg.ask_gst_terms  # asked, not assumed (DEC-032)
+            if target and target > 0 and n.unit_price_inr and not gst_asked:
                 if n.gst_terms == "unknown":
-                    flags.append("gst_terms_assumed_cash")  # DEC-020
-                ratio = round(n.unit_price_inr / cfg.gst_compare_divisors.get(n.gst_terms, 1.0) / target, 3)
-
-        # Preliminary routing, in the order of spec §9 rules 3-7.
-        if "llm_low_confidence" in flags or "price_out_of_range" in flags:
-            status = "needs_human"
-        elif priced.status in ("ask_njt", "impossible_config"):
-            status = priced.status
-        elif missing:
-            status = "incomplete"
-        else:
-            status = "priced"
+                    flags.append("gst_terms_assumed_cash")  # DEC-020, when ask_gst_terms is off
+                # Unrounded: the band's edge is compared exactly; the sheet shows it rounded.
+                ratio = n.unit_price_inr / cfg.gst_compare_divisors.get(n.gst_terms, 1.0) / target
+        if priced.status == "impossible_config":
+            flags.append("impossible_config")
+        status = priced.status  # priced, incomplete, ask_njt or impossible_config: decide() applies §9
+        if reference:  # priced only by assuming: nothing to compare; asked only what the list must state
+            status = "incomplete" if missing else "reference_priced"
         labels = priced.labels.model_dump(exclude_none=True) if priced.labels else {}
         return Record(
-            **self._base(m, f"-{item.item_index}"), **versions, item_index=item.item_index,
-            item=_summary(item), condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
+            **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
+            item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
+            battery=item.battery_raw, display=item.display_raw, paint=item.paint_raw,
             their_price_inr=n.unit_price_inr, status=status, target_basis=basis,
-            target_inr=round(target, 2) if target is not None else None, quote_inr=quote, ratio=ratio,
+            target_inr=round(target, 2) if target is not None else None, quote_inr=quote, ratio=ratio, **grades,
             missing=", ".join(missing), reason=priced.reason or "",
             flags=", ".join(dict.fromkeys(flags)), sheet_labels=" | ".join(str(x) for x in labels.values()),
         )
+
+
+def context(messages: list[Message], m: Message, window: int) -> list[Message]:
+    """The earlier messages the LLM sees with m (the eval must pass the same, or the cache misses)."""
+    usable = [x for x in messages if x.msg_type != "system" and not x.deleted and x.line_no < m.line_no]
+    return usable[-window:]
 
 
 def _print(records: list[Record], show: int) -> None:
@@ -171,7 +364,7 @@ def _print(records: list[Record], show: int) -> None:
     def money(x: float | None) -> str:
         return f"{x:,.0f}" if x is not None else "-"
 
-    head = f"{'line':>4}  {'intent':<15} {'item':<40} {'qty':>4} {'price':>8} {'target':>8} {'basis':<8} {'ratio':>5}  {'status':<17} notes"
+    head = f"{'line':>4}  {'intent':<15} {'item':<40} {'qty':>4} {'price':>8} {'target':>8} {'basis':<8} {'ratio':>5}  {'outcome':<18} notes"
     print(head + "\n" + "-" * len(head))
     if len(records) > show:
         print(f"(first {show} of {len(records)} records; --show N for more)")
@@ -180,7 +373,7 @@ def _print(records: list[Record], show: int) -> None:
         notes = f"missing: {r.missing}" if r.missing else r.reason
         print(f"{r.line_no or 0:>4}  {(r.intent or '-'):<15} {r.item[:40]:<40} {r.qty or '-':>4} "
               f"{money(r.their_price_inr):>8} {target:>8} {(r.target_basis or '-'):<8} "
-              f"{(f'{r.ratio:.2f}' if r.ratio is not None else '-'):>5}  {r.status:<17} {notes[:70]}")
+              f"{(f'{r.ratio:.2f}' if r.ratio is not None else '-'):>5}  {r.outcome:<18} {notes[:70]}")
 
 
 def _print_calls(calls: list[dict], llm_cfg) -> None:
@@ -201,18 +394,39 @@ def _print_calls(calls: list[dict], llm_cfg) -> None:
           f"{total['output_tokens']} out ({total['reasoning_tokens']} reasoning) ≈ ${cost:.4f}")
 
 
+def _output_sheet(settings: Settings, chats: list[Path]) -> GoogleSheet:
+    """The output sheet, opened before any LLM call so a setup problem stops the run early."""
+    out = settings.outputs
+    if not out.get("google_sheet_id"):
+        raise SystemExit("--to-sheet: outputs.google_sheet_id is not set")
+    real = [c for c in chats if c.resolve() != SYNTHETIC and SYNTHETIC not in c.resolve().parents]
+    if real and out["google_sheet_id"] != out.get("real_data_sheet_id"):
+        raise SystemExit("--to-sheet takes invented chats only (eval/synthetic/) unless google_sheet_id is "
+                         "outputs.real_data_sheet_id, NJT's own sheet: real chats are NJT data (Hard rule 5)")
+    key = get_secrets().google_sa_json
+    if not key:
+        raise SystemExit("--to-sheet: GOOGLE_SA_JSON is not set in .env")
+    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key)
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Parse exported chats, extract offers, price them.")
     ap.add_argument("--chat", action="append", required=True, type=Path, help="export file or folder; repeatable")
     ap.add_argument("--staff", action="append", default=[], help="NJT staff sender name as in the export; repeatable")
-    ap.add_argument("--out", type=Path, default=ROOT / "data" / "out" / "records.csv")
-    ap.add_argument("--sheet", type=Path, help="pricing template .xlsx (default: pricing.template_path)")
+    ap.add_argument("--out", type=Path, help="records CSV (default: outputs.records_csv)")
+    ap.add_argument("--sheet", type=Path, help="pricing template .xlsx (default: the one in use, njt/sources.py); numbers still come from the master in use")
+    ap.add_argument("--demand", type=Path, help="To Purchase .xlsx or .json snapshot, or invented rows as .csv (default: the snapshot in use, njt/sources.py)")
     ap.add_argument("--parse-only", action="store_true", help="parse and count; no LLM calls")
     ap.add_argument("--show", type=int, default=10, help="records to print (default 10; the CSV has all)")
+    ap.add_argument("--to-sheet", action="store_true", help="also write the tabs to outputs.google_sheet_id")
+    ap.add_argument("--read-files", action="store_true",
+                    help="read PDF/Excel lists found next to the exports (sends them to OpenAI; NJT's files need Vishal's OK)")
     args = ap.parse_args()
 
     settings = get_settings()
+    out_csv = args.out or ROOT / settings.outputs["records_csv"]
+    out_sheet = _output_sheet(settings, args.chat) if args.to_sheet and not args.parse_only else None
     staff = set(settings.senders.get("njt_senders") or []) | set(args.staff)
     files = chat_files(args.chat)
     parsed = [(f, parse_file(f, staff or None)) for f in files]
@@ -224,41 +438,56 @@ def main() -> None:
     if args.parse_only:
         return
 
-    sheet = PriceTemplate(args.sheet, settings.pricing) if args.sheet else PriceTemplate.load(settings.pricing)
+    for note in sources.refresh(settings, force=True):  # NJT's files: anything new is fetched and vetted first
+        print(note)
+    print(sources.describe(settings))
+    template, master = sources.pricing_paths(settings)
+    sheet = PriceTemplate.load(settings.pricing, template=args.sheet or template, master=master)
+    if sheet.differences:  # labels only: the template values that disagree with or fill in for the master
+        print(f"pricing: {len(sheet.differences)} template values differ from the master or fill a gap:")
+        for d in sheet.differences:
+            print(f"  {d}")
+    demand_path = args.demand or sources.demand_path(settings)
+    demand = Demand.load(demand_path, settings.demand) if demand_path.exists() else None
+    print(demand.summary() if demand else f"demand: {demand_path} not found, so no item is ruled out (rule 6 off)")
     key = get_secrets().openai_api_key
-    pipe = Pipeline(settings, sheet, LLM(settings.llm, key.get_secret_value() if key else None))
+    pipe = Pipeline(settings, sheet, LLM(settings.llm, key.get_secret_value() if key else None), demand,
+                    export_files=args.read_files)
     window = settings.extraction.previous_messages_context
     records: list[Record] = []
     inbound: set[str] = set()
     for _, p in parsed:
-        usable = [m for m in p.messages if m.msg_type != "system" and not m.deleted]
         for m in p.messages:
             if m.sender_role not in INBOUND_ROLES:
                 continue
             inbound.add(m.message_id)
-            earlier = [x for x in usable if x.line_no < m.line_no]
             try:
-                records += pipe.process(m, earlier[-window:])
+                records += pipe.process(m, context(p.messages, m, window))
             except Exception as e:  # last-resort guard: the message still gets a record
-                records.append(pipe._failed(m, "", "processing", e))
+                records.append(pipe.decided(pipe._failed(m, "", "processing", e)))
             print(f"  processed line {m.line_no}", end="\r", flush=True)
 
     uncovered = inbound - {r.message_id for r in records}
     if uncovered:
         raise SystemExit(f"COVERAGE FAILURE: {len(uncovered)} trader messages have no record")
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(Record.model_fields))
-        writer.writeheader()
-        writer.writerows(r.model_dump() for r in records)
+    write_csv(out_csv, [r.model_dump() for r in records], list(Record.model_fields))
+    if out_sheet:
+        rows, run = route([r.model_dump() for r in records]), {r.record_id for r in records}
+        for t in TABS:
+            res = out_sheet.upsert(t.name, rows[t.name], t.columns, t.buyer_columns)
+            # An offer that now routes elsewhere keeps its old row (buyers may have written on it): say so.
+            moved = (res.existing & run) - {row["offer_id"] for row in rows[t.name]}
+            print(f"sheet tab {t.name}: {res.added} added, {res.updated} updated"
+                  + (f"; {len(moved)} rows now belong in another tab, left for a buyer to check" if moved else ""))
 
     print()
     _print(records, args.show)
     _print_calls(pipe.calls, settings.llm)
     print(f"\nCoverage: {len(inbound)}/{len(inbound)} trader messages have a record ({len(records)} records)")
-    print(f"Status: {dict(Counter(r.status for r in records))}")
-    print(f"CSV: {args.out}")
+    print(f"Outcomes: {dict(Counter(r.outcome for r in records))}")
+    print(f"Tabs besides the Offers Log: {dict(Counter(r.tab for r in records))}")
+    print(f"CSV: {out_csv}")
 
 
 if __name__ == "__main__":
