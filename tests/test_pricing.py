@@ -1,9 +1,12 @@
 """The pricing engines reproduce every sheet-computed price in data/raw/pricing/, read at runtime.
 
-ROCE engine (DEC-019, DEC-031): NJT's quotation template and the private copies in roce/oracles/
-(invented rows, recalculated by LibreOffice), each checked against its own tables.
+ROCE engine (DEC-019, DEC-031, DEC-033): the master quotation sheet's numbers with the template's
+formula and settings. Checked against
+- the private copies in roce/oracles/ (NJT's template rows plus invented rows, recalculated by Excel,
+  since the downloaded template holds no computed values), each priced with its own numbers;
+- the master's own buy-price grid, K × 8/256 SP − C, for every processor and grade.
 Legacy engine: the old vendor Proposal Form and its private copies.
-Tests skip when the sheets are absent. No sheet values are stored here.
+Tests skip when the sheets are absent. No sheet values are stored or printed here.
 """
 
 import copy
@@ -12,45 +15,63 @@ import math
 import pytest
 
 from purchase_agent.config import ROOT, PricingExtrasConfig, get_settings
-from purchase_agent.njt.pricing import COLUMNS, GRADES, PriceQuery, PriceTemplate, RowLabels, target_for
+from purchase_agent.njt.pricing import (
+    COLUMNS, GRADES, PriceQuery, PriceTemplate, RowLabels, target_for,
+)
 from purchase_agent.njt.pricing_legacy import PriceQuery as LegacyQuery
 from purchase_agent.njt.pricing_legacy import PriceSheet, SheetRow
+from purchase_agent.njt.sources import pricing_paths
 from purchase_agent.njt.vocabulary import (
-    RYZEN_TIERS, gpu_key, processor_key, ram_key, screen_key, storage_key,
+    RYZEN_TIERS, clean, gpu_key, processor_key, ram_key, screen_key, storage_key,
 )
 
 CFG = get_settings().pricing
 
-# --- ROCE template ------------------------------------------------------------------------
+# --- ROCE ---------------------------------------------------------------------------------
 
-TEMPLATE = ROOT / CFG.template_path
-TEMPLATES = [TEMPLATE, *sorted(TEMPLATE.parent.glob("oracles/*.xlsx"))] if TEMPLATE.exists() else []
+TEMPLATE, MASTER = pricing_paths(get_settings())  # the versions in use (njt/sources.py), else the config's
+ORACLES = sorted((ROOT / CFG.template_path).parent.glob("oracles/*.xlsx"))
 
 
-@pytest.fixture(scope="module", params=TEMPLATES, ids=lambda p: f"template{TEMPLATES.index(p)}")
-def template(request):
+@pytest.fixture(scope="module", params=ORACLES, ids=lambda p: f"oracle{ORACLES.index(p)}")
+def oracle(request):
+    """A recalculated template copy, priced with its own numbers."""
     return PriceTemplate(request.param, CFG)
 
 
+@pytest.fixture(scope="module")
+def engine():
+    """The production engine: master numbers, template formula and settings."""
+    if not (TEMPLATE.exists() and MASTER.exists()):
+        pytest.skip("master or template not found (data/raw/pricing/roce/ or data/raw/sources/)")
+    return PriceTemplate.load(CFG, TEMPLATE, MASTER)
+
+
 def _with(template: PriceTemplate, **extras) -> PriceTemplate:
-    """The same loaded template under other pricing.extras switches."""
+    """The same loaded engine under other pricing.extras switches."""
     t = copy.copy(template)
     t.cfg = CFG.model_copy(update={"extras": PricingExtrasConfig(**extras)})
     return t
 
 
-def test_template_reproduces_every_row(template):
-    """Every filled Summary row: the quote exactly, and each value it's built from. Google's cached
-    intermediates differ from a recalculation by ~1e-10 relative (K is a long fraction); the
-    quotes are identical."""
-    rows = template.filled_rows()
+def _factor(template: PriceTemplate, labels: RowLabels) -> float:
+    """The Mac or Chromebook factor for a Summary row's type (1 for the rest)."""
+    name = {"Mac": "Mac_Factor", "Chromebook": "Chromebook_Factor"}.get(labels.type)
+    return template.variables[name] if name else 1.0
+
+
+def test_template_reproduces_every_row(oracle):
+    """Every filled Summary row: the quote exactly, and each value it's built from. Mac and
+    Chromebook rows use the template's own factor on SP. Cached intermediates may differ from
+    Python's by float noise (K is a long fraction); the quotes are identical."""
+    rows = oracle.filled_rows()
     assert rows, "no filled Summary rows to check against"
     problems = []
     for r, labels, grade, cached in rows:
-        if bad := template.formula_mismatches(r):
+        if bad := oracle.formula_mismatches(r):
             problems.append(f"row {r}: formula differs from the contract in {bad}")
             continue
-        got = template.quote_row(labels, grade)
+        got = oracle.quote_row(labels, grade, sp_factor=_factor(oracle, labels))
         if got is None:
             problems.append(f"row {r}: engine gives no quote, sheet N is {type(cached['N']).__name__}")
             continue
@@ -61,6 +82,16 @@ def test_template_reproduces_every_row(template):
             if not ok:  # column names only: keep sheet prices out of terminal output
                 problems.append(f"row {r}: column {col} differs")
     assert not problems, "\n".join(problems)
+
+
+def test_master_buy_prices(engine):
+    """The master is the main sheet (DEC-033): the engine reproduces the master's own buy-price grid,
+    MAX(0, ROUND(K × 8/256 SP − C)), for every processor and grade, with the master's selling prices.
+    The same check vets each new master version before it is used (njt/sources.py)."""
+    grid, problems = engine.master_grid()
+    problems += [d for d in engine.differences if "only in the master" in d]  # no generation: not priced
+    assert not problems, "\n".join(problems)
+    assert grid, "no master buy prices found to check"
 
 
 def _roce_query(labels: RowLabels) -> PriceQuery | None:
@@ -78,17 +109,21 @@ def _roce_query(labels: RowLabels) -> PriceQuery | None:
     else:
         tier, gen = "pentium", None
     series = (labels.series or "").lower()
+    brand, model, device = {
+        "Mac": ("Apple", "MacBook Pro", "laptop"), "Chromebook": ("HP", "Chromebook 14", "laptop"),
+    }.get(labels.type, ("Dell", None, labels.type.lower()))
     return PriceQuery(
-        device_type=labels.type.lower(), brand="Dell", cpu_tier=tier, cpu_gen=gen,
-        ram_gb=rk[0], ram_type=rk[1], storage_gb=sk[0], storage_type="ssd" if sk[1] else "hdd",
-        screen_in=labels.display, series=series if series in ("premium", "mid", "entry") else None,
-        working=(labels.working or "").lower() != "not working", gpu_gb=0,
+        device_type=device, brand=brand, model=model, cpu_vendor="intel" if pk[0] in ("intel", "core_m") else None,
+        cpu_tier=tier, cpu_gen=gen, ram_gb=rk[0], ram_type=rk[1], storage_gb=sk[0],
+        storage_type="ssd" if sk[1] else "hdd", screen_in=labels.display, touch=clean(labels.touch or "") == "touch",
+        series=series if series in ("premium", "mid", "entry") else None,
+        working=(labels.working or "").lower() != "not working", gpu_gb=int(labels.gpu_gb or 0),
     )
 
 
 def _refusal(template: PriceTemplate, labels: RowLabels, q: PriceQuery) -> str | None:
     """The agreed rule that refuses to price this row's offer, if any."""
-    gen = template.generation(labels.type, labels.processor)
+    gen = template.generation("Desktop" if labels.type == "Desktop" else "Laptop", labels.processor)
     if gen >= CFG.ram_ddr5_from_gen and q.ram_type != "ddr5":
         return "impossible_config"  # the old sheet's RAM check (DEC-031)
     if q.cpu_tier == "pentium":
@@ -98,29 +133,31 @@ def _refusal(template: PriceTemplate, labels: RowLabels, q: PriceQuery) -> str |
     return None
 
 
-def test_offers_price_like_the_template(template):
+def test_offers_price_like_the_template(oracle):
     """Offer fields resolved through the vocabulary land on the sheet row's quote for both grades,
-    or are refused by an agreed rule (the old RAM check, P14, P16). Never a different price, and
-    never refused for any other reason."""
+    or are refused by an agreed rule (the old RAM check, P14, P16). Mac and Chromebook rows land on
+    NJT's interim rule instead (the factor on CP, DEC-033). Never a different price, and never
+    refused for any other reason."""
     priced, problems = 0, []
-    for r, labels, _, _ in template.filled_rows():
+    for r, labels, _, _ in oracle.filled_rows():
         if (q := _roce_query(labels)) is None:
             continue
-        got, refusal = template.price(q), _refusal(template, labels, q)
+        got, refusal = oracle.price(q), _refusal(oracle, labels, q)
         if refusal or got.status != "priced":
             if got.status != refusal:
                 problems.append(f"row {r}: {got.status} ({got.reason}), expected {refusal or 'priced'}")
             continue
         priced += 1
         for g, grade in GRADES.items():
-            if got.targets[g] != template.quote_row(labels, grade):  # labels only: no prices printed
-                problems.append(f"row {r}: {q} resolved to {got.labels}, {g} quote differs")
+            if got.targets[g] != oracle.quote_row(labels, grade, cp_factor=_factor(oracle, labels)):
+                problems.append(f"row {r}: {q} resolved to {got.labels}, {g} quote differs")  # labels only
     assert not problems, "\n".join(problems)
     assert priced, "the structured path priced none of the template rows"
 
 
 ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type="ddr4",
-                 storage_gb=256, storage_type="ssd", screen_in=14.0, series="mid", working=True, gpu_gb=0)
+                 storage_gb=256, storage_type="ssd", screen_in=14.0, touch=False, series="mid", working=True,
+                 gpu_gb=0)
 
 
 @pytest.mark.parametrize("fields, status, ram, storage, note", [  # note: a flag or a missing field
@@ -143,6 +180,8 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"storage_type": None, "storage_gb": 64}, "incomplete", None, None, "storage_type"),  # DEC-032: ask
     ({"storage_type": None, "storage_gb": 250, "cpu_gen": None}, "incomplete", None, None, "storage_type"),
     ({"screen_in": None}, "incomplete", None, None, "screen_in"),  # DEC-032: ask, don't assume
+    ({"touch": None}, "incomplete", None, None, "touch"),  # DEC-033: ask the trader
+    ({"device_type": "desktop", "screen_in": None, "touch": None}, "priced", None, None, None),  # no screen on desktops
     ({"working": None}, "incomplete", None, None, "working"),
     ({"gpu_gb": None}, "incomplete", None, None, "gpu_gb"),
     ({"device_type": "unknown", "screen_in": None}, "incomplete", None, None, "device_type"),
@@ -157,47 +196,116 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"brand": "Apple", "model": "MacBook Air", "cpu_vendor": "apple", "cpu_tier": "other", "cpu_gen": None},
      "ask_njt", None, None, None),  # Apple silicon: no processor row (P19)
 ])
-def test_offer_rules(template, fields, status, ram, storage, note):
-    result = template.price(PriceQuery(**{**ROCE_BASE, **fields}))
+def test_offer_rules(engine, fields, status, ram, storage, note):
+    result = engine.price(PriceQuery(**{**ROCE_BASE, **fields}))
     assert result.status == status, (result.status, result.reason, result.missing_fields)
     if status == "priced":
         assert set(result.targets) == {"grade_a", "as_is"}  # Grade B is never priced (DEC-023)
         assert target_for(result, "grade_b", CFG)[1] is None
+        assert target_for(result, "import", CFG)[1] is None  # asked, never priced as a grade (DEC-023)
         assert ram is None or ram_key(result.labels.ram) == ram
         assert storage is None or storage_key(result.labels.storage) == storage
+        assert all(  # P17: the quote includes GST; a cash price counts at × 1.09 against it (DEC-054)
+            math.isclose(t.cash_target_inr, t.quote_inr / CFG.cash_gst_factor) for t in result.targets.values())
     assert note is None or note in result.flags + result.missing_fields, (result.flags, result.missing_fields)
 
 
-def test_13th_gen_untyped_ram_needs_ddr5(template):
-    """DEC-021: 13th gen and above → DDR5. While the template has no DDR5 rates, Ask NJT (P21)."""
-    has_ddr5 = (16.0, "ddr5") in template.vocab._idx["laptop", "ram"].label
-    result = template.price(PriceQuery(**{**ROCE_BASE, "cpu_gen": 13, "ram_gb": 16, "ram_type": None}))
+@pytest.mark.parametrize("terms, price, comparable", [
+    ("cash", 15000, 16350),  # NJT's own example (23 Oct): "15K cash" = 15 × 1.09 incl GST
+    ("plus_gst", 15000, 16350),  # like cash while traders bill 9% (P36)
+    ("incl_gst", 16350, 16350),  # compared as quoted
+])
+def test_gst_terms_compare_as_njt_does(terms, price, comparable):
+    """DEC-054: the ratio the pipeline takes (price ÷ divisor ÷ cash target) is NJT's: the comparable price ÷ the
+    GST-inclusive quote. Guards the config: cash_gst_factor and the divisors must move together."""
+    quote = 20000.0  # invented
+    ratio = price / CFG.gst_compare_divisors[terms] / (quote / CFG.cash_gst_factor)
+    assert math.isclose(ratio, comparable / quote)
+
+
+def test_missing_parts_and_two_drives(engine):
+    """DEC-019, DEC-051: "no RAM" / "no HDD" written land on the template's own rows, so the standard part comes
+    off; two drives land on a combined row, never their sum; a combination the template lacks is Ask NJT."""
+    full = engine.price(PriceQuery(**ROCE_BASE))
+    no_ram = engine.price(PriceQuery(**{**ROCE_BASE, "ram_gb": 0, "ram_type": None}))
+    no_drive = engine.price(PriceQuery(**{**ROCE_BASE, "storage_gb": 0, "storage_type": None}))
+    for result, label in ((no_ram, no_ram.labels and no_ram.labels.ram), (no_drive, no_drive.labels and no_drive.labels.storage)):
+        assert result.status == "priced" and clean(label).replace(" ", "") in ("noram", "nohdd"), (result.status, result.reason)
+        assert all(result.targets[g].quote_inr <= full.targets[g].quote_inr for g in GRADES)
+    two = dict(ROCE_BASE, storage_gb=256, storage_type="ssd", storage2_gb=1000, storage2_type="hdd")
+    combined = engine.price(PriceQuery(**two))
+    assert combined.status == "priced" and "two_drives" in combined.flags, (combined.status, combined.reason)
+    assert storage_key(combined.labels.storage) is None  # a combined row, not a one-drive label
+    assert engine.price(PriceQuery(**{**two, "storage2_type": None})).missing_fields == ["storage_type"]
+    has = any(k[0] == "two_drives" for k in engine.vocab._idx["desktop", "storage"].label)
+    desktop = engine.price(PriceQuery(**{**two, "device_type": "desktop"}))
+    assert desktop.status == ("priced" if has else "ask_njt"), (desktop.status, desktop.reason)
+
+
+def test_13th_gen_untyped_ram_needs_ddr5(engine):
+    """DEC-021: 13th gen and above → DDR5. While the sheets have no DDR5 rates, Ask NJT (P21)."""
+    has_ddr5 = (16.0, "ddr5") in engine.vocab._idx["laptop", "ram"].label
+    result = engine.price(PriceQuery(**{**ROCE_BASE, "cpu_gen": 13, "ram_gb": 16, "ram_type": None}))
     assert result.status == ("priced" if has_ddr5 else "ask_njt"), result.status
 
 
-def test_skill_rules(template):
-    """pricing_extras: Mac and Chromebook scale the base SP by the template's factors, a GPU adds
-    the template's per-2GB amount to the quote. Switched off, Mac and Chromebook go to Ask NJT and
-    a GPU is ignored. Offers without them price the same either way."""
+def test_a_list_row_assumes_what_it_leaves_out(engine):
+    """Vishal, 19 Oct (N8 open with NJT): a stock list's row that doesn't state graphics, touch, working or screen
+    is priced assuming none, no touch, working and no screen adjustment, flagged, for the buyer only: both grade
+    targets shown, nothing compared, none of those asked. The same text offer is still asked (DEC-032)."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.pipeline import Pipeline
+
+    pipe = Pipeline(get_settings(), engine, llm=None)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
+    item = ExtractedItem(item_index=0, raw_span="", references_previous=False, device_type="laptop", brand="Dell",
+                         model_raw="Latitude 5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
+                         storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=None, touch=None, gpu=None, working="unknown",
+                         condition_raw=None, condition_norm="unknown", battery_raw=None, display_raw=None, paint_raw=None,
+                         qty=10, price_text=None, price_kind="unknown", gst_terms="unknown", location=None,
+                         llm_confidence="high")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    assumed = {"working", "touch", "gpu_gb", "screen_in"}
+    listed = pipe.item(m, "-d1", item, versions, listed=True)
+    assert listed.target_grade_a_inr and listed.target_as_is_inr and listed.target_inr is None and listed.ratio is None
+    assert {"working_assumed", "touch_assumed", "gpu_assumed", "screen_not_stated"} <= set(listed.flags.split(", "))
+    assert not assumed & set(listed.missing.split(", ")) and listed.status == "incomplete"  # price, grade, GST asked
+    stated = item.model_copy(update={"price_text": "17500", "price_kind": "per_unit", "condition_norm": "grade_a",
+                                     "gst_terms": "cash"})
+    full = pipe.item(m, "-d2", stated, versions, listed=True)
+    assert full.status == "reference_priced" and full.ratio is None  # priced only by assuming: never compared
+    text = pipe.item(m, "-1", item, versions)
+    assert assumed <= set(text.missing.split(", ")) and text.target_grade_a_inr is None
+    # as asset lists write them: the maker's company name, and 1024 GB for 1 TB
+    asset = item.model_copy(update={"brand": "Dell Inc.", "storage_gb": 1024, "storage_type": "ssd"})
+    row = pipe.item(m, "-d3", asset, versions, listed=True)
+    assert row.status != "ask_njt" and row.target_grade_a_inr, (row.status, row.reason)
+
+
+def test_cp_additions_and_interim_mac_rule(engine):
+    """GPU and touch add the template's rupee amounts to the CP; Mac and Chromebook scale the base CP
+    by the template's factors (NJT's interim rule, DEC-033) and change nothing else. Switched off,
+    Mac and Chromebook go to Ask NJT; other offers price the same either way."""
     # Comparisons are reduced to booleans first, so a failure prints no prices (Hard rule 5).
-    on, off = _with(template), _with(template, mac=False, chromebook=False, gpu=False)
-    v = template.variables
+    on, off = _with(engine), _with(engine, mac=False, chromebook=False)
+    v = engine.variables
     plain = on.price(PriceQuery(**ROCE_BASE))
     assert plain.status == "priced"
     same = plain.targets == off.price(PriceQuery(**ROCE_BASE)).targets
-    assert same, "switching the extras off changed an offer that uses none of them"
+    assert same, "switching the Mac/Chromebook rule off changed an offer that uses neither"
 
-    gpu = PriceQuery(**{**ROCE_BASE, "gpu_gb": 4})
-    with_gpu = on.price(gpu)
-    assert {"gpu_uplift", "skill_rule_unconfirmed"} <= set(with_gpu.flags)
-    for g in GRADES:
-        assert not plain.targets[g].at_floor, f"{g}: the base offer sits at the quote floor"
-        added = with_gpu.targets[g].quote_inr - plain.targets[g].quote_inr
-        ok = abs(added - 2 * v["GPU_Adj_per_2GB"]) <= 1  # ±1 for the rounding
-        assert ok, f"{g}: a 4 GB GPU doesn't add twice the template's per-2GB amount"
-    ignored = off.price(gpu)
-    same = ignored.targets == plain.targets
-    assert same and "gpu_ignored" in ignored.flags, "with gpu off, a GPU must be ignored and flagged"
+    for fields, added in (({"gpu_gb": 4}, 2 * v["GPU_Adj_per_2GB"]), ({"gpu_gb": 3}, v["GPU_Adj_per_2GB"]),
+                          ({"touch": True}, v["Touch_Adj"])):
+        got = on.price(PriceQuery(**{**ROCE_BASE, **fields}))
+        assert got.status == "priced", (fields, got.status)
+        for g in GRADES:
+            a, b = got.targets[g], plain.targets[g]
+            ok = a.base_cp == b.base_cp and math.isclose(a.cp_adj - b.cp_adj, added, abs_tol=1e-9)
+            assert ok, f"{fields}, {g}: not the template's CP addition"
 
     for fields, factor in (
         ({"brand": "Apple", "model": "MacBook Pro", "cpu_vendor": "intel"}, "Mac_Factor"),
@@ -205,14 +313,14 @@ def test_skill_rules(template):
     ):
         q = PriceQuery(**{**ROCE_BASE, **fields})
         got = on.price(q)
-        assert got.status == "priced" and "skill_rule_unconfirmed" in got.flags, (got.status, got.reason)
+        assert got.status == "priced" and "interim_rule" in got.flags, (got.status, got.reason)
         for g in GRADES:
             a, b = got.targets[g], plain.targets[g]
-            scaled = a.base_sp == b.base_sp * v[factor]
-            assert scaled, f"{factor}, {g}: base SP isn't scaled by the factor"
-            rest = (a.k, a.c, a.std_ram, a.std_ssd, a.ram_value, a.storage_value) == (
-                b.k, b.c, b.std_ram, b.std_ssd, b.ram_value, b.storage_value)
-            assert rest, f"{factor}, {g}: the factor changed more than the base SP"
+            scaled = a.base_sp == b.base_sp and math.isclose(a.base_cp, b.base_cp * v[factor], rel_tol=1e-12)
+            assert scaled, f"{factor}, {g}: base CP isn't scaled by the factor"
+            rest = (a.k, a.c, a.cp_adj, a.std_ram, a.std_ssd, a.ram_value, a.storage_value) == (
+                b.k, b.c, b.cp_adj, b.std_ram, b.std_ssd, b.ram_value, b.storage_value)
+            assert rest, f"{factor}, {g}: the factor changed more than the base CP"
         assert off.price(q).status == "ask_njt"
 
 
