@@ -4,7 +4,7 @@
 Prompt layout, static first so OpenAI's prompt cache can reuse it across calls:
   1. the output schema (text_format), which OpenAI renders into the prefix
   2. a developer message holding the static instructions, ending in a cache breakpoint
-  3. a user message holding everything variable (the chat context and the message)
+  3. a user message holding everything variable: any files (a PDF page set, an old Excel file), then the text
 With llm.prompt_cache = explicit, only that breakpoint is written to OpenAI's cache. Top-level
 `instructions` can't carry a breakpoint (OpenAI prompt caching guide), so it isn't used.
 
@@ -16,8 +16,10 @@ stored on OpenAI's side (store=False).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -32,6 +34,7 @@ T = TypeVar("T", bound=BaseModel)
 
 CACHE_DIR = ROOT / "data" / "cache" / "llm"
 USAGE_LOG = ROOT / "data" / "logs" / "llm_calls.jsonl"
+_LOG_LOCK = threading.Lock()  # callers may run in threads (eval --workers): one line at a time
 
 
 class LLMError(RuntimeError):
@@ -56,6 +59,7 @@ class LLMResult(Generic[T]):
     usage: Usage
     from_cache: bool
     seconds: float
+    call_seconds: float | None = None  # the API call that produced this answer, kept with the cache entry
 
 
 class LLM:
@@ -68,34 +72,36 @@ class LLM:
         self._api_key = api_key
         self._client = None  # created on the first uncached call, so cached runs need no key
 
-    def _cost(self, u: Usage) -> float | None:
-        c = self.cfg
-        if c.input_cost_usd_per_mtok is None or c.output_cost_usd_per_mtok is None:
+    def _cost(self, u: Usage, model: str) -> float | None:
+        p = self.cfg.prices.get(model)
+        if p is None:  # no prices for this model in config: cost unknown
             return None
-        def rate(x: float | None) -> float:
-            return c.input_cost_usd_per_mtok if x is None else x
-
         # cached and written tokens are both counted inside input_tokens
         uncached = max(0, u.input_tokens - u.cached_input_tokens - u.cache_write_tokens)
         return (
-            uncached * c.input_cost_usd_per_mtok
-            + u.cached_input_tokens * rate(c.cached_input_cost_usd_per_mtok)
-            + u.cache_write_tokens * rate(c.cache_write_cost_usd_per_mtok)
-            + u.output_tokens * c.output_cost_usd_per_mtok
+            uncached * p.input
+            + u.cached_input_tokens * (p.input if p.cached_input is None else p.cached_input)
+            + u.cache_write_tokens * (p.input if p.cache_write is None else p.cache_write)
+            + u.output_tokens * p.output
         ) / 1_000_000
 
-    def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str) -> LLMResult[T]:
+    def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str,
+              files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
+              max_output_tokens: int | None = None) -> LLMResult[T]:
+        """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail.
+        model and max_output_tokens override the config's (document reading uses both)."""
         c = self.cfg
-        key = hashlib.sha256(json.dumps(
-            [c.model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()],
-            sort_keys=True,
-        ).encode()).hexdigest()
+        model = model or c.model
+        parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
+        if files:  # a text-only call keeps the key it always had (the cache)
+            parts.append([[name, mime, hashlib.sha256(data).hexdigest(), c.pdf_detail] for name, data, mime in files])
+        key = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
         path = CACHE_DIR / f"{key}.json"
         started = time.monotonic()
         if path.exists():
             data = json.loads(path.read_text(encoding="utf-8"))
             result = LLMResult(schema.model_validate(data["parsed"]), data["model"], prompt_version,
-                               Usage(**data["usage"]), True, 0.0)
+                               Usage(**data["usage"]), True, 0.0, data.get("seconds"))
             self._log(result, "cache_hit", Usage(cost_usd=0.0))  # nothing spent this time
             return result
 
@@ -108,11 +114,15 @@ class LLM:
         static = {"type": "input_text", "text": instructions}
         if c.prompt_cache == "explicit":
             static["prompt_cache_breakpoint"] = {"mode": "explicit"}  # end of the reusable prefix
+        attached = [{"type": "input_file", "filename": name,
+                     "file_data": f"data:{mime};base64,{base64.b64encode(data).decode()}",
+                     **({"detail": c.pdf_detail} if mime == "application/pdf" else {})}
+                    for name, data, mime in files or []]
         kwargs: dict = dict(
-            model=c.model, text_format=schema, max_output_tokens=c.max_output_tokens, store=False,
+            model=model, text_format=schema, max_output_tokens=max_output_tokens or c.max_output_tokens, store=False,
             input=[
                 {"role": "developer", "content": [static]},
-                {"role": "user", "content": [{"type": "input_text", "text": input}]},
+                {"role": "user", "content": [*attached, {"type": "input_text", "text": input}]},
             ],
         )
         if c.prompt_cache in ("explicit", "off"):  # explicit mode with no breakpoint = no caching
@@ -122,14 +132,25 @@ class LLM:
         if c.temperature is not None:
             kwargs["temperature"] = c.temperature
         from openai import BadRequestError
+        from pydantic import ValidationError
 
         try:
-            response = self._client.responses.parse(**kwargs)
-        except BadRequestError as e:  # some models reject temperature: retry once without it
-            if "temperature" not in kwargs or "temperature" not in str(e):
-                raise
-            del kwargs["temperature"]
-            response = self._client.responses.parse(**kwargs)
+            try:
+                response = self._client.responses.parse(**kwargs)
+            except BadRequestError as e:  # some models reject temperature: retry once without it
+                if "temperature" not in kwargs or "temperature" not in str(e):
+                    raise
+                del kwargs["temperature"]
+                response = self._client.responses.parse(**kwargs)
+        except ValidationError as e:  # the SDK couldn't read the answer; its text may quote the input, so never pass it on
+            cap = kwargs["max_output_tokens"]
+            cut = "EOF while parsing" in str(e)  # stopped mid-answer: the output cap (DEC-052)
+            usage = Usage(output_tokens=cap if cut else 0)  # the API's usage isn't returned: the cap is the estimate
+            usage.cost_usd = self._cost(usage, model) if cut else None
+            self._log(LLMResult(None, model, prompt_version, usage, False, round(time.monotonic() - started, 2)),
+                      "output_cap" if cut else "invalid_output")
+            raise LLMError(f"the answer was cut off at the output cap ({cap} tokens)" if cut
+                           else "the answer didn't match the schema") from None
 
         u = response.usage
         usage = Usage(
@@ -138,18 +159,21 @@ class LLM:
             cache_write_tokens=getattr(u.input_tokens_details, "cache_write_tokens", 0) or 0,
             reasoning_tokens=u.output_tokens_details.reasoning_tokens,
         )
-        usage.cost_usd = self._cost(usage)
+        usage.cost_usd = self._cost(usage, model)
         refusal = next((part.refusal for item in response.output if item.type == "message"
                         for part in item.content if part.type == "refusal"), None)
         # response.model is the snapshot that actually ran, not the configured alias
-        result = LLMResult(response.output_parsed, response.model, prompt_version, usage, False,
-                           round(time.monotonic() - started, 2))
+        seconds = round(time.monotonic() - started, 2)
+        result = LLMResult(response.output_parsed, response.model, prompt_version, usage, False, seconds, seconds)
         if result.parsed is None:
-            self._log(result, "no_output")
-            raise LLMError(f"no structured output (status={response.status}, refusal={refusal!r})")
+            why = getattr(response.incomplete_details, "reason", None) if response.status == "incomplete" else None
+            self._log(result, "output_cap" if why == "max_output_tokens" else "no_output")
+            if why == "max_output_tokens":
+                raise LLMError(f"the answer was cut off at the output cap ({kwargs['max_output_tokens']} tokens)")
+            raise LLMError(f"no structured output (status={response.status}, reason={why}, refusal={refusal!r})")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"parsed": result.parsed.model_dump(mode="json"), "model": result.model,
-                                    "usage": usage.__dict__}), encoding="utf-8")
+                                    "usage": usage.__dict__, "seconds": seconds}), encoding="utf-8")
         self._log(result, "ok")
         return result
 
@@ -158,5 +182,38 @@ class LLM:
         line = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": status,
                 "model": r.model, "prompt_version": r.prompt_version, "seconds": r.seconds,
                 **(usage or r.usage).__dict__}
-        with USAGE_LOG.open("a", encoding="utf-8") as f:
+        with _LOG_LOCK, USAGE_LOG.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
+
+
+def spend(path: Path = USAGE_LOG) -> str:
+    """What the usage log says was spent, by day (UTC), model and prompt version. An estimate at config prices;
+    the provider's bill is exact. Local cache hits cost nothing; calls that failed before an answer aren't logged."""
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:  # garbled by concurrent writes before the lock existed
+            continue
+    paid = [r for r in rows if r["status"] != "cache_hit"]
+    if not paid:
+        return f"no paid calls in {path}"
+    unknown = sum(r.get("cost_usd") is None for r in paid)
+    out = [f"LLM spend in {path.name}, {paid[0]['at'][:10]} to {paid[-1]['at'][:10]}: "
+           f"${sum(r.get('cost_usd') or 0 for r in paid):.2f} over {len(paid)} paid calls "
+           f"({len(rows) - len(paid)} answered from the local cache, free)"
+           + (f"; {unknown} calls had no prices in config, not counted" if unknown else "")]
+    for title, key in (("day", lambda r: r["at"][:10]), ("model", lambda r: r["model"]),
+                       ("prompt version", lambda r: r["prompt_version"])):
+        totals: dict[str, list] = {}
+        for r in paid:
+            t = totals.setdefault(key(r), [0, 0.0])
+            t[0] += 1
+            t[1] += r.get("cost_usd") or 0
+        out.append(f"By {title}:")
+        out += [f"  {k:<32} ${c:8.2f}  {n:5} calls" for k, (n, c) in sorted(totals.items())]
+    return "\n".join(out)
+
+
+if __name__ == "__main__":  # uv run python -m purchase_agent.core.llm
+    print(spend())

@@ -2,8 +2,10 @@
 
 Handles Android ("06/10/26, 10:05 am - Name: text") and iOS ("[06/10/26, 10:05:12 AM] Name: text")
 lines, 12- and 24-hour clocks, invisible Unicode around timestamps, multi-line messages, system
-lines, media placeholders, and deleted/edited markers. No line is silently lost: a line that can't
-be attached to a message is returned in `unparsed` with its file and line number.
+lines, media placeholders (bare or in angle brackets, with or without a caption), "[Forwarded]"
+prefixes, and deleted/edited markers. No line is silently lost: the encryption notice some exports
+put above the first message is returned in `skipped`; any other line that can't be attached to a
+message is returned in `unparsed`, both with file and line number.
 
     uv run python -m purchase_agent.core.whatsapp_export <file-or-folder>... [--staff NAME]...
 
@@ -34,15 +36,21 @@ _PHONE = re.compile(r"\+?[\d \-()]{8,}")
 
 _EDITED = "<This message was edited>"
 _DELETED = ("This message was deleted", "This message was deleted.", "You deleted this message", "You deleted this message.")
-_OMITTED = {
-    "<Media omitted>": ("other", "other"),
+_OMITTED: dict[str, tuple[MsgType, AttachmentKind]] = {  # lowercase; written bare or as <...>
+    "media omitted": ("other", "other"),
     "image omitted": ("image", "photo"),
+    "album message": ("image", "photo"),
     "video omitted": ("video", "video"),
     "audio omitted": ("audio", "voice"),
+    "voice message omitted": ("audio", "voice"),
     "sticker omitted": ("sticker", "other"),
-    "GIF omitted": ("video", "video"),
-    "document omitted": ("document", "other"),
+    "gif omitted": ("video", "video"),
+    "document omitted": ("document", "other"),  # no file name, so PDF or spreadsheet is unknown
+    "unknown message": ("other", "other"),
 }
+_PLACEHOLDER = re.compile(rf"<?({'|'.join(map(re.escape, _OMITTED))})>?(?:\s+(?P<caption>.*))?", re.S | re.I)
+_FORWARDED = re.compile(r"\[Forwarded(?: many times)?\]\s*")
+_NOTICE = "Messages and calls are end-to-end encrypted"
 _FILE_ANDROID = re.compile(r"(?P<file>\S.*?\.(?P<ext>[A-Za-z0-9]{2,5})) \(file attached\)(?:\n(?P<caption>.*))?", re.S)
 _FILE_IOS = re.compile(r"<attached: (?P<file>.+?\.(?P<ext>[A-Za-z0-9]{2,5}))>(?:\n(?P<caption>.*))?", re.S)
 _EXT_KIND: dict[str, tuple[MsgType, AttachmentKind]] = {
@@ -59,6 +67,7 @@ _EXT_KIND: dict[str, tuple[MsgType, AttachmentKind]] = {
 class ParseResult:
     messages: list[Message] = field(default_factory=list)
     unparsed: list[tuple[str, int]] = field(default_factory=list)  # (file, line number)
+    skipped: list[tuple[str, int]] = field(default_factory=list)  # recognised non-message lines
 
 
 @dataclass
@@ -70,8 +79,16 @@ class _Raw:
     extra: list[str] = field(default_factory=list)
 
 
+_GENERIC_STEMS = {"chat", "_chat"}  # an export unzipped into its own folder: the folder carries the chat's name
+
+
+def _named_by_folder(path: Path) -> bool:
+    return path.stem.lower() in _GENERIC_STEMS and bool(path.parent.name)
+
+
 def chat_name_from_file(path: Path) -> str:
-    return re.sub(r"^WhatsApp Chat (with|-) ", "", path.stem).strip() or path.stem
+    stem = path.parent.name if _named_by_folder(path) else path.stem
+    return re.sub(r"^WhatsApp Chat (with|-) ", "", stem).strip() or stem
 
 
 def _match(line: str) -> _Raw | None:
@@ -111,9 +128,9 @@ def _when(raw: _Raw, day_first: bool, tz: tzinfo) -> datetime:
 def _classify(text: str) -> tuple[MsgType, AttachmentKind | None, str | None, str]:
     """(msg_type, attachment_kind, media_ref, remaining text) for a message body."""
     stripped = text.translate(_INVISIBLE).strip()
-    for placeholder, (msg_type, kind) in _OMITTED.items():
-        if stripped == placeholder:
-            return msg_type, kind, None, ""
+    if m := _PLACEHOLDER.fullmatch(stripped):
+        msg_type, kind = _OMITTED[m[1].lower()]
+        return msg_type, kind, None, (m["caption"] or "").strip()
     for pattern in (_FILE_ANDROID, _FILE_IOS):
         if m := pattern.fullmatch(stripped):
             msg_type, kind = _EXT_KIND.get(m["ext"].lower(), ("document", "other"))
@@ -139,11 +156,14 @@ def parse_file(
             raws[-1].extra.append(line)  # continuation line
             if _LOOKS_STAMPED.match(line.translate(_INVISIBLE)):
                 result.unparsed.append((str(path), no))  # kept, but reported: likely a format variant
+        elif line.translate(_INVISIBLE).strip().startswith(_NOTICE):
+            result.skipped.append((str(path), no))  # the encryption notice, above the first message
         elif line.strip():
             result.unparsed.append((str(path), no))
 
     chat_name = chat_name_from_file(path)
-    chat_id = hashlib.sha1(path.name.encode()).hexdigest()[:12]
+    label = f"{path.parent.name}/{path.name}" if _named_by_folder(path) else path.name  # ids unchanged for named files
+    chat_id = hashlib.sha1(label.encode()).hexdigest()[:12]
     day_first = _day_first(raws)
     per_minute: Counter[tuple] = Counter()
     for raw in raws:
@@ -152,6 +172,9 @@ def parse_file(
         m = _SENDER.fullmatch(body)
         sender = m[1].translate(_INVISIBLE).strip() if m else None
         text = m[2] if m else body
+        forwarded = None
+        if m and (f := _FORWARDED.match(text.translate(_INVISIBLE))):
+            forwarded, text = True, text.translate(_INVISIBLE)[f.end():]
         msg_type, kind, media_ref, text = _classify(text) if m else ("system", None, None, text)
         edited = text.rstrip().endswith(_EDITED)
         if edited:
@@ -182,7 +205,7 @@ def parse_file(
             sender=sender,
             sender_phone=sender.replace(" ", "") if sender and _PHONE.fullmatch(sender) else None,
             sender_role=role, direction=direction, sent_at=sent_at, text=text.translate(_INVISIBLE).strip(),
-            msg_type=msg_type, attachment_kind=kind, media_ref=media_ref,
+            msg_type=msg_type, attachment_kind=kind, media_ref=media_ref, forwarded=forwarded,
             edited=edited, deleted=deleted, source_file=str(path), line_no=raw.line_no,
         ))
     return result

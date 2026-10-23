@@ -29,7 +29,7 @@ class Message(BaseModel):
     msg_type: MsgType
     attachment_kind: AttachmentKind | None = None
     media_ref: str | None = None
-    forwarded: bool | None = None  # exports don't show it
+    forwarded: bool | None = None  # True when an export shows "[Forwarded]"; None when it can't tell
     reply_to: str | None = None
     edited: bool = False
     deleted: bool = False
