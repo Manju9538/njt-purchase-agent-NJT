@@ -15,3 +15,5 @@ __pycache__/
 .idea/
 #TODO:commit relevant docs
 .docs/
+# meeting transcripts: NJT's words, never committed (Hard rule 5)
+docs/Transcripts/
