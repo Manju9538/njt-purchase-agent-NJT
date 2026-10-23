@@ -350,7 +350,4 @@ def target_for(
         return "grade_a", price.grade_a_inr, []
     if condition == "as_is":
         return "as_is", price.as_is_inr, []
-    if condition == "import":  # which target applies is open (questions.md P3)
-        basis = cfg.import_condition_basis
-        return basis, getattr(price, f"{basis}_inr"), ["import_basis_assumed"]
-    return None, None, []
+    return None, None, []  # unknown, or a written "Import": asked (DEC-023)

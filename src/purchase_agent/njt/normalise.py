@@ -13,11 +13,16 @@ from dataclasses import dataclass, field
 from purchase_agent.config import PricingConfig
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.pricing import PriceQuery
+from purchase_agent.njt.vocabulary import brand_from_model, canonical_brand
+
+BINARY_TB = {1024.0: 1000.0, 2048.0: 2000.0, 4096.0: 4000.0}  # "1024 GB" is 1 TB, which the sheet calls 1000
 
 _NUMBER = r"(\d+(?:\.\d+)?)"
 _LAKH = re.compile(rf"{_NUMBER}\s*(?:lakhs?|lacs?|l)\b")
 _THOUSAND = re.compile(rf"{_NUMBER}\s*k\b")
 _PLAIN = re.compile(_NUMBER)
+_HIDDEN = re.compile(r"\d[?x*]|[?x*]\d")  # digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051)
+_LETTER_O = re.compile(r"(?<=\d)o|o(?=\d)")  # "25,45O": a letter O typed for a zero
 _GPU_GB = re.compile(r"(\d+)\s*gb")
 _NO_GPU = re.compile(r"\b(integrated|no|without|nahi)\b")  # "integrated", "no graphics": no dedicated GPU
 
@@ -35,18 +40,26 @@ class NormalisedItem:
 
 
 def parse_price(text: str, k_threshold: int) -> tuple[float | None, list[str]]:
-    """Rupees from a price as written. Ambiguous text (several numbers) gives None."""
+    """Rupees from a price as written. Ambiguous text (several numbers) gives None, and so do hidden
+    digits and an MRP: the agent asks for the price rather than reading one in (DEC-051)."""
     s = text.lower().replace(",", "").replace("₹", " ").replace("rs.", " ").replace("/-", " ")
+    if "mrp" in s:
+        return None, ["price_is_mrp"]
+    if _HIDDEN.search(s):
+        return None, ["price_hidden"]
+    flags = []
+    if _LETTER_O.search(s):
+        s, flags = _LETTER_O.sub("0", s), ["price_letter_o"]
     for pattern, scale in ((_LAKH, 100_000), (_THOUSAND, 1_000)):
         if len(found := pattern.findall(s)) == 1:
-            return float(found[0]) * scale, []
+            return float(found[0]) * scale, flags
     numbers = _PLAIN.findall(s)
     if len(numbers) != 1:
-        return None, ["price_unparsed"]
+        return None, flags + ["price_unparsed"]
     value = float(numbers[0])
     if value < k_threshold:
-        return value * 1_000, ["price_scaled_k"]
-    return value, []
+        return value * 1_000, flags + ["price_scaled_k"]
+    return value, flags
 
 
 def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
@@ -74,7 +87,7 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         if not low <= unit <= high:
             flags.append("price_out_of_range")
 
-    if item.condition_norm == "unknown":
+    if item.condition_norm == "unknown":  # a written "Import" comes back unknown: the grade is asked (DEC-023, DEC-036)
         missing.append("condition")
     if item.gst_terms == "unknown" and cfg.ask_gst_terms:
         missing.append("gst_terms")
@@ -92,10 +105,15 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
     if item.llm_confidence == "low":
         flags.append("llm_low_confidence")
 
+    brand = canonical_brand(item.brand)  # "Dell Inc." (asset lists) is Dell
+    if not brand and cfg.brand_from_model and (brand := brand_from_model(item.model_raw)):
+        flags.append("brand_from_model")  # "Latitude 5490" with no brand written: Dell (code, not the LLM)
     query = PriceQuery(
-        device_type=item.device_type, brand=item.brand, model=item.model_raw, cpu_vendor=item.cpu_vendor,
+        device_type=item.device_type, brand=brand, model=item.model_raw, cpu_vendor=item.cpu_vendor,
         cpu_tier=item.cpu_tier, cpu_gen=item.cpu_gen, ram_gb=item.ram_gb, ram_type=item.ram_type,
-        storage_gb=item.storage_gb, storage_type=item.storage_type, screen_in=item.screen_in, working=working,
-        gpu_gb=gpu_gb,
+        storage_gb=BINARY_TB.get(item.storage_gb, item.storage_gb), storage_type=item.storage_type,
+        storage2_gb=BINARY_TB.get(item.storage2_gb, item.storage2_gb), storage2_type=item.storage2_type,
+        screen_in=item.screen_in, touch=item.touch,
+        working=working, gpu_gb=gpu_gb,
     )
     return NormalisedItem(query, unit, lot, item.qty, item.condition_norm, item.gst_terms, missing, flags)

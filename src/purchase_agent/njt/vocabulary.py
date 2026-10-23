@@ -1,5 +1,6 @@
 """NJT vocabulary: the Price Finder's own labels, parsed into structured keys, and the rules that
-resolve an offer's structured fields to one of those labels.
+resolve an offer's structured fields to one of those labels. Also the demand sheet's processor and
+model spellings (spec §8's mapping table).
 
 Labels are read from the sheet at runtime; this module knows only their formats. Where two labels
 mean the same thing but carry different prices, the key is ambiguous and never resolved silently.
@@ -8,6 +9,7 @@ mean the same thing but carry different prices, the key is ambiguous and never r
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -32,9 +34,13 @@ _SCREEN = re.compile(r'(\d+(?:\.\d+)?)"')
 _GPU = re.compile(r"(\d+) ?gb")
 
 
+_MARKS = str.maketrans("", "", "™®©️")  # "RTX™️ 2050", "NVIDIA®": marks traders paste (DEC-051)
+
+
 def clean(label: Any) -> str:
-    """Lowercase, non-breaking spaces to spaces, whitespace collapsed (the sheet mixes all three)."""
-    return " ".join(str(label).replace("\xa0", " ").split()).lower()
+    """Lowercase, whitespace collapsed (the sheet mixes spaces and non-breaking spaces), trademark marks
+    dropped, and styled letters made plain by NFKC ("𝗗𝗘𝗟𝗟" → "dell")."""
+    return " ".join(unicodedata.normalize("NFKC", str(label).translate(_MARKS)).split()).lower()
 
 
 def processor_key(label: str) -> tuple | None:
@@ -157,6 +163,153 @@ def device_kind(brand: str | None, model: str | None) -> Literal["mac", "chromeb
     return None
 
 
+# Product families that name their maker (public product lines). A model number alone never does.
+MODEL_FAMILIES = {
+    "latitude": "Dell", "precision": "Dell", "inspiron": "Dell", "vostro": "Dell", "optiplex": "Dell", "xps": "Dell",
+    "elitebook": "HP", "probook": "HP", "zbook": "HP", "elitedesk": "HP", "prodesk": "HP",
+    "thinkpad": "Lenovo", "thinkcentre": "Lenovo", "thinkbook": "Lenovo", "ideapad": "Lenovo",
+    "macbook": "Apple", "imac": "Apple", "vivobook": "Asus", "zenbook": "Asus", "expertbook": "Asus",
+    "travelmate": "Acer", "aspire": "Acer", "surface": "Microsoft",
+}
+_FAMILY = re.compile(r"(?<![a-z])(" + "|".join(sorted(map(re.escape, MODEL_FAMILIES), key=len, reverse=True)) + r")")
+
+
+# Makers' names as asset lists and invoices write them ("Dell Inc.", "Hewlett-Packard", "LENOVO"): the same brands
+_BRAND_SPELLINGS = {"dell": "Dell", "dell technologies": "Dell", "hp": "HP", "hewlett packard": "HP",
+                    "hewlett-packard": "HP", "hewlett packard enterprise": "HP", "lenovo": "Lenovo", "apple": "Apple",
+                    "asus": "Asus", "asustek computer": "Asus", "asustek": "Asus", "acer": "Acer"}
+_COMPANY = re.compile(r"[.,]|\b(inc|ltd|limited|corp|corporation|co|company|pvt|private)\b")
+
+
+def canonical_brand(brand: str | None) -> str | None:
+    """A known maker under its usual name ("Dell Inc." → Dell); any other brand as written."""
+    if not brand:
+        return brand
+    key = " ".join(_COMPANY.sub(" ", clean(brand)).split())
+    return _BRAND_SPELLINGS.get(key, brand)
+
+
+def brand_from_model(model: str | None) -> str | None:
+    """The maker a model's family names ("Latitude 5490" → Dell, "EliteBook 840 G5" → HP); None otherwise."""
+    m = _FAMILY.search(clean(model or ""))
+    return MODEL_FAMILIES[m[1]] if m else None
+
+
+# --- Demand rows (To Purchase) ----------------------------------------------------------------------
+# NJT's demand sheet spells processors its own way ("I5 - 8TH", "CORE I5 - 8TH GEN", "AMDRYZEN7-3000SERIES",
+# "AMDRYZEN7PRO"); offers arrive as extraction's tiers. Both become a Cpu so they can be compared.
+
+_DEMAND_INTEL = re.compile(r"(?:intel)?(?:core)?i([3579])(?:-?(\d{1,2})(?:st|nd|rd|th)(?:gen)?)?")
+_DEMAND_RYZEN = re.compile(r"(?:amd)?ryzen([3579])(pro)?(?:-?(\d)000series)?")
+_DEMAND_CORE_M = re.compile(r"(?:intel)?(?:core)?m([57])")
+_DEMAND_AMD_A = re.compile(r"amd(a\d{1,2})")
+_SERIES_WORDS = {"elitebook", "probook", "pb", "latitude", "thinkpad", "ideapad"}  # written or left out at will
+_SERIES_PREFIX = re.compile(r"^(?:elitebook|probook|latitude|thinkpad|ideapad)(?=\w)")  # "Latitude5410"
+
+
+def all_of(checks: list[bool | None]) -> bool | None:
+    """False if any check fails, else None if any can't be told, else True."""
+    if False in checks:
+        return False
+    return None if None in checks else True
+
+
+@dataclass(frozen=True)
+class Cpu:
+    family: str  # intel, core_m, ryzen, pentium, celeron, amd_a
+    tier: str  # i5; m5; "7" for Ryzen 7; a6
+    gen: int | None = None  # Intel generation; for Ryzen, the series' first digit (3000 series → 3)
+    pro: bool | None = None  # Ryzen Pro; None when an offer doesn't say
+
+    def fits(self, offered: Cpu) -> bool | None:
+        """Does an offered CPU fit this wanted one? None when the offer doesn't say enough to tell."""
+        if (offered.family, offered.tier) != (self.family, self.tier):
+            return False
+        checks: list[bool | None] = []
+        if self.gen is not None:
+            checks.append(None if offered.gen is None else offered.gen == self.gen)
+        if self.pro is not None:  # extraction writes Pro only when the trader does, so unwritten fits a plain row.
+            checks.append(True if bool(offered.pro) == self.pro else None)  # Otherwise can't tell: never ruled out
+        return all_of(checks)
+
+
+def demand_cpu(token: str) -> Cpu | None:
+    """One processor of a demand row; None for a spelling this mapping doesn't know ("UNKNOWN PROCESSOR")."""
+    s = re.sub(r"\s", "", str(token).replace("\xa0", " ")).lower()  # "I5 - 8TH" and "I5-8TH" alike
+    if m := _DEMAND_INTEL.fullmatch(s):
+        return Cpu("intel", f"i{m[1]}", int(m[2]) if m[2] else None)
+    if m := _DEMAND_RYZEN.fullmatch(s):
+        return Cpu("ryzen", m[1], int(m[3]) if m[3] else None, bool(m[2]))
+    if m := _DEMAND_CORE_M.fullmatch(s):
+        return Cpu("core_m", f"m{m[1]}")
+    if m := _DEMAND_AMD_A.fullmatch(s):
+        return Cpu("amd_a", m[1])
+    if s.removeprefix("intel") in ("pentium", "celeron"):
+        return Cpu(s.removeprefix("intel"), "")
+    return None
+
+
+def offer_cpu(tier: str | None, gen: int | None) -> Cpu | None:
+    """An offer's extracted tier as a Cpu; None when the tier is unknown or "other" (nothing to compare)."""
+    if tier in INTEL_TIERS:
+        return Cpu("intel", tier, gen)
+    if tier in CORE_M_TIERS:
+        return Cpu("core_m", tier)
+    if tier in RYZEN_TIERS:
+        n, pro = RYZEN_TIERS[tier]
+        return Cpu("ryzen", str(n), gen, True if pro else None)
+    if tier in ("pentium", "celeron"):
+        return Cpu(tier, "")
+    return None
+
+
+_NO_RAM = (0.0, None)  # the ROCE template's "NO RAM" row
+_NO_DRIVE = (0.0, False)  # its "no hdd", "No HDD" and "NoHDD" rows
+
+
+def roce_ram_key(label: str) -> tuple | None:
+    return _NO_RAM if clean(label) == "no ram" else ram_key(label)
+
+
+def roce_storage_key(label: str) -> tuple | None:
+    """storage_key, plus the no-drive rows and the combined rows ("256 GB SSD - 1TB", "500 GB-128 GB SSD"),
+    a combined row keyed by its two drives in either order."""
+    s = clean(label)
+    if s.replace(" ", "") == "nohdd":
+        return _NO_DRIVE
+    parts = [storage_key(p.strip()) for p in s.split("-")]
+    if len(parts) == 2 and all(parts):
+        return ("two_drives", *sorted(parts))
+    return storage_key(label)
+
+
+# Written around a model, not part of it: labels, form factors (D9: NJT doesn't track them), "touch", the brand
+_MODEL_NOISE = {"mtm", "workstation", "laptop", "notebook", "touch", "model", "sff", "usff", "mt", "tiny", "micro",
+                "tower", "dell", "hp", "lenovo", "apple", "asus", "acer"}
+_MODEL_YEAR = re.compile(r"[(\[]\s*20[0-3]\d\s*[)\]]")  # "MacBook Pro 2141 (2019)"
+_SPLIT_SERIES = re.compile(r"\b(pro|elite|think|idea)[\s-]+(book|pad|centre)\b")  # "PRO-BOOK 440 G8"
+
+
+def _part_number(word: str) -> bool:
+    """A maker's part number ("D560860WIN9BE", "83LK009VIN", "6X4B2PA"): 7+ characters, 3+ digits, 2+ letters."""
+    return len(word) >= 7 and sum(c.isdigit() for c in word) >= 3 and sum(c.isalpha() for c in word) >= 2
+
+
+def model_key(model: str | None) -> str | None:
+    """"ELITEBOOK 840 G5", "Elitebook840G5", "840G5" and "840 g5" alike; brackets, dashes, "°", "|", ":", a
+    bracketed year, words like "MTM" or "SFF", and a part number after the model don't count (DEC-051), so
+    "Inspiron 3511 D560860WIN9BE" is "Inspiron 3511" while "T14 Gen 2" stays apart from "T14"."""
+    if not model:
+        return None
+    s = re.sub(r"[()\[\]{}_–—°|:]", " ", _MODEL_YEAR.sub(" ", clean(model))).replace("thinkcenter", "thinkcentre")
+    s = _SPLIT_SERIES.sub(r"\1\2", s)
+    words = [_SERIES_PREFIX.sub("", w) for w in re.split(r"[\s-]+", s)
+             if w and w not in _SERIES_WORDS | _MODEL_NOISE]
+    while len(words) > 1 and _part_number(words[-1]):
+        words.pop()
+    return "".join(words) or None
+
+
 class RoceVocabulary:
     """Offer fields → labels of NJT's ROCE quotation template.
 
@@ -164,7 +317,7 @@ class RoceVocabulary:
     follows DEC-021 and storage type DEC-022 when the trader doesn't state them.
     """
 
-    _KEYS = {"processor": processor_key, "ram": ram_key, "storage": storage_key}
+    _KEYS = {"processor": processor_key, "ram": roce_ram_key, "storage": roce_storage_key}
 
     def __init__(self, tables: dict[tuple[Device, str], list[tuple[Any, Any]]]) -> None:
         self._idx = {(device, kind): _Index(rows, self._KEYS[kind]) for (device, kind), rows in tables.items()}
@@ -190,6 +343,25 @@ class RoceVocabulary:
         found = self._idx[device, "ram"].pick((float(gb), ram_type), what, flags)
         return found or Pick(reason=f"no template entry for {what}", flags=flags)
 
+    def no_ram(self, device: Device) -> Pick:
+        """"No RAM" written: the template's NO RAM row (DEC-051)."""
+        return self._idx[device, "ram"].pick(_NO_RAM, "no RAM") or Pick(reason="no template entry for no RAM")
+
+    def two_drives(self, device: Device, first: tuple[float | None, str | None],
+                   second: tuple[float | None, str | None]) -> Pick:
+        """Two drives written ("1TB HDD + 256GB SSD"): the template's combined row, never their sum (DEC-051)."""
+        drives = []
+        for gb, kind in (first, second):
+            if gb is None:
+                return Pick(missing="storage_gb")
+            if kind is None:  # which one is the SSD decides the row: ask (DEC-032)
+                return Pick(missing="storage_type")
+            drives.append((float(gb), kind in ("ssd", "nvme")))
+        what = " + ".join(f"{g:g} GB {'SSD' if ssd else 'HDD'}" for g, ssd in drives)
+        key = ("two_drives", *sorted(drives))
+        found = self._idx[device, "storage"].pick(key, what, ("two_drives",))
+        return found or Pick(reason=f"no template entry for {what}", flags=("two_drives",))
+
     def storage(
         self, device: Device, gb: float | None, storage_type: str | None, gen: float | None, cfg: PricingConfig
     ) -> Pick:
@@ -197,6 +369,8 @@ class RoceVocabulary:
             return Pick(missing="storage_gb")
         idx = self._idx[device, "storage"]
         g = float(gb)
+        if g == 0:  # "no SSD/HDD" written: the template's no-HDD row, so the standard drive comes off (DEC-051)
+            return idx.pick(_NO_DRIVE, "no storage") or Pick(reason="no template entry for no storage")
         flags: tuple[str, ...] = ()
         if storage_type in ("ssd", "nvme"):
             ssd = True
