@@ -1,0 +1,34 @@
+message_id,category,intent,attachment_kind,n_items,labeller,notes
+21b1eeddae679989e549bb10d8922de6719c0b57,offer,new_offer,,3,claude (invented set),header terms apply to all three lines
+6cf1257560682229849b189702fbff98313789a0,offer,new_offer,,1,claude (invented set),
+9b100c4788b8f3f7d70d6e1254133c511c72f414,offer,new_offer,,1,claude (invented set),
+e1f7d78df4572d8da49a88cfb2d9dedc0c53812c,not_offer,other,,0,claude (invented set),"no NJT price to accept, so not an acceptance"
+93ae6f42ab012bb9992974d9e798bd7c36030e29,offer,new_offer,,1,claude (invented set),
+fbd336c752fc6bad66382d6c05bebabfc8988afa,offer,new_offer,,1,claude (invented set),
+4c22d91c6dcd50ba3b2e363ff4957b5dc2f1bb45,offer,new_offer,,1,claude (invented set),lot price
+88770c8691513d960b8dbc99a8eb283f56d47e06,offer,new_offer,,1,claude (invented set),
+133c2432cf1bac239a135fab79610c84b5b29207,not_offer,question,,0,claude (invented set),
+ef0e25993fd7dc67cff2a42919a75d7a8c561298,offer,new_offer,,1,claude (invented set),split offer: qty and price follow
+3669e0b7c35535a6a3ac7536851bbd69706b6b6e,offer,details_answer,,1,claude (invented set),continues 11:02 (HP 840 G5)
+5c3c3e2822999dc9335ff109c486d231fc644f2f,offer,details_answer,,1,claude (invented set),continues 11:02 (HP 840 G5)
+59dd2f184363343247f4bcd2680c7150638cf525,offer,new_offer,,1,claude (invented set),price follows
+c6bb971476c0255cc6461bf16416cc164e8ada4d,offer,details_answer,,1,claude (invented set),continues 11:20 (T470)
+198cb3a610c4592ce657bb47065dd8a63357d59e,offer,new_offer,,1,claude (invented set),price follows at 11:42
+0fb1890d481bda9bebce1006411c6e3dac966a12,offer,new_offer,,1,claude (invented set),
+15bfb551fd194f40e0cb014cf35386203fb416e7,offer,details_answer,,1,claude (invented set),"continues 11:40 (7400): its first price, not a revision"
+111c09c9ae0d31ab28daf99c815ed13fa29a33b0,offer,new_offer,,1,claude (invented set),guide example A
+493061dc72e3e8179bbeaac16690976bb3d9295b,offer,new_offer,,3,claude (invented set),the closing line's A grade and GST apply to all three
+1d5e2acfa4a8ab924958f00f9f18b0a2816fdf39,offer,new_offer,,1,claude (invented set),guide example C: copied model/CPU/storage/screen from 10:21
+88d041488185fa2b189bf8fa2efcee1eb88cbd4e,attachment,,photo,0,claude (invented set),
+ec770c68f84af8f902e130f9cc3a559ad88d2c5c,offer,new_offer,,1,claude (invented set),
+9eb9f3910c8af0b70e8128bbe24508b81c15678e,not_offer,price_revision,,0,claude (invented set),guide example D2: revision to 17000 on the 5490
+813e3e0896b06478e5df74b1776ea4bbf772f6f8,offer,new_offer,,1,claude (invented set),
+3e97a09d84c25cf05f9b2d09df03167358fb1c17,not_offer,other,,0,claude (invented set),
+5a4ded845d06b5a5adf2052768e4f69635799cfc,offer,new_offer,,1,claude (invented set),lot price
+0e6234a01a68967a243e1b7d26035bff9add51ee,offer,new_offer,,1,claude (invented set),
+24786bbd1718dc7f4692178319375826b95ab056,offer,details_answer,,1,claude (invented set),answers NJT's 09:20 question on the L13
+280bb704bc4b79426fb7553f21206d6decdc65d7,not_offer,question,,0,claude (invented set),
+640857c032ff9016b6a4d6a0412901f5c61187c9,offer,new_offer,,1,claude (invented set),
+69f73337084de3f76e657462bbeea461b75678e7,offer,new_offer,,1,claude (invented set),
+acebdd9614a874204624e391c6555123be20150d,attachment,,pdf,0,claude (invented set),
+85bb71dcb67006efe0c5c3b91664f54a78a2e340,offer,new_offer,,1,claude (invented set),

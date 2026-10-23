@@ -1,0 +1,7 @@
+Date Added,Item_group,Brand,Model,Reserved SO,Customer,Price Range,Processor,Ram,hdd,Source,qty,Notes,Po,Po Date,Status
+2026-10-06,Laptops,"Dell, HP, Lenovo",,,,16000-22000,"I5 - 8TH, I5-10TH, Core i7 - 8th Gen, AMDRYZEN5-5000SERIES",,,B2C,60,,,,
+2026-10-07,Laptops,Lenovo,"T470, T480, L13",,,14000-19000,"I5 - 6TH, I5 - 7TH",,,B2C,25,,,,
+2026-10-09,Laptops,Dell,"7490, 5490",SO-INV-001,Invented Institute,21000-26000,CORE I7 - 8TH GEN,16 GB,256 GB SSD,B2B,120,invented B2B order,,,
+2026-10-10,Desktops,"Dell, HP",,,,9000-13000,"I5-8TH,I5-9TH",,,B2C,30,,,,
+2026-10-10,MONITOR,Zentek,Z22 MONITOR,,,4000-6000,22 INCH,,,B2C,15,,,,
+2026-10-12,Laptops,HP,445 G7,SO-INV-002,Invented Traders Pvt Ltd,20000-25000,"AMDRYZEN7PRO, MIXED PROCESSOR",,,B2B/B2C,40,,,,
