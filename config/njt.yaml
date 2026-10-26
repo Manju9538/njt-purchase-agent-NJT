@@ -75,14 +75,14 @@ decide:
   large_lot_qty: 100                  # TBC
   large_lot_value_inr: 500000         # TBC
   text_list_over_items: 15            # DEC-061 (Vishal, 26 Oct: "only more than 15"): a text message offering more items than this is a stock list pasted as text, handled as a lot: priced in the sheet for the buyer, "got the list", no counters
-  ask_timeout_hours: 0.1667           # TEST ONLY (end-to-end run, 25 Oct): 10 minutes. Restore 12 after the run. DEC-059 (Vishal, 25 Oct: 24 → 12): a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
+  ask_timeout_hours: 12               # restored after the end-to-end runs (Vishal, 27 Oct). DEC-059 (Vishal, 25 Oct: 24 → 12): a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   # DEC-034: questions to traders go one per message; only a linked pair shares one, never more than 2.
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
   ask_max_questions_per_message: 2
   ask_together: [[screen_in, touch], [condition, working]]  # one question each: "Screen size? And touch or non-touch?"; DEC-064 (Vishal, 26 Oct): "Grade A or as-is? And are all pieces working?". The Grade A checks go one per message (DEC-069)
   ask_quantity: true                  # DEC-056: "How many pcs?" after the missing details, before a counter; it never holds the offer back as incomplete
   ask_order: [price, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms]  # deal-breakers first; DEC-064 (Vishal, 26 Oct): DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
-  lost_after_hours: 0.1667            # TEST ONLY (end-to-end run, 25 Oct): 10 minutes. Restore 48 after the run (Vishal, 25 Oct: stays 48). No reply after a counter → Lost (no_reply)
+  lost_after_hours: 48               # restored after the end-to-end runs (Vishal, 27 Oct; 25 Oct: stays 48). No reply after a counter → Lost (no_reply)
   reopen_within_hours: 24            # DEC-071 (Vishal, 26 Oct: "reopen if it is fairly recent"; 24 is Vero's default, Proposed): a new price naming no item, with no open offer, reopens the trader's latest offer if it was last discussed within this many hours; an older one: the agent asks whether the price is for it or a new offer
   not_in_demand_reply: false
 
@@ -157,7 +157,7 @@ channel:
     base_url: "https://l2z89d.api.infobip.com"  # NJT's account (Vishal, 23 Oct); used only when provider is infobip
     sender: "917619278001"            # the purchase number as Infobip writes it (country code, no +). Vishal, 24 Oct: +91 76192 78001 for the format test, replacing +91 63649 29824, whose inbound goes to WebEngage. Read 24 Oct: status, quality and limit not reported yet (UNKNOWN, LIMIT_NA)
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
-  live_sending: false                 # only Vishal sets true, for the pilot
+  live_sending: true                  # Vishal, 27 Oct: on for the pilot. Only Vishal sets it; still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
   allowed_test_recipients: ["+918303051506"]  # Vishal's / Alakh's numbers, E.164 (Vishal's, 23 Oct)
   pilot_traders_only: true            # record everyone, reply only to pilot traders
   njt_staff_numbers: []               # forwarded offers from these are tagged forwarded_by; never auto-replied
