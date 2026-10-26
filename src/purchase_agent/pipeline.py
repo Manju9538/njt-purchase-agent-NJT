@@ -54,6 +54,7 @@ class Record(BaseModel):
     their_price_inr: float | None = None
     status: str  # what processing found: priced, incomplete, ask_njt...
     llm_confidence: str | None = None  # the item's reading: high / medium / low (an automatic counter needs high)
+    extracted: dict | None = None  # the item as read (after carry_over): what an answer to it builds on (DEC-060)
     outcome: str = ""  # spec §9, from njt/decide.py
     tab: str = ""  # where the record appears besides the Offers Log
     target_basis: str | None = None
@@ -79,7 +80,11 @@ class Record(BaseModel):
     battery: str | None = None  # DEC-027's Grade A checks, as the trader wrote them (asked when not stated)
     display: str | None = None
     paint: str | None = None
+    paint_check: str | None = None  # what they mean (DEC-073): the config column shows these
+    screen_check: str | None = None
+    battery_check: str | None = None
     offer_status: str = ""  # spec §6.4's lifecycle, kept by the conversation layer (B2); "" offline
+    stage: str = ""  # who has the offer and what it waits for, in words: the Offers Log's status (26 Oct); "" offline
     thread_id: str = ""  # the offer this version belongs to: its sheet rows are keyed by it (B2); "" offline
     last_counter_inr: float | None = None  # our last counter, in the trader's GST terms
     lost_reason: str = ""  # price_above_band / trader_declined / no_reply
@@ -94,6 +99,18 @@ class Record(BaseModel):
 ASSUMABLE = {"working", "touch", "gpu_gb", "screen_in"}  # what a stock list's row may leave out (list_assumptions)
 ASSUMED_FLAGS = {"working": "working_assumed", "touch": "touch_assumed", "gpu_gb": "gpu_assumed",
                  "screen_blank": "screen_not_stated"}
+UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
+            "gst_terms": "unknown"}  # an item field's "not written", besides null
+READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence"}  # each reading's own: never carried
+TEXT_LIST = "text_stock_list"  # the flag on each item of a text message offering more than decide.text_list_over_items
+
+
+def carry_over(before: dict, now: dict) -> dict:
+    """DEC-060: an item read from an answer or revision, laid over the item it answers. Each field the new reading
+    states wins; each it leaves unstated keeps its earlier value, so a reading that lost sight of the offer never
+    erases what is known."""
+    return {k: v if k in READING_ONLY or (v is not None and v != UNSTATED.get(k)) else before.get(k, v)
+            for k, v in now.items()}
 
 
 def _both_grades(priced, cfg) -> dict:
@@ -105,6 +122,13 @@ def _both_grades(priced, cfg) -> dict:
 
 def _split(joined: str) -> list[str]:
     return joined.split(", ") if joined else []
+
+
+def _config(labels: dict) -> str:
+    """The template inputs a price came from, for the Offers Log's config column: in the template's own words, so a
+    buyer can price it again there; the screen in inches and the graphics card in words (DEC-072)."""
+    words = {"display": lambda v: f'{v:g}"', "gpu_gb": lambda v: f"graphics {v:g} GB" if v else "no graphics card"}
+    return " | ".join(words.get(k, str)(v) for k, v in labels.items())
 
 
 def _summary(i: ExtractedItem) -> str:
@@ -193,6 +217,9 @@ class Pipeline:
             return records + [Record(**self._base(m), **versions, status=status, reason=reason)]
         # Record ids use the item's position, not the LLM's item_index, so they can't collide.
         caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
+        if not list_items and len(caption) > (self.s.decide.get("text_list_over_items") or len(caption)):
+            # a stock list pasted as text: a lot, handled as a list (DEC-061)
+            caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, TEXT_LIST]))}) for r in caption]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
             caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, "caption_with_list"]))}) for r in caption]
         return records + caption
@@ -288,7 +315,22 @@ class Pipeline:
         except Exception as e:
             return self._failed(m, suffix, "pricing", e, intent=versions["intent"], asks=versions.get("asks", []), model=versions["model"],
                                 prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
-                                qty=item.qty)
+                                qty=item.qty, extracted=item.model_dump())
+
+    def carried(self, m: Message, r: dict, before: dict | None) -> Record | None:
+        """DEC-060: an answer or revision linked to an offer, r, laid over the offer as it was read before: what this
+        reading states wins, everything it leaves out is kept, then priced and decided again. None when the reading
+        already holds everything the offer had."""
+        now = r.get("extracted")
+        if not (now and before):
+            return None
+        item = carry_over(before, now)
+        if item == now:
+            return None
+        versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
+                        asks=r.get("asks") or [])
+        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
+        return rec.model_copy(update={"flags": ", ".join(filter(None, [rec.flags, "details_carried_over"]))})
 
     def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         cfg = self.s.pricing
@@ -303,7 +345,7 @@ class Pipeline:
         if dm:
             n.flags += [*dm.flags, *(["demand_partial"] if dm.result == "partial" else [])]
         if n.condition == "grade_b":  # never priced: a buyer handles it (DEC-023)
-            return Record(**self._base(m, suffix), **versions, **demand, item_index=item.item_index,
+            return Record(**self._base(m, suffix), **versions, **demand, item_index=item.item_index, extracted=item.model_dump(),
                           item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
                           flags=", ".join(dict.fromkeys(n.flags)))
@@ -345,11 +387,12 @@ class Pipeline:
         return Record(
             **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
             item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
-            battery=item.battery_raw, display=item.display_raw, paint=item.paint_raw,
+            extracted=item.model_dump(), battery=item.battery_raw, display=item.display_raw, paint=item.paint_raw,
+            paint_check=item.paint_check, screen_check=item.screen_check, battery_check=item.battery_check,
             their_price_inr=n.unit_price_inr, status=status, target_basis=basis,
             target_inr=round(target, 2) if target is not None else None, quote_inr=quote, ratio=ratio, **grades,
             missing=", ".join(missing), reason=priced.reason or "",
-            flags=", ".join(dict.fromkeys(flags)), sheet_labels=" | ".join(str(x) for x in labels.values()),
+            flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels),
         )
 
 
@@ -406,7 +449,7 @@ def _output_sheet(settings: Settings, chats: list[Path]) -> GoogleSheet:
     key = get_secrets().google_sa_json
     if not key:
         raise SystemExit("--to-sheet: GOOGLE_SA_JSON is not set in .env")
-    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key)
+    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key, out.get("header_row", 1))
 
 
 def main() -> None:

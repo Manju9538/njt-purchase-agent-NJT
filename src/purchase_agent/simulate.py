@@ -33,6 +33,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.store import Store
 from purchase_agent.jobs import IST, Jobs, output_sheet, read_sheet, sync_sheet
 from purchase_agent.njt import sources
+from purchase_agent.njt.decide import PENDING_REPLIES
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.replies import shorthand
@@ -217,7 +218,7 @@ def alerts_scenario(store, trader, photo, run, advance, clock) -> None:
                                                (kind,))]
 
     photo()                                  # → an escalation
-    trader("payment kab karoge?")            # → Needs Reply
+    trader("payment kab karoge?")            # → Trader Questions
     trader(OFFER)                            # → priced, a counter for a buyer to approve (rules not confirmed)
     run()
     first = sent("digest")
@@ -256,7 +257,7 @@ def alerts_scenario(store, trader, photo, run, advance, clock) -> None:
 
 def asks_scenario(s, store, jobs, trader, run) -> None:
     """DEC-046 on the fake: a clean counter goes on its own; "thoda badhao" gets a request for their best price; a
-    payment question gets the holding reply and a Needs Reply row, a second one no second hold; a plain question an
+    payment question gets the holding reply and a Trader Questions row, a second one no second hold; a plain question an
     LLM draft for approval (or a person); "koi requirement?" the requirement list. The trader's price is set from
     NJT's target (15% above it) so the counter's gates hold; it is never printed (Hard rule 5)."""
     from purchase_agent.njt.pricing import PriceQuery, target_for
@@ -271,9 +272,9 @@ def asks_scenario(s, store, jobs, trader, run) -> None:
     trader("thoda badhao bhai")
     run()                                    # → please share your best price
     trader("payment kab karoge?")
-    run()                                    # → the holding reply, and Needs Reply
+    run()                                    # → the holding reply, and Trader Questions
     trader("aur advance milega kya?")
-    run()                                    # → Needs Reply, no second hold
+    run()                                    # → Trader Questions, no second hold
     trader("ye NewJaisa ka purchase number hai na?")
     run()                                    # → an LLM draft for approval, or a person
     trader("koi requirement hai abhi?")
@@ -288,7 +289,7 @@ def asks_scenario(s, store, jobs, trader, run) -> None:
     checks = {
         "a clean counter went on its own": counter.get("mode") == "auto" and counter.get("status") == "sent",
         "'thoda badhao': asked for their best price": [r["status"] for r in by.get("ask_best_price", [])] == ["sent"],
-        "payment and advance: Needs Reply": [a["status"] for a in asks if a["kind"] == "payment_pickup_po"] == ["needs_reply"] * 2,
+        "payment and advance: Trader Questions": [a["status"] for a in asks if a["kind"] == "payment_pickup_po"] == ["needs_reply"] * 2,
         "one holding reply, not two": [r["status"] for r in by.get("escalation_hold", [])] == ["sent"],
         "a plain question: a draft for approval, or a person": bool(by.get("llm_reply")) and by["llm_reply"][0]["mode"] == "approve"
                                                                and kinds.get("other") == "replying" or kinds.get("other") == "needs_reply",
@@ -331,7 +332,9 @@ def documents_scenario(store, send_file, run) -> None:
                                                          and own[profile].get("tab") == "Escalations",
         "Excel list: rows read, with their row numbers": bool(sheet_items) and all(r.get("row") for r in sheet_items),
         "no counter for a list (DEC-026)": not any(d["action"] == "counter_at_target" for d in drafts),
-        "nothing sent for a list: suggestions only": not sent and all(d["mode"] == "suggest" for d in drafts),
+        "a list's replies are suggestions; only its holding reply goes (Vishal, 24 Oct)":
+            all(d["action"] == "list_hold" for d in sent)
+            and all(d["mode"] == "suggest" for d in drafts if d["action"] != "list_hold"),
     }
     print()
     for name, ok in checks.items():
@@ -345,10 +348,10 @@ def mask(text: str) -> str:
 
 
 def tick(sheet, reply_id: str) -> None:
-    """Tick approve on a draft in the test sheet's Pending Replies, as a buyer would."""
-    ws = sheet.book.worksheet("Pending Replies")
+    """Tick approve on a draft in the test sheet's Approve Replies, as a buyer would."""
+    ws = sheet.book.worksheet(PENDING_REPLIES.name)
     values = ws.get_all_values()
-    col = values[0].index("approve") + 1
+    col = values[sheet.h - 1].index("approve") + 1
     row = next(n for n, v in enumerate(values, start=1) if v and v[0] == reply_id)
     ws.update_cell(row, col, True)
 

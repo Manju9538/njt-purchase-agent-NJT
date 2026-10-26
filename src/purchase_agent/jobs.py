@@ -5,13 +5,19 @@
 Each run:
 1. new webhook events, item by item: keep the messages, download inbound files, run each trader message
    through the same pipeline as exports, and file its offers in their threads (njt/conversation.py); an echo
-   hands its chat to the buyer. Each event's records are saved before it counts as done;
+   hands its chat to the buyer. Each event's records are saved before it counts as done. The slow part, reading
+   (the LLM; a list's pages), runs for several new messages at once (extraction.parallel_reads, DEC-059), each
+   with only its own chat as context; everything else stays in order, one message at a time;
 2. any inbound message still without a record gets one, and failed file downloads are tried again; with
    media.store gdrive, stored files are copied to the media folder and the records link the copies (S9);
-3. the sheet's Control tab (kill switch), Traders tab and Pending Replies (approvals) are read; approved drafts
+3. the sheet's Control tab (kill switch), Traders tab and Approve Replies (approvals) are read; approved drafts
    go out, blocked automatic sends are tried again, and each chat past its quiet window gets its next message;
 4. every record and draft not yet in the sheet is written, and the Control row says when this ran and
    whether a new NJT file was refused (DEC-038).
+
+Sheets' read quota (60 a minute for the service account; Google's limits page, 3 Sep 2026): a process that runs
+pass after pass (purchase_agent.serve) keeps the spreadsheet open, reads the three tabs buyers fill in one request,
+and rewrites the Control and Autonomy rows when they change or every SUMMARY_EVERY seconds (DEC-059).
 
 Coverage (Hard rule 7): a trader message gets at least one record whatever fails, and so does a webhook item
 that can't be read (needs_human, Escalations), an unreadable echo included while the echo's format is
@@ -23,9 +29,12 @@ Prints counts, never message text (Hard rule 5).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
+import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -39,10 +48,11 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import sources
+from purchase_agent.njt import plain, po_tracking, replies, sources
 from purchase_agent.njt.alerts import Alerts
-from purchase_agent.njt.conversation import Conversation
-from purchase_agent.njt.decide import AUTONOMY, CONTROL, NEEDS_REPLY, PENDING_REPLIES, PUSHES, TABS, TRADERS, route
+from purchase_agent.njt.conversation import EVERY_SEND, Conversation
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
+                                       TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -51,11 +61,14 @@ from purchase_agent.pipeline import Pipeline, Record
 
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: no daylight saving, no tz database needed
 FAKE_IDS = "wamid.fake-"
-ASK_STATUS = {"needs_reply": "needs a reply", "buyer_replied": "a buyer replied"}  # the asks the Needs Reply tab shows  # message ids the fake makes up: the only ones the test sheet may hold in fake mode
+ASK_STATUS = {"needs_reply": "needs a reply", "buyer_replied": "a buyer replied"}  # the asks the Trader Questions tab shows  # message ids the fake makes up: the only ones the test sheet may hold in fake mode
 KIND_BY_TYPE = {"application/pdf": "pdf", "text/csv": "spreadsheet", "application/vnd.ms-excel": "spreadsheet",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "spreadsheet"}
 MIME_BY_EXTENSION = {ext: mime for mime, ext in media.EXTENSIONS.items()}
 SNIFFED = {"pdf": "pdf", "xlsx": "spreadsheet", "xls": "spreadsheet", "csv": "spreadsheet"}  # a file sent without a usable type
+
+
+_CHANNELS: dict[tuple[str, str, str], Channel] = {}  # one client per account for the process: its connection is reused (DEC-070)
 
 
 def channel(s: Settings) -> Channel:
@@ -64,11 +77,15 @@ def channel(s: Settings) -> Channel:
     if c["provider"] not in ("fake", "infobip"):
         raise SystemExit(f"channel.provider {c['provider']!r} isn't built (fake or infobip)")
     if c["provider"] == "fake":  # never NJT's address or key: a test run can't reach the real account
-        return Infobip(c["fake_base_url"], "fake", c["infobip"]["sender"], IST)
-    key = get_secrets().infobip_api_key
-    if not key:
-        raise SystemExit("channel.provider is infobip but INFOBIP_API_KEY isn't set in .env")
-    return Infobip(c["infobip"]["base_url"], key.get_secret_value(), c["infobip"]["sender"], IST)
+        url, key = c["fake_base_url"], "fake"
+    else:
+        secret = get_secrets().infobip_api_key
+        if not secret:
+            raise SystemExit("channel.provider is infobip but INFOBIP_API_KEY isn't set in .env")
+        url, key = c["infobip"]["base_url"], secret.get_secret_value()
+    if (url, key, c["infobip"]["sender"]) not in _CHANNELS:
+        _CHANNELS[(url, key, c["infobip"]["sender"])] = Infobip(url, key, c["infobip"]["sender"], IST)
+    return _CHANNELS[(url, key, c["infobip"]["sender"])]
 
 
 def _digits(number: str | None) -> str:
@@ -98,29 +115,47 @@ class Jobs:
         self.talk = Conversation(s, store, ch)
         self.talk.drafter = lambda m, context: draft_reply(self.pipe.llm, m, context)  # plain questions (DEC-046)
         self.pushes = Pushes(s, store, ch, self.talk)
+        self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
         self.alerts = Alerts(s, store, ch)
         self.now = datetime.now(IST)
         self.window = s.extraction.previous_messages_context
         self.staff = {_digits(n) for n in s.channel.get("njt_staff_numbers") or []}
         self.counts: Counter = Counter()
+        self._read: dict[str, list[Record] | Exception] = {}  # this pass's messages read ahead, by message id
+        self._approvals: list[dict] | Callable[[], list[dict]] = []  # the sheet's, or a wait for its read (DEC-070)
+        self.took: dict[str, float] = {}  # seconds per step of this pass, for the log (DEC-069)
 
     @property
     def pipe(self) -> Pipeline:
         """Built on first use: loading the pricing sheets is only worth it when there are messages."""
         if not isinstance(self._pipe, Pipeline):
+            started = time.monotonic()
             self._pipe = self._pipe()
+            self.took["load NJT's files"] = time.monotonic() - started
         return self._pipe
 
-    def run(self, now: datetime | None = None, approvals: list[dict] | None = None) -> list[Record]:
-        """One pass. `now` is the clock the conversation uses (the simulator moves it)."""
-        now = self.now = now or datetime.now(IST)
+    def run(self, now: datetime | None = None,
+            approvals: list[dict] | Callable[[], list[dict]] | None = None) -> list[Record]:
+        """One pass. `now` is the clock the conversation uses (the simulator moves it); without it, the clock is read
+        again after reading the messages, so a quiet window that ended meanwhile lets the reply go in this pass
+        (DEC-068). `approvals` may be a function that waits for the sheet's read: run_once reads the sheet while the
+        messages are read, and everything after the reading waits for it (DEC-070)."""
+        given, now = now, now or datetime.now(IST)
+        self.now = now
+        self._approvals = approvals or []
+        mark = time.monotonic()
         records = self.process_events(now)
         for m in self.store.uncovered_inbound():  # coverage: a message kept by a run that died half-way
             self.counts["recovered without a record"] += 1
             records += self._save(self._inbound(m))
         records += self.retry_media()
         records += self.upload_media()
-        self.talk.drafts(approvals or [], now)
+        self.took["reading"] = (time.monotonic() - mark - self.took.get("load NJT's files", 0)
+                                - self.took.get("waiting for the sheet", 0))
+        mark = time.monotonic()
+        now = given or datetime.now(IST)
+        self.talk.busy = self._busy()
+        self.talk.drafts(self._sheet(), now)
         self.talk.step(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
@@ -131,11 +166,19 @@ class Jobs:
         for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts):
             self.counts.update(counts)
             counts.clear()
+        self.took["replies"] = time.monotonic() - mark
         return records
 
     def process_events(self, now: datetime) -> list[Record]:
         records: list[Record] = []
-        for event in self.store.pending_events():
+        events = list(self.store.pending_events())
+        try:
+            self._read_ahead(events)
+        except Exception as e:  # only a speed-up: the loop reads each message itself
+            self._read = {}
+            self.counts[f"reading ahead failed: {type(e).__name__}"] += 1
+        self._sheet()  # filing and answering use the Traders tab and the kill switch
+        for event in events:
             try:
                 items = self.ch.parse(event.kind, json.loads(event.body))
             except Exception as e:  # not JSON, or an unknown kind: the whole body is one unreadable item
@@ -162,10 +205,74 @@ class Jobs:
             records += made
         return records
 
+    def _read_ahead(self, events: list[Event]) -> None:
+        """DEC-059: read this pass's new trader messages several at a time (extraction.parallel_reads). Each is
+        read on its own with only its own chat's earlier messages as context, exactly as one by one; the loop in
+        process_events then stores, files and answers them in order, one at a time, using what was read here."""
+        self._read = {}
+        todo: list[tuple[Message, list[Message]]] = []
+        for event in events:
+            try:
+                items = self.ch.parse(event.kind, json.loads(event.body))
+            except Exception:  # unreadable: recorded by the loop
+                continue
+            for m in items:
+                if not isinstance(m, Message) or m.direction != "inbound" or self._alert_message(m):
+                    continue
+                self.store.add_message(m)  # so each message's context holds the ones before it
+                if self.store.has_records(m.message_id):
+                    continue
+                m, fetched = self._prepare(self.store.get_message(m.message_id) or m)
+                if fetched:  # a file still only at the provider: the loop tries again, then reads it
+                    todo.append((m, self.store.chat_messages(m.chat_id, m.sent_at, self.window)))
+        if not todo:
+            return
+        pipe = self.pipe  # built here, once, not in the threads
+
+        def read(m: Message, context: list[Message]) -> list[Record] | Exception:
+            try:
+                return pipe.process(m, context)
+            except Exception as e:  # the loop records it, as if read there
+                return e
+
+        with ThreadPoolExecutor(max(1, min(self.s.extraction.parallel_reads, len(todo)))) as pool:
+            for (m, _), out in zip(todo, pool.map(lambda t: read(*t), todo)):
+                self._read[m.message_id] = out  # one message too: read while the sheet is read (DEC-070)
+        if len(todo) > 1:
+            self.counts["messages read in parallel"] += len(todo)
+
+    def _busy(self) -> set[str]:
+        """DEC-072: chats with a message that came in during this pass, not read yet: nothing is drafted or sent to
+        them until it is (the next pass, a second later, reads it, then answers both)."""
+        chats = set()
+        for event in self.store.pending_events():
+            if event.kind not in ("inbound", "echo"):
+                continue
+            try:
+                items = self.ch.parse(event.kind, json.loads(event.body))
+            except Exception:  # unreadable: the next pass records it
+                continue
+            chats |= {m.chat_id for m in items if isinstance(m, Message) and m.chat_id}
+        if chats:
+            self.counts["replies held: a newer message to read first"] += len(chats)
+        return chats
+
+    def _sheet(self) -> list[dict]:
+        """The sheet's approvals, once its read is done: run_once reads it while the messages are read (DEC-070)."""
+        if callable(self._approvals):
+            started = time.monotonic()
+            self._approvals = self._approvals()
+            self.took["waiting for the sheet"] = time.monotonic() - started
+        return self._approvals
+
+    def _alert_message(self, m: Message) -> bool:
+        """An alert from the second number, or a buyer's reply to one (DEC-049): not a trader's."""
+        return self.alerts.sender != _digits(self.s.channel["infobip"]["sender"]) and self.alerts.sender in (
+            _digits(m.sender_phone), m.chat_id)
+
     def _message(self, m: Message, now: datetime) -> list[Record]:
         new = self.store.add_message(m)
-        if self.alerts.sender != _digits(self.s.channel["infobip"]["sender"]) and self.alerts.sender in (
-                _digits(m.sender_phone), m.chat_id):  # an alert from the second number, or a buyer's reply to one
+        if self._alert_message(m):
             self.counts["alert messages (not traders)"] += 1
             return []
         if m.direction == "echo":
@@ -212,13 +319,32 @@ class Jobs:
             updated += [Record(**r) for r in self.store.records_for(m.message_id)]
         return self._save(updated)
 
+    def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
+        """DEC-060: the conversation linked r, an answer or revision, to this offer: r laid over the offer as it was
+        read, priced again, and matched to the push it answers as on arrival. None when r already holds it all."""
+        rec = self.pipe.carried(m, r, offer.get("extracted"))
+        if rec is None:
+            return None
+        out = rec.model_dump()
+        push = self.pushes.push_for(m)
+        return self.pushes.matched(push, [out], self.pipe.demand)[0] if push else out
+
+    def _prepare(self, m: Message) -> tuple[Message, bool]:
+        """A trader message ready to read: marked when NJT staff forwarded it from a group (spec §11), its file
+        downloaded. (message, False) when the file is still only at the provider."""
+        if _digits(m.sender_phone) in self.staff and not (m.sender or "").startswith("forwarded_by:"):
+            m = m.model_copy(update={"sender": f"forwarded_by:{m.sender or m.sender_phone}"})
+        return self._fetch(m)
+
     def _inbound(self, m: Message) -> list[Record]:
         self.counts["inbound messages"] += 1
-        if _digits(m.sender_phone) in self.staff:  # an offer forwarded from a group by NJT staff (spec §11)
-            m = m.model_copy(update={"sender": f"forwarded_by:{m.sender or m.sender_phone}"})
-        m, fetched = self._fetch(m)
+        m, fetched = self._prepare(m)
+        read = self._read.pop(m.message_id, None)  # read ahead with others (DEC-059), or read now
         try:
-            records = self.pipe.process(m, self.store.chat_messages(m.chat_id, m.sent_at, self.window))
+            if isinstance(read, Exception):
+                raise read
+            records = read if read is not None else self.pipe.process(
+                m, self.store.chat_messages(m.chat_id, m.sent_at, self.window))
         except Exception as e:  # last-resort guard, as in pipeline.py: the message still gets a record
             records = [self.pipe.decided(self.pipe._failed(m, "", "processing", e))]
         if not fetched:  # never link the provider's copy: it needs the API key, and expires (spec §11)
@@ -290,6 +416,11 @@ class Jobs:
 
 # --- the sheet -----------------------------------------------------------------------------------------
 
+_SHEETS: dict[tuple[str, str], GoogleSheet] = {}  # kept between runs in one process: its tabs are looked up once
+SUMMARY_EVERY = 300  # seconds: the Control and Autonomy rows are rewritten this often, or at once when they change
+_SUMMARIES: dict[str, tuple[float, str]] = {}  # tab → (when last written, monotonic; what it held)
+
+
 def output_sheet(s: Settings) -> GoogleSheet | None:
     out = s.outputs
     if not out.get("google_sheet_id"):
@@ -300,7 +431,61 @@ def output_sheet(s: Settings) -> GoogleSheet | None:
     key = get_secrets().google_sa_json
     if not key:
         raise SystemExit("GOOGLE_SA_JSON isn't set in .env (or run with --no-sheet)")
-    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key)
+    path = Path(key) if Path(key).is_absolute() else ROOT / key
+    if (out["google_sheet_id"], str(path)) not in _SHEETS:
+        _SHEETS[(out["google_sheet_id"], str(path))] = GoogleSheet(out["google_sheet_id"], path, out.get("header_row", 1))
+    return _SHEETS[(out["google_sheet_id"], str(path))]
+
+
+_LOADED: dict[str, tuple[tuple, object]] = {}  # NJT's files as loaded, by kind: (their paths and times, the object)
+
+
+def _loaded(kind: str, paths: list[Path], load: Callable[[], object]):
+    """NJT's pricing sheets or To Purchase, loaded once and kept while the files on disk are the same (DEC-068: the
+    pricing sheets took ~4 s on every pass with a message). A new version from Drive has its own path; a file
+    rewritten in place has a new modification time: either loads afresh."""
+    key = tuple((str(p), p.stat().st_mtime) for p in paths)
+    if kind not in _LOADED or _LOADED[kind][0] != key:
+        _LOADED[kind] = (key, load())
+    return _LOADED[kind][1]
+
+
+_LLMS: dict[str, LLM] = {}  # one client for the process, by API key: its SDK and connection are reused between passes
+
+
+def _llm(s: Settings, key: str) -> LLM:
+    if key not in _LLMS:
+        _LLMS[key] = LLM(s.llm, key)
+    return _LLMS[key]
+
+
+def warm_up(s: Settings) -> str:
+    """DEC-069: NJT's pricing sheets and To Purchase loaded and the LLM client made when the agent starts, so the first
+    message after a restart is answered as fast as any other (26 Oct: it took 30 s). Returns what it did."""
+    started = time.monotonic()
+    paths, demand_file = sources.pricing_paths(s), sources.demand_path(s)
+    _loaded("pricing", paths, lambda: PriceTemplate.load(s.pricing, *paths))
+    if demand_file.exists():
+        _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand))
+    if key := get_secrets().openai_api_key:
+        _llm(s, key.get_secret_value()).connect()
+    return f"warmed up in {time.monotonic() - started:.1f} s: pricing sheets, To Purchase, LLM client"
+
+
+def forget_sheets() -> None:
+    """After a failed read or write: the next run opens the spreadsheet afresh (a tab may have been renamed or
+    deleted) and rewrites the summary rows."""
+    _SHEETS.clear()
+    _SUMMARIES.clear()
+
+
+def _summary_due(tab: str, content) -> bool:
+    last = _SUMMARIES.get(tab)
+    return not last or last[1] != json.dumps(content, sort_keys=True) or time.monotonic() - last[0] >= SUMMARY_EVERY
+
+
+def _summary_written(tab: str, content) -> None:
+    _SUMMARIES[tab] = (time.monotonic(), json.dumps(content, sort_keys=True))
 
 
 def media_folder(s: Settings) -> DriveFolder | None:
@@ -321,20 +506,136 @@ def media_folder(s: Settings) -> DriveFolder | None:
 
 
 def read_sheet(sheet: GoogleSheet, talk: Conversation) -> list[dict]:
-    """The buyers' side: the kill switch, the Traders tab and the Pending Replies approvals."""
+    """The buyers' side: the kill switch, the Traders tab and the Approve Replies approvals."""
     talk.sending_enabled = talk.sheet_read = False  # on only once every read below has worked
+    return apply_sheet(fetch_sheet(sheet), talk)
+
+
+def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
+    """The tabs a pass needs from the buyers. Nothing else is touched, so run_once reads them while the messages
+    are read (DEC-070)."""
     sheet.ensure("Traders", TRADERS)
-    talk.traders = {_digits(r.get("phone")): r for r in sheet.rows("Traders") if _digits(r.get("phone"))}
-    control = sheet.rows(CONTROL.name)
-    approvals = sheet.rows(PENDING_REPLIES.name)
+    return sheet.rows_of(["Traders", CONTROL.name, PENDING_REPLIES.name])  # one read (Sheets' quota)
+
+
+def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
+    """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
+    talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
+    control, approvals = tabs[CONTROL.name], tabs[PENDING_REPLIES.name]
     talk.sending_enabled = bool(control) and str(control[0].get("sending_enabled", "")).upper() == "TRUE"
     talk.sheet_read = True
     return approvals
 
 
+def setup_sheet(sheet: GoogleSheet) -> list[str]:
+    """An output spreadsheet, every tab the agent uses in the order buyers read them (outputs.tabs), before the
+    first write: a note on top saying what the tab is for, headers, row keys hidden, checkboxes, and the Control row
+    with sending off (a person turns it on). Tabs with an older name are renamed first, their rows kept (26 Oct).
+    Run again on a set-up sheet, it changes only what is missing."""
+    done = [f"renamed {old} to {new}" for old, new in RENAMED.items() if sheet.rename(old, new)]
+    tabs = [*((t.name, (*t.columns, *t.buyer_columns), True, ("resolved",) if t.name == "Escalations" else ())
+              for t in TABS),
+            (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
+            (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
+            ("Traders", TRADERS, False, TRADER_TICKS),
+            (PUSHES.name, PUSHES.columns, True, ()),
+            (AUTONOMY.name, AUTONOMY.columns, True, ()),
+            (po_tracking.PO_TRACKING.name, po_tracking.PO_TRACKING.columns, True, ()),
+            (CONTROL.name, (*CONTROL.columns, *CONTROL.buyer_columns), True, ("sending_enabled",))]
+    done += sheet.prepare([(*t, NOTES.get(t[0], "")) for t in tabs])
+    if not sheet.rows(CONTROL.name):
+        sheet.upsert(CONTROL.name, [{"control": "agent", "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
+        done.append("Control row added, sending off")
+    return done
+
+
+PO_WRITTEN = ROOT / "data" / "processed" / "po_tracking_written.json"
+
+
+def sync_po_tracking(s: Settings, sheet: GoogleSheet) -> None:
+    """DEC-028: the PO Tracking tab, written only when a row or a status changed (each write reads the tab first:
+    Sheets' read quota). Statuses move with the date, so at most about once a day without a new To Purchase."""
+    rows = [t.row() for t in po_tracking.tracked(s)]
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    if PO_WRITTEN.exists() and json.loads(PO_WRITTEN.read_text(encoding="utf-8")).get("sha256") == digest:
+        return
+    res = sheet.upsert(po_tracking.PO_TRACKING.name, rows, po_tracking.PO_TRACKING.columns)
+    print(f"sheet tab {po_tracking.PO_TRACKING.name}: {res.added} added, {res.updated} updated")
+    PO_WRITTEN.parent.mkdir(parents=True, exist_ok=True)
+    PO_WRITTEN.write_text(json.dumps({"sha256": digest, "at": datetime.now(IST).isoformat(timespec="seconds")}),
+                          encoding="utf-8")
+
+
+ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT needs", "our_price": "NJT's price",
+             "best_price": "NJT's best price", "payment_pickup_po": "Payment, pickup or PO",
+             "photos_inspection": "Photos or inspection", "other": "General question"}
+WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
+                 "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
+SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")
+
+
+def _clip(text: str | None, n: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _offer_line(o: dict) -> str:
+    """One of the chat's offers as a buyer reads it: what, how many, at their price, and where it stands."""
+    r, st = o["record"], o["state"]
+    price = f" at {replies.shorthand(r['their_price_inr'])}{replies.GST_WORDS['en'].get(r.get('gst_terms') or '', '')}" \
+        if r.get("their_price_inr") else ""
+    qty = f", {r['qty']} pcs" if r.get("qty") else ""
+    if o["status"] in ("escalated", "human_handling"):
+        where = "with a person" + (f" ({_clip(plain.clean(r.get('reason')), 90)})" if r.get("reason") else "")
+    else:
+        where = plain.outcome(r.get("outcome")).lower()
+        if r.get("outcome") == "incomplete" and r.get("missing"):
+            where += f" ({plain.fields(r['missing'])})"
+        if st.get("waiting") in WAITING_WORDS:
+            where += f"; {WAITING_WORDS[st['waiting']]}"
+    return f"{r.get('item') or 'an item'}{qty}{price}: {where}"
+
+
+def needs_reply_row(store: Store, a: dict) -> dict:
+    """A Trader Questions row a buyer can act on (26 Oct): the trader's own words, what kind of question it is, what the
+    agent sent and why a person must answer, and where the chat's offers stand when the row was written."""
+    m = store.get_message(a["message_id"])
+    asked = _clip(m.text, 200) if m and m.text else f"({(m.attachment_kind or m.msg_type) if m else 'message'})"
+    did = [f"About the offer they quoted: {_offer_line(o)}." for o in store.offers(a["chat_id"], SHOWN_OFFERS)
+           if a.get("about") and o["thread_id"] == a["about"]][-1:]
+    for r in store.outgoing(EVERY_SEND, a["chat_id"]):
+        if r["reply_id"] != a.get("reply_id") and r.get("reply_to") != a["message_id"]:
+            continue
+        text = _clip(r["edited_text"] or r["text"], 120)
+        at = (r["sent_at"] or r["created_at"])[11:16]
+        did.append(f'Sent "{text}" at {at}.' if r["status"] == "sent" else
+                   f'Drafted "{text}" at {at}, waiting for a buyer in Approve Replies.' if r["status"] in ("waiting", "suggested")
+                   else f'"{text}" not sent ({plain.send_status(r["status"]).lower()}'
+                        f'{": " + _clip(plain.clean(r["detail"]), 80) if r["detail"] else ""}).')
+    why = plain.clean((a["action"] or "").removeprefix("holding reply sent; "))
+    if why:
+        did.append(f"Why a person: {why}.")
+    since = (datetime.fromisoformat(a["created_at"]) - timedelta(days=1)).isoformat()
+    offers = [o for o in store.offers(a["chat_id"], SHOWN_OFFERS) if (o["record"].get("sent_at") or "") >= since][-3:]
+    if offers:
+        did.append(f"Open offers in this chat (as of {datetime.now(IST):%H:%M}): " + "; ".join(_offer_line(o) for o in offers) + ".")
+    return {"ask_id": a["ask_id"], "date": a["created_at"][:16].replace("T", " "),
+            "trader": (m.sender or m.chat_name) if m else "", "trader_phone": f"+{a['chat_id']}", "asked": asked,
+            "summary": f"{ASK_WORDS.get(a['kind']) or plain.clean(a['kind'])}: {a['summary'] or ''}".rstrip(": "),
+            "status": ASK_STATUS.get(a["status"], a["status"]), "agent_did": _clip(" ".join(did), 900),
+            "handled": False, "notes": ""}
+
+
 def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> None:
     """Write every record and draft not yet in the sheet (a failed write is retried next run), then the
     Control row. In fake mode the test sheet takes only the fake's invented messages (Hard rule 5)."""
+
+    def write(tab: str, rows: list[dict], columns, buyer_columns=()):  # each tab's time in the log (DEC-070)
+        started = time.monotonic()
+        res = sheet.upsert(tab, rows, columns, buyer_columns)
+        print(f"sheet tab {tab}: {res.added} added, {res.updated} updated ({time.monotonic() - started:.1f} s)")
+        return res
+
     pending = store.unsynced_records()
     folded = [r["record_id"] for r in pending if r.get("offer_status") == "superseded"]
     store.mark_synced(folded)  # an older version of an offer: its row now shows the newer one (spec §14)
@@ -352,34 +653,33 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
         pending = [r for r in pending if r["message_id"].startswith(FAKE_IDS)]
         if held:
             print(f"sheet: {len(held)} records held back: not the fake's messages, so not for the test sheet")
+    drafts = store.unsynced_outgoing()
+    if drafts:  # first: a draft waiting for a buyer is what holds a trader up (DEC-070)
+        rows = [{"reply_id": d["reply_id"], "created": d["created_at"][:16].replace("T", " "), "trader_phone": d["phone"],
+                 "action": plain.action(d["action"]), "mode": plain.mode(d["mode"]), "draft_text": d["text"],
+                 "status": plain.send_status(d["status"]), "detail": plain.clean(d["detail"]),
+                 "offers": ", ".join(d["offer_ids"]), "approve": False,
+                 "edited_text": ""} for d in drafts]
+        res = write(PENDING_REPLIES.name, rows, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
+        if res.added and not res.existing:
+            sheet.checkbox(PENDING_REPLIES.name, "approve")
+        store.mark_outgoing_synced([d["reply_id"] for d in drafts])
     if pending:
         rows = route(pending)
         for t in TABS:
             if rows[t.name]:  # each write reads the tab first: skip the empty ones (Sheets' read quota)
-                res = sheet.upsert(t.name, rows[t.name], t.columns, t.buyer_columns)
-                print(f"sheet tab {t.name}: {res.added} added, {res.updated} updated")
+                write(t.name, rows[t.name], t.columns, t.buyer_columns)
         store.mark_synced([r["record_id"] for r in pending])
-    drafts = store.unsynced_outgoing()
-    if drafts:
-        rows = [{"reply_id": d["reply_id"], "created": d["created_at"][:16].replace("T", " "), "trader_phone": d["phone"],
-                 "action": d["action"], "mode": d["mode"], "draft_text": d["text"], "status": d["status"],
-                 "detail": d["detail"] or "", "offers": ", ".join(d["offer_ids"]), "approve": False,
-                 "edited_text": ""} for d in drafts]
-        res = sheet.upsert(PENDING_REPLIES.name, rows, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
-        if res.added and not res.existing:
-            sheet.checkbox(PENDING_REPLIES.name, "approve")
-        print(f"sheet tab {PENDING_REPLIES.name}: {res.added} added, {res.updated} updated")
-        store.mark_outgoing_synced([d["reply_id"] for d in drafts])
     pushes = store.unsynced_pushes()
     if pushes:
         rows = [{"push_id": p["push_id"], "date": (p["sent_at"] or p["created_at"])[:16].replace("T", " "),
                  "trader": p["trader"], "trader_phone": f"+{p['chat_id']}", "requirements": p["summary"],
-                 "template": p["template"], "category": p["category"] or "", "status": p["status"], "delivery": p["delivery"] or "",
-                 "detail": p["detail"] or "", "follow_up": p["follow_up"] or "",
+                 "template": p["template"], "category": p["category"] or "", "status": plain.send_status(p["status"]),
+                 "delivery": p["delivery"] or "", "detail": plain.clean(p["detail"]),
+                 "follow_up": plain.send_status(p["follow_up"]) if p["follow_up"] else "",
                  "replied": (p["replied_at"] or "")[:16].replace("T", " "),
                  "cost_inr": sum(c for c in (p["cost_inr"], p["follow_up_cost_inr"]) if c) or ""} for p in pushes]
-        res = sheet.upsert(PUSHES.name, rows, PUSHES.columns)
-        print(f"sheet tab {PUSHES.name}: {res.added} added, {res.updated} updated")
+        write(PUSHES.name, rows, PUSHES.columns)
         store.mark_pushes_synced([p["push_id"] for p in pushes])
     for o in store.unsynced_opt_outs():  # STOP: untick opted_in on the trader's row (spec §12); the note is added to
         note = f"sent STOP {o['at'][:10]}"
@@ -394,15 +694,10 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
     if shown:
         rows = []
         for a in shown:
-            m = store.get_message(a["message_id"])
-            rows.append({"ask_id": a["ask_id"], "date": a["created_at"][:16].replace("T", " "),
-                         "trader": (m.sender or m.chat_name) if m else "", "trader_phone": f"+{a['chat_id']}",
-                         "asked": a["kind"].replace("_", " "), "summary": a["summary"] or "",
-                         "status": ASK_STATUS[a["status"]], "agent_did": a["action"] or "", "handled": False, "notes": ""})
-        res = sheet.upsert(NEEDS_REPLY.name, rows, NEEDS_REPLY.columns, NEEDS_REPLY.buyer_columns)
+            rows.append(needs_reply_row(store, a))
+        res = write(NEEDS_REPLY.name, rows, NEEDS_REPLY.columns, NEEDS_REPLY.buyer_columns)
         if res.added and not res.existing:
             sheet.checkbox(NEEDS_REPLY.name, "handled")
-        print(f"sheet tab {NEEDS_REPLY.name}: {res.added} added, {res.updated} updated")
     store.mark_asks_synced([a["ask_id"] for a in asks])
     now = datetime.now(IST)
     windows = {"today": now.replace(hour=0, minute=0, second=0, microsecond=0), "last 7 days": now - timedelta(days=7)}
@@ -414,26 +709,45 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
                      "for_a_person": c["person"], "counters_approved": c["counters_approved"],
                      "counters_approved_unchanged": c["counters_unchanged"], "llm_replies_approved": c["llm_replies_approved"],
                      "llm_replies_approved_unchanged": c["llm_replies_unchanged"], "updated": now.isoformat(timespec="minutes")})
-    if any(r["by_the_agent"] or r["for_a_person"] for r in rows):
+    counts = [{k: v for k, v in r.items() if k != "updated"} for r in rows]
+    if any(r["by_the_agent"] or r["for_a_person"] for r in rows) and _summary_due(AUTONOMY.name, counts):
         sheet.upsert(AUTONOMY.name, rows, AUTONOMY.columns)
-    res = sheet.upsert(CONTROL.name, [{"control": "agent", "last_job_run": datetime.now(IST).isoformat(timespec="seconds"),
-                                       "pipeline_version": s.pipeline_version, "sources_warning": warning,
-                                       "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
-    if res.added and not res.existing:  # a new Control tab: sending starts off, as a checkbox
-        sheet.checkbox(CONTROL.name, "sending_enabled")
+        _summary_written(AUTONOMY.name, counts)
+    out = s.outputs
+    if out.get("google_sheet_id") and out["google_sheet_id"] == out.get("real_data_sheet_id"):
+        sync_po_tracking(s, sheet)  # NJT's own To Purchase rows: only to NJT's own sheet (Hard rule 5)
+    state = {"pipeline_version": s.pipeline_version, "sources_warning": warning}
+    if _summary_due(CONTROL.name, state):  # last_job_run: within SUMMARY_EVERY of the last pass
+        res = sheet.upsert(CONTROL.name, [{"control": "agent", "last_job_run": datetime.now(IST).isoformat(timespec="seconds"),
+                                           **state, "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
+        _summary_written(CONTROL.name, state)
+        if res.added and not res.existing:  # a new Control tab: sending starts off, as a checkbox
+            sheet.checkbox(CONTROL.name, "sending_enabled")
 
 
-def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(description="Process the webhook events the endpoint kept; talk to traders.")
-    ap.add_argument("--once", action="store_true", help="one pass (the timer runs this every minute)")
-    ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
-    args = ap.parse_args()
-    if not args.once:
-        raise SystemExit("run with --once; the timer (systemd, DEC-040) repeats it")
-    s = get_settings()
-    store = Store(ROOT / s.channel["webhook_db"])
-    sheet = None if args.no_sheet else output_sheet(s)
+WATCH: dict[str, datetime | None] = {"approvals_until": None}  # purchase_agent.serve reads the sheet more often until then
+
+
+def _timed(f: Callable, *args):
+    started = time.monotonic()
+    return f(*args), time.monotonic() - started
+
+
+def _why(e: Exception) -> str:
+    """An error's kind for the log, with its HTTP status when it has one (429: Sheets' quota); never its text."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    return f"{type(e).__name__}{f' {status}' if status else ''}"
+
+
+def run_once(s: Settings, no_sheet: bool = False) -> str:
+    """One pass, as `jobs --once`; purchase_agent.serve calls it every minute (DEC-057). Returns the counts line."""
+    store, took, mark = Store(ROOT / s.channel["webhook_db"]), {}, time.monotonic()
+
+    def lap(step: str) -> None:  # DEC-068: where a slow pass spent its time, in the log
+        nonlocal mark
+        took[step], mark = time.monotonic() - mark, time.monotonic()
+
+    sheet = None if no_sheet else output_sheet(s)
     for note in sources.refresh(s):  # NJT's files, at most every sources.check_every_minutes
         print(note)
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
@@ -442,24 +756,66 @@ def main() -> None:
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")
 
     def pipeline() -> Pipeline:
-        demand_file = sources.demand_path(s)
-        return Pipeline(s, PriceTemplate.load(s.pricing, *sources.pricing_paths(s)), LLM(s.llm, key.get_secret_value()),
-                        Demand.load(demand_file, s.demand) if demand_file.exists() else None)
+        demand_file, paths = sources.demand_path(s), sources.pricing_paths(s)
+        return Pipeline(s, _loaded("pricing", paths, lambda: PriceTemplate.load(s.pricing, *paths)),
+                        _llm(s, key.get_secret_value()),
+                        _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None)
 
     jobs = Jobs(s, store, channel(s), pipeline, media_folder(s))
-    approvals = []
-    if sheet:
-        try:
-            approvals = read_sheet(sheet, jobs.talk)
-        except Exception as e:  # sending stays off this run (fail safe); the conversation still moves on
-            print(f"sheet: couldn't read it ({type(e).__name__}); nothing is sent this run")
-    records = jobs.run(approvals=approvals)
-    print(f"run: {dict(jobs.counts)}; records: {len(records)} {dict(Counter(r.outcome for r in records))}")
+    lap("start")
+    with ThreadPoolExecutor(1) as pool:  # the sheet is read while the messages are read (DEC-070)
+        reading = pool.submit(_timed, fetch_sheet, sheet) if sheet else None
+
+        def approvals() -> list[dict]:
+            if not reading:
+                return []
+            try:
+                tabs, took["sheet read"] = reading.result()
+                return apply_sheet(tabs, jobs.talk)
+            except Exception as e:  # sending stays off this run (fail safe); the conversation still moves on
+                print(f"sheet: couldn't read it ({_why(e)}); nothing is sent this run")
+                forget_sheets()
+                return []
+
+        records = jobs.run(approvals=approvals)
+    lap("_run")
+    took.pop("_run")
+    took.update(jobs.took)  # loading NJT's files, reading, replies
+    summary = f"run: {dict(jobs.counts)}; records: {len(records)} {dict(Counter(r.outcome for r in records))}"
     if sheet:
         try:
             sync_sheet(s, store, sheet, warning)
         except Exception as e:  # records and drafts stay unsynced: the next run writes them
-            print(f"sheet: couldn't write it ({type(e).__name__}); the next run tries again")
+            print(f"sheet: couldn't write it ({_why(e)}); the next run tries again")
+            forget_sheets()
+    lap("sheet write")
+    watch = timedelta(minutes=s.serve.get("approval_watch_minutes", 0))
+    made = [datetime.fromisoformat(at) for at in store.approval_drafts()]
+    WATCH["approvals_until"] = max(made) + watch if made and watch else None
+    store.close()
+    if jobs.counts or sum(took.values()) >= 3:  # a pass that did something, or a slow one
+        summary += "; took " + ", ".join(f"{step} {seconds:.1f} s" for step, seconds in took.items())
+    return summary
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="Process the webhook events the endpoint kept; talk to traders.")
+    ap.add_argument("--once", action="store_true", help="one pass (a timer or purchase_agent.serve repeats it)")
+    ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
+    ap.add_argument("--setup-sheet", metavar="SHEET_ID", help="set up every tab of a new output spreadsheet, then stop")
+    args = ap.parse_args()
+    if args.setup_sheet:  # the outputs.google_sheet_id setting is left to Vishal
+        key = get_secrets().google_sa_json
+        if not key:
+            raise SystemExit("GOOGLE_SA_JSON isn't set in .env")
+        sheet = GoogleSheet(args.setup_sheet, Path(key) if Path(key).is_absolute() else ROOT / key,
+                            get_settings().outputs.get("header_row", 1))
+        print("\n".join(setup_sheet(sheet)) or "every tab was already there")
+        return
+    if not args.once:
+        raise SystemExit("run with --once; purchase_agent.serve runs it every minute (DEC-057), or a timer repeats it")
+    print(run_once(get_settings(), args.no_sheet))
 
 
 if __name__ == "__main__":
