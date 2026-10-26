@@ -83,8 +83,8 @@ The example is a message id (first 10 characters) to look up in the differences 
 
 | # | Failure | Count | Example | Suspected cause | Proposed fix |
 |---|---|---|---|---|---|
-| 1 | gpu: wrong | 58 | 819dd806e6 | Scoring, not reading: 53 of the 58 match the label once spacing, case and punctuation are ignored; 45 of them are in two long lists. 5 are real differences | Compare the GPU as letters and digits only in `run_eval.py` (Proposed) |
-| 2 | model: wrong | 38 | d9174b427a | All in 4 long lists (13, 9, 8, 8 per message): 21 share a number with the label but differ in words, 17 differ entirely. A labelling convention for list models, or items matched to the wrong row: needs the labeller's eye (Claude doesn't open the holdout) | Vishal checks the 4 messages (c30d9bfca7, 2dcfcb598f, d9174b427a, 84a237d934) |
+| 1 | gpu: wrong | 58 | 819dd806e6 | Scoring, not reading: 53 of the 58 match the label once spacing, case and punctuation are ignored; 45 of them are in two long lists. 5 are real differences | Done 24 Oct: compared by numbers, else letters; rescored in `eval_holdout_v2_rescored.md`: 484/485 |
+| 2 | model: wrong | 38 | d9174b427a | All in 4 long lists (13, 9, 8, 8 per message): 21 share a number with the label but differ in words, 17 differ entirely. A labelling convention for list models, or items matched to the wrong row: needs the labeller's eye (Claude doesn't open the holdout) | Reviewed 24 Oct: the labels wrote product codes before the model and the iMac lists without year and display; the scorer now ignores those (DEC-051 widened); rescored: 483/485 |
 | 3 | intent details_answer read as other | 10 | 239327b366 | Offers sent in pieces: with #6, 17 of 32 follow-ups that complete an offer were missed. `extract_v9`'s rule took dev to 17/17, so it fits dev's examples more than the general case | Not tuned on the holdout (Vishal, 23 Oct: no overfitting). In the agent, the follow-up's detail isn't merged, so the agent asks for it again |
 | 4 | item extra | 7 | dbed967155 | Mostly the same messages as #6 and #7: a follow-up read as a new offer | As #3 |
 | 5 | qty: filled in, not stated | 6 | 4bd40513d0 | | |

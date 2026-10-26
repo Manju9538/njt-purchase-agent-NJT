@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import re
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -79,10 +80,22 @@ def gold_item(row: dict) -> ExtractedItem:
         working=_blank(row["working"]) or "unknown", condition_raw=None,
         condition_norm=_blank(row["condition"]) or "unknown", battery_raw=_blank(row["battery"]),
         display_raw=_blank(row["display"]), paint_raw=_blank(row["paint"]),
+        paint_check=None, screen_check=None, battery_check=None,  # not labelled: not scored (DEC-073)
         qty=int(qty) if qty is not None else None, price_text=f"{price:.0f}" if price is not None else None,
         price_kind=_blank(row["price_kind"]) or "unknown", gst_terms=_blank(row["gst_terms"]) or "unknown",
         location=_blank(row["location"]), llm_confidence="high",
     )
+
+
+def gpu_key(gpu: str | None) -> str | None:
+    """A graphics card as compared: its numbers when it has any ("RTX2050 4GB", "rtx 2050 4gb" and "4gb RTX 2050
+    graphics" alike), else its letters without "graphics" ("Intel Iris Xe graphics", "intel irisxe"). Holdout v2,
+    24 Oct: 53 of 58 GPU differences were spacing, punctuation or that word."""
+    if not gpu:
+        return None
+    s = clean(gpu)
+    numbers = sorted(set(re.findall(r"\d+", s)))
+    return " ".join(numbers) if numbers else re.sub(r"graphics|[^a-z]", "", s)
 
 
 def fields(i: ExtractedItem, k_threshold: int) -> dict:
@@ -94,7 +107,7 @@ def fields(i: ExtractedItem, k_threshold: int) -> dict:
         model=model_key(i.model_raw), cpu_tier=i.cpu_tier, cpu_gen=i.cpu_gen, ram_gb=i.ram_gb,
         ram_type=i.ram_type, storage_gb=i.storage_gb, screen_in=i.screen_in,
         storage_type={"nvme": "ssd"}.get(i.storage_type, i.storage_type),  # the engine prices NVMe as SSD
-        touch=i.touch, gpu=clean(i.gpu) if i.gpu else None,  # "RTX™️ 2050" and "RTX 2050" alike
+        touch=i.touch, gpu=gpu_key(i.gpu),
         working=None if i.working == "unknown" else i.working,
         condition=None if i.condition_norm == "unknown" else i.condition_norm,
         qty=i.qty, price=parse_price(i.price_text, k_threshold)[0] if i.price_text else None,

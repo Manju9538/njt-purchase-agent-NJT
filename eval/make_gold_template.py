@@ -8,6 +8,7 @@
     uv run python -m eval.make_gold_template --chat data/raw/whatsapp --chat data/raw/chats_media --n 300 \
         --split holdout --max-per-chat 20 --max-per-sender 10 --long-lists 20 --exclude gold/holdout/to_label.csv \
         --exclude gold/dev/to_label.csv --exclude gold/to_label.csv --out gold/holdout_v2      # holdout v2 (23 Oct)
+    uv run python -m eval.make_gold_template --chat data/raw/whatsapp --chat data/raw/chats_media --n 500         --split holdout --max-per-chat 60 --max-per-sender 15 --long-lists 30 --edge-cases 7 --novel 50         --exclude gold/holdout/to_label.csv --exclude gold/holdout_v2/to_label.csv --exclude gold/dev/to_label.csv         --exclude gold/to_label.csv --out gold/holdout_v3      # holdout v3 (24 Oct): edge cases and new formats
 
 Only a few percent of trader messages are text offers, so a random sample would hold almost none.
 Messages are drawn per kind (eval.gold_quotas), found by rough text patterns: the patterns only
@@ -15,7 +16,8 @@ choose what people label, and their labels are the answer key. Each kind is spli
 holdout (eval.holdout_fraction, eval.random_seed), unless --split puts every pick in one. --exclude skips messages
 already drawn (another sample's to_label.csv) and reposts of them; --max-per-chat and --max-per-sender keep a big
 group or a busy trader from filling the sample; --long-lists keeps places for long stock lists, which a random draw
-almost never holds. A text repeated word for word (8+ words: a reposted ad) is drawn once. Skipped: chats in senders.set_aside_chats, NJT
+almost never holds; --edge-cases keeps places for each rule in EDGE_CASES (known hard messages), and --novel for offers
+laid out least like anything in the --exclude sets (new formats). A text repeated word for word (8+ words: a reposted ad) is drawn once. Skipped: chats in senders.set_aside_chats, NJT
 staff, system lines, deleted messages and bare attachments (stored and linked, never read). --all
 takes every trader message, all in dev: for invented sets, which have no holdout. Each message comes
 with the earlier messages the LLM sees with it (extraction.previous_messages_context), so labellers
@@ -34,6 +36,7 @@ import random
 import re
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -95,6 +98,51 @@ def same_text_key(text: str) -> str | None:
 
 def long_list(m: Message) -> bool:
     return sum(bool(_CONFIG.search(line)) for line in m.text.splitlines()) >= LONG_LIST_LINES
+
+
+def _has(pattern: str) -> Callable[[Message], bool]:
+    rx = re.compile(pattern, re.I)
+    return lambda m: bool(rx.search(m.text))
+
+
+# --edge-cases: messages known to be hard, each rule its own stratum (holdout v3, 24 Oct). Rough patterns: they only
+# choose what people label; the labels are the answer key
+EDGE_CASES: dict[str, Callable[[Message], bool]] = {
+    "hindi_script": _has(r"[ऀ-ॿ]"),
+    "emoji": lambda m: len(re.findall(r"[\U0001F300-\U0001FAFF☀-➿]", m.text)) >= 3,
+    "price_range": _has(r"\b\d{1,3}(\.\d+)?\s*k?\s*(-|–|to)\s*\d{1,3}(\.\d+)?\s*k\b"),
+    "lot_price": lambda m: bool(re.search(r"\b(lot|lakhs?|lac)\b", m.text, re.I) and re.search(r"\d", m.text)),
+    "hidden_digits": _has(r"\d[x*?]{2,}|[x*?]{2,}\d|\d,[x*]{3}"),
+    "mrp_moq": _has(r"\b(mrp|moq)\b"),
+    "no_ram_or_ssd": _has(r"\b(no|without|w/o)\s*(ram|ssd|hdd|storage)\b|barebone"),
+    "two_drives": _has(r"(ssd|hdd|nvme)\s*\+\s*\d|\d\s*(gb|tb)?\s*\+\s*\d+\s*(gb|tb)\s*(ssd|hdd)"),
+    "desktop": _has(r"\b(desktop|aio|all in one|sff|usff|tiny|mini pc|optiplex|elitedesk|prodesk|thinkcentre)\b"),
+    "apple_or_chromebook": _has(r"\b(macbook|imac|chromebook|m1|m2|m3)\b"),
+    "newer_cpu_names": _has(r"\b(ultra\s*[579]|ryzen\s*ai|snapdragon|core\s*[357]\s+\d{3}[a-z]?)\b"),
+    "condition_wording": _has(r"\b(grade\s*[bc]|[bc]\s*grade|dead|not working|non working|faulty|scrap|open box|sealed|refurbished)\b"),
+    "buy_request": _has(r"\b(need|required|wanted|looking for|wtb|chahiye|chaiye)\b"),
+    "table_or_fields": lambda m: "|" in m.text or "\t" in m.text
+                                 or len(re.findall(r"(?m)^\s*\w[\w ]{1,20}\s*[:=]\s*\S", m.text)) >= 3,
+    "short_number_reply": lambda m: len(m.text.split()) <= 4 and bool(re.search(r"\d", m.text)) and not _CONFIG.search(m.text),
+    "gst_wording": _has(r"\+\s*18\s*%|\bwith bill\b|\bwithout bill\b|\btax paid\b|\bex[- ]?gst\b|\bincl"),
+    "forwarded_or_edited": lambda m: bool(m.forwarded or m.edited),
+}
+
+
+def _shape(text: str) -> str:
+    """A message's layout without its words: letters → a, numbers → 9, spaces collapsed ("a 9a 9/9 9a +a")."""
+    return re.sub(r"[ \t]+", " ", re.sub(r"\d+", "9", re.sub(r"[^\W\d_]+", "a", text.lower())))
+
+
+def _grams(text: str) -> set[str]:
+    s = _shape(text)
+    return {s[i:i + 4] for i in range(len(s) - 3)}
+
+
+def novelty(text: str, known: set[str]) -> float:
+    """The share of the message's layout never seen in the labelled sets: a format nobody has labelled yet."""
+    grams = _grams(text)
+    return len(grams - known) / len(grams) if len(grams) >= 8 else 0.0
 
 
 def pick(candidates: dict[str, list[Message]], quotas: dict[str, int], holdout_fraction: float,
@@ -182,13 +230,17 @@ def main() -> None:
     ap.add_argument("--max-per-sender", type=int, help="at most this many messages from one sender")
     ap.add_argument("--long-lists", type=int, default=0,
                     help=f"picks kept for messages with {LONG_LIST_LINES}+ config-like lines, drawn first; the rest by quota")
+    ap.add_argument("--edge-cases", type=int, default=0, help=f"picks per edge-case rule ({len(EDGE_CASES)} rules), drawn next")
+    ap.add_argument("--novel", type=int, default=0,
+                    help="picks among offers laid out least like anything in the --exclude sets (the top tenth), drawn next")
     args = ap.parse_args()
-    drawn, seen = set(), set()
+    drawn, seen, known = set(), set(), set()
     for path in args.exclude:
         with path.open(newline="", encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 drawn.add(r["message_id"])
                 seen.add(same_text_key(r["text"]))  # a repost of a labelled message isn't drawn either
+                known |= _grams(r["text"])
 
     staff = set(s.senders.get("njt_senders") or []) | set(args.staff)
     set_aside = [c.lower() for c in s.senders.get("set_aside_chats") or []]
@@ -215,10 +267,20 @@ def main() -> None:
         splits = {m.message_id: "dev" for m in candidates.get("all", [])}
         counts = {"all": (len(splits), len(splits))}
     else:
-        quotas = _quotas(ev["gold_quotas"], args.n - args.long_lists)
+        everyone = [m for ms in candidates.values() for m in ms]
+        first: dict[str, int] = {}
         if args.long_lists:
-            candidates["long_list"] = [m for ms in candidates.values() for m in ms if long_list(m)]
-            quotas = {"long_list": args.long_lists, **quotas}
+            candidates["long_list"] = [m for m in everyone if long_list(m)]
+            first["long_list"] = args.long_lists
+        for name, rule in EDGE_CASES.items() if args.edge_cases else ():
+            candidates[f"edge: {name}"] = [m for m in everyone if rule(m)]
+            first[f"edge: {name}"] = args.edge_cases
+        if args.novel:  # among offers and lists, the tenth whose layout is least like any labelled message
+            offers = sorted(((novelty(m.text, known), m.message_id, m) for k in ("text_offer", "specs_no_price", "caption")
+                             for m in candidates.get(k, [])), key=lambda x: (-x[0], x[1]))
+            candidates["novel format"] = [m for _, _, m in offers[: max(args.novel, len(offers) // 10)]]
+            first["novel format"] = args.novel
+        quotas = {**first, **_quotas(ev["gold_quotas"], args.n - sum(first.values()))}
         splits, counts, repeats = pick(candidates, quotas, ev["holdout_fraction"], ev["random_seed"], args.split,
                                        args.max_per_chat, args.max_per_sender, seen - {None})
 
