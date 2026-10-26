@@ -4,6 +4,8 @@ Owner: Vishal. Kickoff: 6 Oct 2026; the contract timeline counts from this date.
 
 This spec replaces the earlier week-1 spec. It covers the whole build. Work milestone by milestone (§17).
 
+**Updated 27 Oct 2026:** Vishal accepted §6.2's linking and asking which offer (DEC-071, DEC-073) and §9's closing reply for Winning offers (DEC-072).
+
 **Updated 24 Oct 2026** to match what is built: Vishal accepted the proposed spec changes. Decisions are numbered as in `DECISIONS.md`. In short:
 - **Channel:** Infobip with coexistence (DEC-039), not Meta's test number; a local fake Infobip for development. The agent runs on a machine at NJT first (DEC-057): one command (`purchase_agent.serve`) behind a Tailscale Funnel address, not a hosted server. A number already on the API can't get coexistence, so the pilot uses a number connected from the WhatsApp Business app (S15).
 - **Pricing:** NJT's Target-ROCE model with the master sheet's numbers and the template's formula (DEC-019, DEC-031, DEC-033); the GST (DEC-020, DEC-054), RAM (DEC-021), storage (DEC-022) and grade (DEC-023) rules; Mac and Chromebook factors. NJT's files are read from its Google Drive, vetted and versioned (DEC-037, DEC-038).
@@ -166,8 +168,9 @@ It answers two questions: how many offers arrive as attachments rather than text
 
 `new_offer` / `price_revision` / `acceptance` / `decline` / `details_answer` / `question` / `other`.
 
-- Revisions, acceptances, declines and details answers link to an open offer through the WhatsApp reply context first, then the most recent open offer in that chat.
-- If the link is ambiguous, escalate.
+- Revisions, acceptances, declines and details answers link to an open offer through the WhatsApp reply context first; else the offer the message names (a model number, then the brand), then the offer NJT's latest message was about (a counter or a question), then an open offer before a Winning one (DEC-073).
+- If that still leaves more than one offer, the agent asks the trader which ("Is this for the <A> or the <B>?"); a person only if the answer doesn't say (DEC-073).
+- A new price that names no item, with no open offer in the chat, reopens the trader's latest offer when it ended within `decide.reopen_within_hours`; ended longer ago, the agent asks whether the price is for it or a new offer (DEC-071).
 
 ### 6.3 OfferItem (LLM output, validated by pydantic)
 
@@ -248,8 +251,8 @@ Apply per offer item, in order. The first match wins. **Every record appears in 
 | 7 | Missing price, condition, GST terms (if `ask_gst_terms`) or a spec the price needs | `incomplete` | Offers Log | ask the missing details one question per message (a linked pair at most), in the configured order (DEC-034) |
 | 8 | A question the trader's reply doesn't answer, or no reply within `ask_timeout_hours` | `unclear_after_ask` | Escalations | none |
 | 9 | Lot over `large_lot_qty` units or `large_lot_value_inr` | `large_lot` | Escalations (still priced, for the buyer) | none |
-| 10 | ratio ≤ 1.00 | `at_or_below_target` | Winning (pending confirmation) | none: the buyer confirms |
-| 11 | 1.00 < ratio ≤ 1 + tolerance | `near_target` | Winning (pending confirmation) | none |
+| 10 | ratio ≤ 1.00 | `at_or_below_target` | Winning (pending confirmation) | a closing reply ("Thanks sir, will get back to you shortly"), once, after any Grade A checks; the buyer confirms (DEC-072) |
+| 11 | 1.00 < ratio ≤ 1 + tolerance | `near_target` | Winning (pending confirmation) | as row 10 |
 | 12 | ratio > 1 + tolerance | `above_band` | Offers Log | counter at target (§10) |
 
 Notes on the rules:
