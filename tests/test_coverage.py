@@ -23,7 +23,8 @@ ITEM = dict(  # an invented offer line
     item_index=1, raw_span="5490 i5 8th 8/256 17.5", references_previous=False, device_type="laptop",
     brand="Dell", model_raw="5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
     storage_gb=256, storage_type=None, storage2_gb=None, storage2_type=None, screen_in=14, touch=False, gpu=None, working="working",
-    condition_raw=None, condition_norm="grade_a", battery_raw=None, display_raw=None, paint_raw=None, qty=10,
+    condition_raw=None, condition_norm="grade_a", battery_raw=None, display_raw=None, paint_raw=None,
+    paint_check=None, screen_check=None, battery_check=None, qty=10,
     price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high",
 )
 
@@ -125,6 +126,224 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     failed = by_message[pdf["results"][0]["messageId"]]
     assert all(r.media_ref is None and "media_download_failed" in r.flags for r in failed), failed
     assert not store.uncovered_inbound()
+    store.close()
+
+
+def test_parallel_reading_keeps_each_chat_apart(monkeypatch, tmp_path):
+    """DEC-059: three traders' messages in one pass are read at once, each read seeing only its own chat's earlier
+    messages; every message still gets its records, each carrying its own message's item, never another's."""
+    import threading
+    import time
+
+    lock, running, peak, seen = threading.Lock(), [0], [0], {}
+
+    def fake_extract(llm, message, context, per_call):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        time.sleep(0.1)
+        seen[message.message_id] = {m.chat_id for m in context}
+        with lock:
+            running[0] -= 1
+        item = ExtractedItem(**{**ITEM, "model_raw": message.text.split()[1]})
+        return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[item], asks=[]), from_cache=True,
+                               model="stub", prompt_version="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract", fake_extract)
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    settings = get_settings()
+    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    store = Store(tmp_path / "live.db")
+    sent = {}  # message id → (its chat, its model)
+    for n, trader in enumerate(("919811111111", "919822222222", "919833333333")):
+        for k in range(2):
+            text = f"Dell {5400 + 10 * n + k} i5 8th 8/256 10 pcs 17.5k cash"
+            body = fake_infobip.inbound_body(text, frm=trader)
+            sent[body["results"][0]["messageId"]] = (trader, text.split()[1])
+            store.add_event("infobip", "inbound", json.dumps(body))
+    records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+
+    assert peak[0] > 1, "read one at a time"
+    assert {r.message_id for r in records} == set(sent) and not store.uncovered_inbound()
+    models = {model for _, model in sent.values()}
+    for r in records:
+        chat, model = sent[r.message_id]
+        assert model in r.item and not any(m in r.item for m in models - {model}), (r.message_id, r.item)
+        assert seen[r.message_id] <= {chat}, (r.message_id, seen[r.message_id])  # its own chat only, if any
+    store.close()
+
+
+def test_an_answer_never_erases_the_offer(monkeypatch, tmp_path):
+    """DEC-060 (25 Oct, the first live test): after several questions the offer had left the LLM's context, so the
+    reading of "obviously per piece" came back nearly empty and replaced the whole offer, price included; the agent
+    then asked for the price the trader had sent. An answer linked to an offer now only adds what it states: the
+    offer keeps everything it had, whatever the reading misses."""
+    from purchase_agent.njt.pricing import PriceResult
+
+    blank = {k: None for k in ITEM} | dict(item_index=1, raw_span="obviously per piece", references_previous=True,
+                                           device_type="unknown", working="unknown", condition_norm="unknown",
+                                           price_kind="per_unit", gst_terms="unknown", llm_confidence="high")
+    offer = {**ITEM, "model_raw": "Latitude 5480", "cpu_gen": 7, "price_text": "16k", "price_kind": "unknown",
+             "gst_terms": "plus_gst", "qty": 20}
+    readings = {"Dell Latitude 5480 i5 7th 8/256 14 inch 20 pcs 16k +gst": ("new_offer", offer),
+                "obviously per piece": ("details_answer", blank)}  # the offer out of view: only what the answer says
+
+    def fake_extract(llm, message, context, per_call):
+        intent, item = readings[message.text]
+        return SimpleNamespace(parsed=MessageExtraction(intent=intent, items=[ExtractedItem(**item)], asks=[]),
+                               from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    class Unpriced:  # the pricing sheet's part isn't under test: every config "incomplete", nothing missing
+        sheet_hash = "stub"
+
+        def price(self, query):
+            return PriceResult(status="incomplete")
+
+    monkeypatch.setattr(pipeline, "extract", fake_extract)
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    settings = get_settings()
+    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    store = Store(tmp_path / "live.db")
+    pipe = pipeline.Pipeline(settings, Unpriced(), llm=None)
+    for text in readings:
+        store.add_event("infobip", "inbound", json.dumps(fake_infobip.inbound_body(text)))
+        jobs.Jobs(settings, store, channel, pipe).run()
+
+    latest = [o["record"] for o in store.offers(None, ("open",))]
+    assert len(latest) == 1, latest
+    r = latest[0]
+    assert "5480" in r["item"] and r["qty"] == 20 and r["gst_terms"] == "plus_gst", r
+    assert r["their_price_inr"] == 16000 and "price" not in r["missing"], r  # the 16k it said, per piece now
+    assert "price_kind" not in r["missing"] and "details_carried_over" in r["flags"], r
+    store.close()
+
+
+def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path):
+    """DEC-068 (26 Oct): the quiet window was checked against the time the pass began, before reading took its
+    seconds, so a complete message's reply waited for the next pass. It is checked after reading: a complete offer
+    sent a second before the pass, read in six, gets its next message in that same pass."""
+    from datetime import datetime, timedelta
+
+    from purchase_agent.njt.guardrails import _digits
+    from purchase_agent.njt.pricing import PriceResult
+
+    start = jobs.datetime.now(jobs.IST)
+
+    class Clock(jobs.datetime):  # the pass begins at `start`; reading the message takes 6 s
+        ticks = [start, start, start + timedelta(seconds=6)]
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.ticks.pop(0) if len(cls.ticks) > 1 else cls.ticks[0]
+
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    monkeypatch.setattr(jobs, "datetime", Clock)
+    settings = get_settings()
+    chat = _digits(settings.channel["allowed_test_recipients"][0])  # drafts may be made for it
+    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    store = Store(tmp_path / "live.db")
+    body = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
+                                     at=start - timedelta(seconds=1))
+    store.add_event("infobip", "inbound", json.dumps(body))
+    run = jobs.Jobs(settings, store, channel,
+                    pipeline.Pipeline(settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))
+    run.talk.traders = {chat: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
+    run.run()
+    assert store.outgoing(("waiting", "blocked", "sent", "suggested"), chat), "the reply waited for another pass"
+    store.close()
+
+
+def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monkeypatch, tmp_path):
+    """DEC-070 (Vishal, 26 Oct): the sheet is read while the trader's message is read, not before it. The kill switch
+    and the Traders tab still come before anything is sent; a sheet read that failed sends nothing, and the message
+    is recorded all the same."""
+    from datetime import timedelta
+
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.guardrails import _digits
+    from purchase_agent.njt.pricing import PriceResult
+
+    order = []
+
+    def read(llm, message, context, per_call):
+        order.append("read")
+        return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
+                               from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    class Channel(Infobip):
+        def send_text(self, phone, text, client_id=None, reply_to=None):
+            order.append("send")
+            return f"wamid.{client_id}"
+
+    monkeypatch.setattr(pipeline, "extract", read)
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    settings = get_settings()
+    chat = _digits(settings.channel["allowed_test_recipients"][0])
+    for worked in (True, False):
+        order.clear()
+        store = Store(tmp_path / f"live-{worked}.db")
+        body = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
+                                         at=jobs.datetime.now(jobs.IST) - timedelta(seconds=40))
+        store.add_event("infobip", "inbound", json.dumps(body))
+        run = jobs.Jobs(settings, store, Channel(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"]),
+                        pipeline.Pipeline(settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))
+
+        def sheet():  # what run_once hands over: waits for the read running alongside, then applies it
+            order.append("sheet")
+            if worked:
+                run.talk.traders = {chat: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
+                run.talk.sending_enabled = run.talk.sheet_read = True
+            return []
+
+        records = run.run(approvals=sheet)
+        assert records and not store.uncovered_inbound()
+        assert order[:2] == ["read", "sheet"] and ("send" in order) == worked, (worked, order)  # a greeting, then the ask
+        store.close()
+
+
+def test_no_reply_while_the_traders_next_message_is_being_read(monkeypatch, tmp_path):
+    """DEC-072 (Vishal, 26 Oct): "14k per piece", then "with gst" 4 s later, which came in while the first was read.
+    The agent drafted a counter for the first and cancelled it once it read the second. A chat whose newer message
+    came in during the pass gets nothing until it is read: the next pass reads it, then answers."""
+    from datetime import timedelta
+
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.conversation import EVERY_SEND
+    from purchase_agent.njt.guardrails import _digits
+    from purchase_agent.njt.pricing import PriceResult
+
+    settings = get_settings()
+    chat = _digits(settings.channel["allowed_test_recipients"][0])
+    store = Store(tmp_path / "live.db")
+    at = jobs.datetime.now(jobs.IST) - timedelta(seconds=40)
+    first = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k", frm=chat, at=at)
+    store.add_event("infobip", "inbound", json.dumps(first))
+    later = [fake_infobip.inbound_body("cash", frm=chat, at=at + timedelta(seconds=4))]
+
+    def read(llm, message, context, per_call):
+        while later:  # the trader's next message reaches the webhook while this one is read
+            store.add_event("infobip", "inbound", json.dumps(later.pop()))
+        return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
+                               from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract", read)
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+
+    def one_pass():
+        run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(
+            settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))
+        run.talk.traders = {chat: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
+        return run.run()
+
+    assert one_pass() and not store.outgoing(EVERY_SEND, chat), "answered before reading the next message"
+    one_pass()
+    assert store.outgoing(EVERY_SEND, chat) and not store.uncovered_inbound(), "no reply once it was read"
     store.close()
 
 
@@ -257,4 +476,85 @@ def test_no_question_goes_silent(tmp_path):
     talk.step(now)
     statuses = {a["ask_id"]: a["status"] for a in store.asks(None, ("open", "replying", "answered", "needs_reply", "buyer_replied"))}
     assert len(statuses) == len(kinds) + 1 and set(statuses.values()) == {"needs_reply"}, statuses
+    store.close()
+
+
+def test_holding_replies_by_kind(tmp_path):
+    """DEC-058: what goes to a person is acknowledged by kind, each reply quoting its own message. A photo ("noted"),
+    a stock list ("got the list") and a question only a person can answer each get theirs in one go, never held back
+    by each other; a second photo in the same burst is covered by one reply quoting the later; another photo within
+    conversation.hold_same_kind_minutes gets none, one after it its own. A buyer's reply clears any still due."""
+    from datetime import datetime, timedelta
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.jobs import IST
+    from purchase_agent.njt.conversation import EVERY_SEND, Conversation
+    from purchase_agent.njt.guardrails import _digits
+
+    s = get_settings()
+    store = Store(tmp_path / "talk.db")
+    talk = Conversation(s, store, None)
+    chat = _digits(s.channel["allowed_test_recipients"][0])  # drafts may be made for it while live sending is off
+    talk.traders = {chat: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
+    start = datetime.now(IST) - timedelta(hours=1)
+    gap = s.conversation["hold_same_kind_minutes"]
+
+    def comes(mid: str, minute: float, attachment: str | None = None, asks: tuple = (), direction: str = "inbound"):
+        m = Message(message_id=mid, source="live", chat_id=chat, chat_name=f"+{chat}", sender="Trader", sender_role="trader",
+                    direction=direction, sent_at=start + timedelta(minutes=minute), text="" if attachment else "?",
+                    msg_type={"photo": "image", "pdf": "document"}.get(attachment, "text"), attachment_kind=attachment)
+        store.add_message(m)
+        if direction == "echo":
+            talk.on_echo(m, m.sent_at)
+            return
+        talk.take(m, [{"record_id": mid, "message_id": mid, "item_index": None, "intent": "other",
+                       "tab": "Escalations" if attachment == "photo" else "Offers Log",
+                       "asks": [{"kind": k, "summary": "asks something"} for k in asks]}])
+
+    def holds() -> list[tuple[str, str]]:
+        return [(r["action"], r["reply_to"]) for r in store.outgoing(EVERY_SEND, chat) if r["action"].endswith("_hold")]
+
+    comes("photo-1", 0, "photo")
+    comes("list-1", 1, "pdf")
+    comes("question-1", 2, asks=("payment_pickup_po",))
+    comes("photo-2", 3, "photo")
+    talk.step(start + timedelta(minutes=5))
+    assert sorted(holds()) == [("escalation_hold", "question-1"), ("list_hold", "list-1"), ("offer_hold", "photo-2")], holds()
+    comes("photo-3", 5 + gap / 2, "photo")
+    talk.step(start + timedelta(minutes=6 + gap / 2))
+    assert len(holds()) == 3, holds()  # the "noted" of a few minutes ago covers it
+    comes("photo-4", 6 + gap, "photo")
+    talk.step(start + timedelta(minutes=8 + gap))
+    assert holds()[-1] == ("offer_hold", "photo-4") and len(holds()) == 4, holds()
+    comes("photo-5", 9 + gap, "photo")
+    comes("buyer", 9.5 + gap, direction="echo")
+    assert not store.holds_due()
+    store.close()
+
+
+def test_no_offer_waits_silently(tmp_path):
+    """An offer the agent can't take further goes to a person, with the reason: here the trader can't be messaged
+    (not in the Traders tab), so offers missing different details and one above the band all escalate, none left
+    open (24 Oct: one blocked question used to leave its offers open and mislabel the rest)."""
+    from datetime import datetime, timedelta
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.jobs import IST
+    from purchase_agent.njt.conversation import Conversation
+
+    store = Store(tmp_path / "talk.db")
+    talk = Conversation(get_settings(), store, None)
+    now, chat = datetime.now(IST), "919811111111"
+    rows = [("o1", "incomplete", "price"), ("o2", "incomplete", "condition"), ("o3", "above_band", "")]
+    for mid, outcome, missing in rows:
+        m = Message(message_id=mid, source="live", chat_id=chat, chat_name=f"+{chat}", sender="Trader", sender_role="trader",
+                    direction="inbound", sent_at=now - timedelta(minutes=10), text="Dell 5490 i5 8th 8/256", msg_type="text")
+        store.add_message(m)
+        talk.take(m, [{"record_id": mid, "message_id": mid, "item_index": 0, "intent": "new_offer", "item": f"Dell 549{mid[-1]}",
+                       "outcome": outcome, "tab": "Offers Log", "missing": missing, "flags": "", "target_inr": 16000.0,
+                       "gst_terms": "cash", "condition": "grade_a", "sent_at": m.sent_at.isoformat()}])
+    talk.step(now)
+    offers = store.offers(chat, ("open", "escalated"))
+    assert [o["status"] for o in offers] == ["escalated"] * 3, [(o["offer_id"], o["status"]) for o in offers]
+    assert all("can't message this trader" in o["record"]["reason"] for o in offers), [o["record"]["reason"] for o in offers]
     store.close()

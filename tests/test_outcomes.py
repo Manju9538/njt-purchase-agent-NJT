@@ -54,7 +54,65 @@ def test_outcome_and_tabs(status, facts, outcome, tab):
                   missing=", ".join(facts.get("missing", [])), reason="", flags=", ".join(facts.get("flags", [])),
                   attachment_kind=facts.get("attachment_kind"), media_ref=None, sheet_labels="")
     shown_in = {name for name, rows in route([record]).items() if any(r["offer_id"] == "r1" for r in rows)}
-    assert shown_in == {OFFERS_LOG, tab}  # every record is in the Offers Log, and in its own tab
+    # every record is in the Offers Log, and in its own tab; a text with no offer (a greeting, thanks, a deleted
+    # message) only in the database (DEC-065, 26 Oct): a file, paperwork included, still shows
+    hidden = outcome == "not_an_offer" and not facts.get("attachment_kind")
+    assert shown_in == (set() if hidden else {OFFERS_LOG, tab})
+
+
+def test_the_sheet_reads_in_plain_words():
+    """DEC-069 (Vishal, 26 Oct): buyers read the sheet; decision numbers, setting names and codes mean nothing to them.
+    Every column they read is in words: outcomes, flags, missing details, reasons, next steps, lost reasons."""
+    import re
+
+    from purchase_agent.njt.plain import clean
+
+    base = dict(message_id="m1", chat="chat", sender="Trader", sender_phone=None, line_no=None,
+                sent_at="2026-10-26T10:00:00+05:30", item="Dell 5480 i5-7 8/256 14\"", condition="grade_a",
+                gst_terms="plus_gst", qty=20, their_price_inr=14000.0, status="priced", target_inr=11400.0, ratio=1.2,
+                missing="", flags="", attachment_kind=None, media_ref=None, sheet_labels="", reason="")
+    records = [
+        dict(base, record_id="n", outcome="needs_negotiation", tab=ESCALATIONS,
+             reason="Still above the band after our 2 counters (DEC-063)"),
+        dict(base, record_id="u", outcome="unclear_after_ask", tab=ESCALATIONS, missing="price_kind, gpu_gb",
+             reason="asked for price_kind: the reply didn't answer it (decide.ask_timeout_hours)"),
+        dict(base, record_id="k", status="ask_njt", outcome="ask_njt", tab=ESCALATIONS, reason="no row for this processor"),
+        dict(base, record_id="w", outcome="near_target", tab=WINNING, flags="ram_type_from_gen_rule, storage_type_assumed"),
+        dict(base, record_id="i", status="incomplete", outcome="incomplete", tab=OFFERS_LOG, missing="price_kind, condition+working"),
+        dict(base, record_id="l", outcome="lost", tab="Lost", lost_reason="trader_declined"),
+    ]
+    shown = ("outcome", "status", "flags", "missing", "reason", "suggested_next_step", "reason_lost")
+    for tab, rows in route(records).items():
+        for row in rows:
+            for column in shown:
+                text = str(row.get(column) or "")
+                assert not re.search(r"DEC-\d|\b[a-z]+_[a-z_]+\b|\(\w+\.\w+", text), (tab, column, text)
+    assert clean("a buyer counters (DEC-026, DEC-061); asked (autonomy.ask_missing off)") == "a buyer counters; asked"
+
+
+def test_the_config_column_says_what_priced_it_and_the_grade_a_answers():
+    """DEC-072 (Vishal, 26 Oct): "battery not extracted": it was, but no column showed the Grade A answers. No new
+    columns: the config column gives the template's inputs, the screen in inches and the graphics card in words, then
+    the Grade A answers. DEC-073 (27 Oct): what the answers mean, as read against NJT's Proposal Form, not the
+    trader's words; their words, quoted, only when no meaning was read."""
+    from purchase_agent.pipeline import _config
+
+    assert _config({"type": "Laptop", "processor": "I5-8TH", "display": 14.0, "working": "Working", "gpu_gb": 0.0}) == \
+        'Laptop | I5-8TH | 14" | Working | no graphics card'
+    assert _config({"type": "Laptop", "gpu_gb": 2.0}) == "Laptop | graphics 2 GB"
+    r = dict(message_id="m1", record_id="r1", chat="chat", sender="Trader", sender_phone=None, line_no=None,
+             sent_at="2026-10-26T10:00:00+05:30", item='Lenovo T480 i5-8 8/256 14"', condition="grade_a",
+             gst_terms="incl_gst", qty=20, their_price_inr=15000.0, status="priced", target_inr=13245.0, ratio=1.04,
+             missing="", flags="", attachment_kind=None, media_ref=None, reason="", outcome="near_target", tab=WINNING,
+             sheet_labels='Laptop | I5-8TH | 8GB DDR4 | 256SSD | 14" | Working | no graphics card',
+             paint="nhi kuch nhi hai", display="nhi screen bhi shi hai", battery="battery bhi shi ahi",
+             paint_check="fine", screen_check="clean", battery_check="good")
+    rows = route([r])
+    for tab in (OFFERS_LOG, WINNING):
+        assert rows[tab][0]["config"] == ('Laptop | I5-8TH | 8GB DDR4 | 256SSD | 14" | Working | no graphics card | '
+                                          "body: no paint needed | screen: clean | battery: good (2 hrs+ backup)")
+    unread = route([{**r, "battery_check": None, "screen_check": "white_patches", "paint_check": "needs_paint"}])
+    assert unread[OFFERS_LOG][0]["config"].endswith('body: needs paint | screen: white patches | battery: "battery bhi shi ahi"')
 
 
 CFG = {"source": "to_purchase", "overlapping_rows": "alternative_pools", "to_purchase_tab": "To Purchase",
@@ -122,3 +180,42 @@ def test_demand_match(offer, result, rows, flags):
 def test_price_as_written(text, rupees, flag):
     value, flags = parse_price(text, 1000)
     assert value == rupees and (flag is None or flag in flags), (value, flags)
+
+
+# DEC-028: PO deadline tracking on invented To Purchase versions. Each row: (the versions' days and what each shows,
+# today, the PO status, the goods status). A PO is due 5 days after Date Added, the goods 10 days after.
+PO_CFG = {"po_days": 5, "goods_days": 10, "day_count": "calendar", "received_statuses": ["Closed", "Received"]}
+
+
+def _versions(*states):
+    from datetime import date
+    base = {"Date Added": "1-Oct", "Item_group": "Laptops", "Brand": "Dell", "Model": "5490", "Processor": "i5 8th"}
+    return [(date(2026, 10, d), [{**base, **state}]) for d, state in states]
+
+
+@pytest.mark.parametrize("name, states, today, po, goods", [
+    ("nothing yet, inside both deadlines", [(2, {})], 4, "not_yet_due", "not_yet_due"),
+    ("no PO after 5 days", [(2, {})], 7, "overdue", "not_yet_due"),
+    ("PO dated on time, goods late", [(2, {}), (4, {"Po": "PO-1", "Po Date": "4-Oct-2026"}), (13, {"Po": "PO-1", "Status": "Closed"})],
+     14, "on_time", "late"),
+    ("PO dated late", [(2, {}), (8, {"Po": "PO-1", "Po Date": "7-Oct-2026"})], 9, "late", "not_yet_due"),
+    ("PO number without a date: the version's day", [(3, {"Po": "PO-1"})], 9, "on_time", "not_yet_due"),
+    ("received on time", [(2, {"Po": "PO-1", "Po Date": "2-Oct-2026"}), (9, {"Po": "PO-1", "Status": "Received"})],
+     20, "on_time", "on_time"),
+    ("in transit isn't received", [(2, {"Po": "PO-1", "Po Date": "2-Oct-2026"}), (9, {"Po": "PO-1", "Status": "In Transit"})],
+     12, "on_time", "overdue"),
+])
+def test_po_deadlines(name, states, today, po, goods):
+    from datetime import date
+
+    from purchase_agent.njt.po_tracking import track
+    (t,) = track(_versions(*states), PO_CFG, date(2026, 10, today))
+    assert (t.po_status, t.goods_status) == (po, goods), (name, t)
+
+
+def test_po_working_days_skip_sundays():
+    from datetime import date
+
+    from purchase_agent.njt.po_tracking import add_days
+    assert add_days(date(2026, 10, 24), 5, {"day_count": "working", "weekend_days": [6]}) == date(2026, 10, 30)  # Sat + 5, Sunday skipped
+    assert add_days(date(2026, 10, 24), 5, {"day_count": "calendar"}) == date(2026, 10, 29)

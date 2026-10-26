@@ -1,12 +1,14 @@
 """Guardrails (Hard rules 1 and 3): never commit NJT, the send allowlist, the kill switch, the takeover pause
 and the walk-away cap. One table of invented messages and situations; each must be allowed or blocked."""
 
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from purchase_agent.config import get_settings
 from purchase_agent.njt import replies
+from purchase_agent.njt.conversation import EVERY_SEND
 from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, problems
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
@@ -97,7 +99,8 @@ def test_every_fixed_reply_passes_the_guardrails():
     blocked for its own words (the trader would be left without an answer). Counters carry the confirmation."""
     texts = [*replies.QUESTIONS.values(), *replies.CHECKS.values(), replies.PRICE_MRP, replies.PRICE_HIDDEN,
              replies.TWO_DRIVES, replies.BEST_PRICE, replies.ESCALATION_HOLD, replies.OFFER_HOLD, replies.LIST_HOLD,
-             replies.ACCEPTED, replies.DECLINED, replies.OPT_OUT, replies.REQUIREMENT_LIST]
+             replies.ACCEPTED, replies.DECLINED, replies.OPT_OUT, replies.REQUIREMENT_LIST, replies.GREETING_REPLY,
+             replies.HELLO, {lang: [replies.day_greeting(lang, part) for part in replies.DAY_GREETING] for lang in ("en", "hi")}]
     for options in texts:
         for lang, variants in options.items():
             for text in [variants] if isinstance(variants, str) else variants:
@@ -166,8 +169,74 @@ GATES = [
     ("trader not ticked for automatic counters", {}, 0, ENABLED, True, False),
     ("a flag not on the allowed list", {"flags": "ram_type_from_gen_rule, some_new_flag"}, 0, TICKED, True, False),
     ("a stock list's item (DEC-026)", {"attachment_kind": "pdf"}, 0, TICKED, True, False),
-    ("a lot seller (DEC-026)", {}, 0, {**TICKED, "lot_seller": "TRUE"}, True, False),
+    ("a lot seller: a buyer approves (DEC-061)", {}, 0, {**TICKED, "lot_seller": "TRUE"}, True, False),
 ]
+
+
+@pytest.mark.parametrize("name, trader, change, counter, escalated, hold", [
+    ("a lot seller's offer priced per piece: a counter, for a buyer", {**ENABLED, "lot_seller": "TRUE"}, {}, True, False, None),
+    ("one price for the whole batch: a lot", ENABLED, {"extracted": {"price_kind": "lot"}}, False, True, "offer_hold"),
+    ("a stock list pasted as text: a lot", ENABLED, {"flags": "text_stock_list"}, False, False, "list_hold"),
+], ids=["lot seller, per piece", "lot price", "text list"])
+def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, escalated, hold):
+    """DEC-061: whether an offer is a lot, and so gets no price from the agent, is decided by the offer (a file, a
+    text list of more than decide.text_list_over_items items, one price for the whole batch), not by the trader's
+    lot_seller tick, which only means a buyer approves each counter. A lot the agent won't counter goes to a person
+    with a holding reply, never left waiting silently (25 Oct); a list's items stay with the buyer, acknowledged once."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.core.store import Store
+    from purchase_agent.njt.conversation import EVERY_SEND, Conversation
+    from purchase_agent.njt.guardrails import _digits
+
+    s = get_settings()
+    store = Store(tmp_path / "talk.db")
+    talk = Conversation(s, store, None)
+    chat = _digits(s.channel["allowed_test_recipients"][0])  # drafts may be made for it while live sending is off
+    talk.traders = {chat: trader}
+    sent_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    m = Message(message_id="m1", source="live", chat_id=chat, chat_name=f"+{chat}", sender="Trader", sender_role="trader",
+                direction="inbound", sent_at=sent_at, text="Dell 5490 i5 8th 8/256 14 inch 20 pcs 19k cash", msg_type="text")
+    store.add_message(m)
+    talk.take(m, [{**RECORD, "record_id": "m1-1", "message_id": "m1", "item_index": 1, "intent": "new_offer",
+                   "outcome": "above_band", "tab": "Offers Log", "flags": "", "missing": "", "condition": "as_is", "qty": 20,
+                   "their_price_inr": 19000.0, "ratio": 1.19, "llm_confidence": "high", "sent_at": sent_at.isoformat(),
+                   "extracted": {"price_kind": "per_unit"}, **change}])
+    talk.step(datetime.now(timezone.utc))
+    sent = {r["action"]: r for r in store.outgoing(EVERY_SEND, chat)}
+    assert ("counter_at_target" in sent) == counter, sent
+    if counter:
+        assert sent["counter_at_target"]["mode"] == "approve" and "lot seller" in sent["counter_at_target"]["detail"], sent
+    offer = store.offers(chat, ("open", "escalated"))[0]
+    assert (offer["status"] == "escalated") == escalated, offer["status"]
+    assert [a for a in sent if a.endswith("_hold")] == ([hold] if hold else []), sent
+    store.close()
+
+
+@pytest.mark.parametrize("items, listed", [(15, False), (16, True)])
+def test_a_long_text_list_is_a_lot(monkeypatch, items, listed):
+    """DEC-061 (Vishal: "only more than 15"): a text message offering more than decide.text_list_over_items items
+    is a stock list pasted as text, each item marked text_stock_list, handled as a list; 15 or fewer are offers."""
+    from types import SimpleNamespace
+
+    from purchase_agent import pipeline
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.extract import ExtractedItem, MessageExtraction
+    from purchase_agent.njt.pricing import PriceResult
+
+    item = dict(raw_span="", references_previous=False, device_type="laptop", brand="Dell", model_raw="5490",
+                cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None, storage_gb=256, storage_type=None,
+                storage2_gb=None, storage2_type=None, screen_in=14, touch=False, gpu=None, working="working",
+                condition_raw=None, condition_norm="as_is", battery_raw=None, display_raw=None, paint_raw=None,
+                paint_check=None, screen_check=None, battery_check=None, qty=10,
+                price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high")
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(item_index=i, **item) for i in range(items)], asks=[]),
+        from_cache=True, model="stub", prompt_version="stub", usage=None))
+    stub = SimpleNamespace(sheet_hash="stub", price=lambda query: PriceResult(status="incomplete"))
+    m = Message(message_id="m1", source="live", chat_id="1", chat_name="t", sender="t", sender_role="trader",
+                direction="inbound", sent_at=NOW, text="a long list", msg_type="text")
+    records = pipeline.Pipeline(get_settings(), stub, llm=None).process(m, [])
+    assert len(records) == items and all(("text_stock_list" in r.flags) == listed for r in records), [r.flags for r in records]
 
 
 @pytest.mark.parametrize("name, change, sent, trader, confirmed, auto", GATES, ids=[g[0] for g in GATES])
@@ -178,6 +247,494 @@ def test_counter_gates(name, change, sent, trader, confirmed, auto):
     s = s.model_copy(update={"pricing": s.pricing.model_copy(update={"rules_confirmed": confirmed})})
     reasons = counter_gates({**PASSES, **change}, sent, trader, s)
     assert (not reasons) == auto, reasons
+    # 26 Oct: buyers read these in Pending Replies: plain words, no setting names, flags or decision numbers
+    assert not re.search(r"DEC-|_|\(\w+\.\w+\)", " ".join(reasons)), reasons
+
+
+class Chat:
+    """One invented trader chat through the conversation layer, as the jobs drive it, with nothing sent: the
+    drafts and holding replies the agent makes stay in the outbox (live sending is off)."""
+
+    def __init__(self, tmp_path, trader=ENABLED, greetings=False, start=None):
+        from purchase_agent.core.store import Store
+        from purchase_agent.njt.conversation import Conversation
+        from purchase_agent.njt.guardrails import _digits
+
+        s = get_settings()  # greetings off unless asked: the other tests read the wording itself (DEC-067)
+        self.s = s.model_copy(update={"conversation": {**s.conversation, "greetings": greetings}})
+        self.store = Store(tmp_path / "talk.db")
+        self.talk = Conversation(self.s, self.store, None)
+        self.chat = _digits(self.s.channel["allowed_test_recipients"][0])  # drafts may be made for it
+        self.talk.traders = {self.chat: trader}
+        self.start = start or datetime.now(timezone.utc) - timedelta(hours=1)
+
+    def says(self, mid: str, minute: float, text: str, records: list[dict] = (), asks: tuple = ()) -> None:
+        from purchase_agent.core.message import Message
+
+        m = Message(message_id=mid, source="live", chat_id=self.chat, chat_name=f"+{self.chat}", sender="Trader",
+                    sender_role="trader", direction="inbound", sent_at=self.start + timedelta(minutes=minute),
+                    text=text, msg_type="text")
+        self.store.add_message(m)
+        rows = [{**r, "message_id": mid, "record_id": f"{mid}-{n}", "sent_at": m.sent_at.isoformat()}
+                for n, r in enumerate(records, start=1)]
+        if asks:
+            rows.append({"record_id": mid, "message_id": mid, "item_index": None, "intent": "question",
+                         "asks": [{"kind": k, "summary": "asks about the price"} for k in asks]})
+        self.talk.take(m, rows)
+
+    def step(self, minute: float) -> list[dict]:
+        from purchase_agent.njt.conversation import EVERY_SEND
+
+        self.talk.step(self.start + timedelta(minutes=minute))
+        return self.store.outgoing(EVERY_SEND, self.chat)
+
+    def offer(self) -> dict:
+        return self.store.offers(self.chat, ("open", "winning_pending_confirmation", "escalated", "lost"))[-1]
+
+    def sent(self, minute: float) -> None:
+        """The agent's automatic messages waiting in the outbox, as if Infobip took them (what a send records)."""
+        for row in self.store.outgoing(("waiting", "blocked"), self.chat):
+            if row["mode"] == "auto":
+                self.talk._sent(row, row["text"], f"wamid.{row['reply_id']}", self.start + timedelta(minutes=minute))
+
+
+def item(intent="new_offer", **fields) -> dict:
+    """An invented Dell 5490 offer item as the pipeline leaves it: above the band unless changed."""
+    return {**RECORD, "item_index": 1, "intent": intent, "outcome": "above_band", "tab": "Offers Log", "missing": "",
+            "flags": "", "condition": "as_is", "qty": 20, "their_price_inr": 19000.0, "ratio": 1.19,
+            "llm_confidence": "high", "extracted": {"brand": "Dell", "model_raw": "5490", "price_text": "19k",
+                                                    "gst_terms": "cash", "price_kind": "per_unit"},
+            **fields}
+
+
+def test_messages_quote_what_they_are_about(tmp_path):
+    """26 Oct: a question about the offer quotes the trader's offer, not their last answer; a counter quotes where
+    they stated the price it answers; a Grade A check quotes where they said Grade A."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
+           [item(outcome="incomplete", missing="device_type, condition", condition=None)])
+    c.step(2)
+    c.says("laptop", 3, "laptop", [item("details_answer", outcome="incomplete", missing="condition", condition=None)])
+    asked = c.step(5)[-1]
+    assert asked["action"] == "ask_missing" and asked["reply_to"] == "offer", asked
+    c.says("as-is", 6, "as is", [item("details_answer")])
+    counter = c.step(8)[-1]
+    assert counter["action"] == "counter_at_target" and counter["reply_to"] == "offer", counter
+
+    g = Chat(tmp_path / "grade")
+    g.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash", [item(outcome="incomplete", missing="condition, touch", condition=None)])
+    g.step(2)
+    g.says("grade", 3, "A grade", [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a")])
+    g.step(5)
+    g.says("no-touch", 6, "no touch", [item("details_answer", outcome="near_target", tab="Winning", condition="grade_a")])
+    check = [r for r in g.step(8) if r["action"] == "grade_a_check"][-1]
+    assert check["reply_to"] == "grade", check
+
+
+@pytest.mark.parametrize("counters, asks, handed_over", [
+    (2, (), True),  # a new price after our two counters: a person negotiates
+    (2, ("our_price",), True),  # "can you do better?" after our two counters
+    (1, ("our_price",), False),  # after one counter: our rate goes once more
+])
+def test_two_counters_then_a_person(tmp_path, counters, asks, handed_over):
+    """DEC-063 (Vishal, 26 Oct): at most two counters at target ("our rate", then "our rate stays"). A trader who
+    still pushes after that, with a new price or a question about ours, goes to a person (Escalations) with the
+    negotiation so far, and hears "will check and get back"; a price question during it is part of that hand-over,
+    not a separate Needs Reply row. The counter repeated in other GST terms says it is the same rate."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = c.offer()
+    c.talk._save(first, counters=counters, last_counter=16000.0, last_terms="cash", waiting="counter",
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    revised = [item("price_revision", their_price_inr=18500.0, gst_terms="incl_gst", ratio=1.04 * 1.09,
+                    extracted={"price_text": "18.5k", "gst_terms": "incl_gst", "price_kind": "per_unit"})]
+    c.says("push", 5, "18.5k incl gst, can you do better?", revised if not asks else [], asks)
+    out = c.step(7)
+    offer = c.offer()
+    counters_drafted = [r for r in out if r["action"] == "counter_at_target"]
+    if handed_over:
+        assert offer["status"] == "escalated" and offer["record"]["outcome"] == "needs_negotiation", offer["status"]
+        assert "16k" in offer["record"]["reason"] and "counters" in offer["record"]["reason"], offer["record"]["reason"]
+        assert not counters_drafted and [r["action"] for r in out if r["action"].endswith("_hold")] == ["escalation_hold"]
+        assert all(a["status"] == "with_offer" for a in c.store.asks(c.chat, ("open", "needs_reply", "with_offer"))), \
+            c.store.asks(c.chat, ("open", "needs_reply", "with_offer", "answered"))
+    else:
+        assert offer["status"] == "open" and len(counters_drafted) == 1, (offer["status"], out)
+        assert "stays" in counters_drafted[0]["text"], counters_drafted[0]["text"]
+
+
+@pytest.mark.parametrize("text, reply", [
+    ("Hi sir", True), ("good morning ji", True), ("Namaste", True), ("hello 🙏", True),
+    ("sure thank you", False), ("ok", False), ("hi, any requirement?", False),
+])
+def test_a_greeting_gets_a_hello_and_thanks_gets_nothing(tmp_path, text, reply):
+    """DEC-065 (Vishal, 26 Oct): a greeting on its own gets a short hello asking for stock and rates; thanks, ok, or a
+    greeting with something else in it gets no greeting back."""
+    c = Chat(tmp_path)
+    c.says("m", 0, text, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    hello = [r for r in c.step(2) if r["action"] == "acknowledge"]
+    assert bool(hello) == reply, hello
+    if reply:
+        assert "stock" in hello[0]["text"] and hello[0]["reply_to"] is None, hello[0]
+        assert not problems(msg(hello[0]["text"], "acknowledge", walk=None), ctx())
+
+
+def test_a_question_that_went_leaves_the_offer_waiting_for_the_answer(tmp_path, monkeypatch):
+    """26 Oct (fourth live test): after a question actually went, the status refresh saved the offer as it was
+    before the send, so it stayed "waiting for a draft" and the chat fell silent after the trader's answer. A sent
+    question leaves the offer waiting for that answer, and the answer brings the next question."""
+    from types import SimpleNamespace
+
+    from purchase_agent.njt import conversation
+
+    class Channel:
+        def send_text(self, phone, text, client_id=None, reply_to=None):
+            return f"wamid.{client_id}"
+
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    c = Chat(tmp_path)
+    c.talk.ch, c.talk.sending_enabled = Channel(), True
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
+           [item(outcome="incomplete", missing="device_type, touch", condition="as_is")])
+    assert c.step(1)[-1]["status"] == "sent"
+    st = c.offer()["state"]
+    assert (st["waiting"], st["field"], st["asked"]) == ("ask", "device_type", ["device_type"]), st
+    c.says("laptop", 2, "laptop", [item("details_answer", outcome="incomplete", missing="touch", condition="as_is")])
+    nxt = c.step(3)[-1]
+    assert nxt["text"] == "Touch or non-touch?" and nxt["status"] == "sent", nxt
+
+
+def test_the_offer_says_who_has_it(tmp_path):
+    """26 Oct: "open" in the Offers Log said nothing. Each offer's status says, in words, who has it and what it
+    waits for: here a counter waiting for a buyer's approval, and a lot handed to a person."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.step(2)
+    assert c.offer()["record"]["stage"] == "Agent's counter waiting for your approval (Approve Replies)", c.offer()["record"]
+    lot = Chat(tmp_path / "lot")
+    lot.says("offer", 0, "full lot 3.8 lakh", [item(extracted={"price_kind": "lot"})])
+    lot.step(2)
+    assert lot.offer()["record"]["stage"] == "With a person: see Escalations", lot.offer()["record"]
+
+
+def test_a_push_on_price_is_not_a_decline(tmp_path):
+    """DEC-071 (Vishal, 26 Oct, sixth live test): "itna kam toh nahi ho payega, thoda badhao" after our counter was read
+    as a decline that asks for our best price. The agent asked for their best rate, then closed the offer as lost and
+    sent the closing reply. A decline that asks for a better price is a push on price: the offer stays open, the agent
+    asks for their best price, and no closing reply goes."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    o = c.offer()
+    c.talk._save(o, counters=1, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+                 since=(c.start + timedelta(minutes=2)).isoformat())
+    push = [{"item_index": None, "intent": "decline", "outcome": "not_an_offer", "tab": "Offers Log"}]
+    c.says("push", 5, "itna kam toh nahi ho payega, thoda badhao", push, asks=("best_price",))
+    c.store.save_records([{**push[0], "record_id": "push-1", "message_id": "push"},  # as a pass saves them
+                          {"record_id": "push", "message_id": "push", "item_index": None, "intent": "question",
+                           "asks": [{"kind": "best_price", "summary": "asks NJT to raise its price"}]}])
+    c.step(7)
+    actions = [r["action"] for r in c.step(8)]
+    assert "ask_best_price" in actions and "declined_reply" not in actions, actions
+    assert c.offer()["status"] == "open", c.offer()["status"]
+
+
+def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
+    """DEC-072 (Vishal, 26 Oct, eighth live test): "hum 15k with gst se niiche nhi jaa payenge" after our counter was
+    within the band, so the offer went to Winning, and the agent said nothing. An offer that reaches Winning on the
+    trader's own price, revised or new, hears "Thanks sir, will get back to you shortly" once, quoting that message,
+    never a price; one that accepted our counter hears it once too, not twice."""
+    thanks = {*replies.ACCEPTED["en"], *replies.ACCEPTED["hi"]}
+
+    def countered(c):
+        o = c.offer()
+        c.talk._save(o, counters=1, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+                     since=(c.start + timedelta(minutes=2)).isoformat())
+
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    countered(c)
+    c.says("rev", 5, "hum 15k with gst se niiche nhi jaa payenge",
+           [item("price_revision", outcome="near_target", tab="Winning", their_price_inr=15000.0, ratio=1.04)])
+    sent = [r for r in c.step(6) if r["text"] in thanks]
+    assert [(r["action"], r["reply_to"]) for r in sent] == [("winning_reply", "rev")], sent
+    assert len([r for r in c.step(7) if r["text"] in thanks]) == 1, "thanked twice"
+
+    new = Chat(tmp_path / "new")  # a new As Is offer at target: no checks to ask first
+    new.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash", [item(outcome="at_or_below_target", tab="Winning", ratio=0.98)])
+    assert [r["action"] for r in new.step(1)] == ["winning_reply"]
+
+    acc = Chat(tmp_path / "accept")
+    acc.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    countered(acc)
+    ok = [{"item_index": None, "intent": "acceptance", "outcome": "not_an_offer", "tab": "Offers Log"}]
+    acc.says("ok", 5, "ok done", ok)
+    acc.store.save_records([{**ok[0], "record_id": "ok-1", "message_id": "ok"}])  # as a pass saves them
+    acc.step(6)
+    assert [r["action"] for r in acc.step(7)] == ["accepted_reply"]
+
+
+BARE = {"brand": None, "model_raw": None, "cpu_tier": None, "price_text": "14k", "price_kind": "unknown", "gst_terms": "unknown"}
+HP = dict(item=OTHER["item"], target_inr=14000.0, extracted={"brand": "HP", "model_raw": "840 G5", "price_text": "18k",
+                                                              "gst_terms": "cash", "price_kind": "per_unit"})
+
+
+@pytest.mark.parametrize("brand", ["lenovo", None])
+def test_a_new_price_goes_to_the_offer_waiting_on_our_counter(tmp_path, brand):
+    """DEC-073 (Vishal, 27 Oct, ninth live test): "hum 16k with gst kr skte" after our counter on a Lenovo T480, with an
+    accepted Dell in Winning: read with only the brand, no model number, it matched neither offer by model and went
+    to a person as "ambiguous". A new price goes to the offer our latest message was about (the counter), the brand
+    telling offers apart first, an open offer before a Winning one: no question, no person."""
+    c = Chat(tmp_path)
+    c.says("dell", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash", [item(outcome="accepted_counter", tab="Winning", ratio=0.98)])
+    lenovo = {"item": 'Lenovo T480 i5-8 8/256 14"', "target_inr": 13245.0,
+              "extracted": {"brand": "Lenovo", "model_raw": "T480", "price_text": "16k", "gst_terms": "plus_gst", "price_kind": "per_unit"}}
+    c.says("t480", 5, "Lenovo T480 i5 8th 8/256 20 pcs 16k +gst", [item(**lenovo)])
+    t480 = next(o for o in c.store.offers(c.chat, ("open",)) if o["record"]["message_id"] == "t480")
+    c.talk._save(t480, counters=1, last_counter=13200, last_terms="plus_gst", waiting="counter",
+                 since=(c.start + timedelta(minutes=7)).isoformat())
+    c.says("16k", 10, "hum 16k with gst kr skte", [item("price_revision", item="Lenovo ? ?/?" if brand else "? ?/?",
+                                                        their_price_inr=16000.0, outcome="above_band",
+                                                        extracted={**BARE, "brand": brand, "price_text": "16k"})])
+    assert not c.store.offers(c.chat, ("escalated",)), "went to a person"
+    now = next(o for o in c.store.offers(c.chat, ("open",)) if o["thread_id"] == t480["thread_id"])
+    assert now["record"]["message_id"] == "16k" and not now["state"].get("which"), now
+
+
+def test_a_new_price_reopens_a_recent_offer(tmp_path):
+    """DEC-071 (Vishal, 26 Oct): a new price that names no item, with no open offer in the chat, belongs to the
+    trader's latest offer when it ended recently (decide.reopen_within_hours): that offer opens again with the
+    price, its counters kept; no new offer, nothing asked."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    o = c.offer()
+    c.talk._save(o, counters=1, last_counter=o["record"]["target_inr"], waiting="counter",
+                 since=(c.start + timedelta(minutes=2)).isoformat())
+    c.talk._lose(o, "trader_declined")
+    c.says("14k", 10, "14k", [item("price_revision", their_price_inr=14000.0, extracted=BARE)])
+    open_ = c.store.offers(c.chat, ("open",))
+    assert [x["thread_id"] for x in open_] == [o["thread_id"]], open_
+    assert "reopened" in open_[0]["record"]["flags"] and open_[0]["state"]["counters"] == 1, open_[0]
+    assert not any(r["action"] == "ask_missing" for r in c.step(11)), "asked although the offer was reopened"
+
+
+@pytest.mark.parametrize("answer, earlier", [("pehle wala", True), ("naya hai", False)])
+def test_a_new_price_for_an_old_offer_asks_which(tmp_path, answer, earlier):
+    """DEC-071: when the trader's latest offer ended longer ago, the agent asks whether the price is for that offer or
+    a new one, quoting it; no person needed. "The earlier one": the price goes to that offer, which opens again.
+    "New": it stays a new offer and its details are asked as for any other."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    old = c.offer()
+    c.talk._lose(old, "no_reply")
+    later = 60 * (c.s.decide["reopen_within_hours"] + 1)
+    c.says("14k", later, "14k", [item("price_revision", their_price_inr=14000.0, extracted=BARE, outcome="incomplete",
+                                      missing="device_type")])
+    asked = c.step(later + 1)[-1]
+    assert asked["action"] == "ask_missing" and "5490" in asked["text"] and (
+        "earlier" in asked["text"] or "pehle" in asked["text"]), asked
+    c.sent(later + 1)
+    c.says("which", later + 2, answer, [{"item_index": None, "intent": "details_answer", "outcome": "not_an_offer",
+                                          "tab": "Offers Log"}])
+    nxt = c.step(later + 3)
+    open_ = c.store.offers(c.chat, ("open",))
+    if earlier:
+        assert [x["thread_id"] for x in open_] == [old["thread_id"]], open_
+        assert open_[0]["record"]["their_price_inr"] == 14000.0 and "reopened" in open_[0]["record"]["flags"]
+    else:
+        assert [x["thread_id"] for x in open_] != [old["thread_id"]] and len(open_) == 1, open_
+        assert nxt[-1]["text"] in {*replies.QUESTIONS["device_type"]["en"], *replies.QUESTIONS["device_type"]["hi"]}, nxt[-1]
+
+
+@pytest.mark.parametrize("answer, ends", [("hp wala", "hp"), ("naya hai", "new"), ("pata nahi", "person")])
+def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends):
+    """DEC-073 (Vishal, 27 Oct: "the agent should ask first to the trader then escalate if it is unclear"): a new price
+    that names neither of two offers countered in one message. The agent asks "Is this for the <Dell> or the <HP>?",
+    quoting it. The offer the answer names gets the price; "new" keeps it a new offer; an answer that names neither
+    goes to a person."""
+    c = Chat(tmp_path)
+    c.says("two", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash, HP 840 G5 i5 8th 8/256 10 pcs 18k cash",
+           [item(), item(item_index=2, **HP)])
+    hp_thread = next(o["thread_id"] for o in c.store.offers(c.chat, ("open",)) if o["record"]["item"] == OTHER["item"])
+    for o in c.store.offers(c.chat, ("open",)):  # one counter message for both
+        c.talk._save(o, counters=1, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+                     since=(c.start + timedelta(minutes=2)).isoformat(), reply_id="counter-1")
+    c.says("16k", 5, "16k last", [item("price_revision", item="? ?/?", their_price_inr=16000.0, outcome="incomplete",
+                                       missing="device_type", extracted=BARE)])
+    assert not c.store.offers(c.chat, ("escalated",)), "went to a person before asking"
+    asked = c.step(6)[-1]
+    assert asked["action"] == "ask_missing" and "5490" in asked["text"] and "840" in asked["text"], asked
+    assert asked["reply_to"] == "16k", asked
+    c.sent(6)
+    c.says("which", 7, answer, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    c.step(8)
+    hp = c.talk._latest(c.chat, hp_thread)
+    escalated = c.store.offers(c.chat, ("escalated",))
+    if ends == "hp":
+        assert hp["record"]["their_price_inr"] == 16000.0 and hp["record"]["message_id"] == "16k", hp["record"]
+    elif ends == "new":
+        assert hp["record"]["their_price_inr"] != 16000.0 and not escalated
+    else:
+        assert [o["record"]["message_id"] for o in escalated] == ["16k"], escalated
+
+
+def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
+    """26 Oct: a trader who quotes one of their offers and asks about our price means that offer. With two offers in
+    negotiation, only the quoted one goes to a person; the question records which offer it was about."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    c.says("a", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.says("b", 1, "HP 840 G5 i5 8th 8/256 10 pcs 17k cash", [item(item="HP 840 G5 i5-8 8/256 14\"", target_inr=14000.0)])
+    for o in c.store.offers(c.chat, ("open",)):
+        c.talk._save(o, counters=2, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+                     since=(c.start + timedelta(minutes=2)).isoformat())
+    m = Message(message_id="ask", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader", sender_role="trader",
+                direction="inbound", sent_at=c.start + timedelta(minutes=5), text="best you can do on this?", msg_type="text",
+                reply_to="b")  # quotes their own HP offer
+    c.store.add_message(m)
+    c.talk.take(m, [{"record_id": "ask", "message_id": "ask", "item_index": None, "intent": "question",
+                     "asks": [{"kind": "our_price", "summary": "asks for a better price"}]}])
+    c.step(7)
+    status = {o["record"]["message_id"]: o["status"] for o in c.store.offers(c.chat, ("open", "escalated"))}
+    assert status == {"a": "open", "b": "escalated"}, status
+    assert c.store.asks(c.chat, ("with_offer",))[0]["about"] == "b-1"
+
+
+def test_condition_questions_go_together_and_the_grade_a_checks_follow_the_grade(tmp_path):
+    """DEC-064, DEC-069 (Vishal, 26 Oct): grade and working are asked in one message; the three Grade A checks come
+    right after the grade is known, before the other details (touch), each in its own message, so an answer to one
+    never settles the others; other questions stay one at a time.
+    A reply that answers part of a joint question isn't "unclear": the rest is asked on its own."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash",
+           [item(outcome="incomplete", missing="condition, working, touch", condition=None)])
+    first = c.step(2)[-1]
+    assert first["action"] == "ask_missing" and "Grade A" in first["text"] and "working" in first["text"], first["text"]
+    c.talk._save(c.offer(), waiting="ask", field="condition+working", asked=["condition+working"],
+                 since=(c.start + timedelta(minutes=2)).isoformat())  # as if it went
+    c.says("grade", 3, "A grade", [item("details_answer", outcome="incomplete", missing="working, touch", condition="grade_a")])
+    rest = c.step(5)[-1]
+    assert c.offer()["status"] == "open", c.offer()["record"].get("reason")  # half an answer: not escalated
+    assert rest["text"].startswith("All pieces working"), rest["text"]  # the other half, on its own
+    c.says("working", 6, "yes all working", [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a")])
+    assert c.step(8)[-1]["text"] == "Any paint or body scratches?"  # DEC-069: one check per message
+    c.says("paint", 9, "no scratches", [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a",
+                                             paint="no scratches")])
+    assert c.step(11)[-1]["text"] == "Any scratches or marks on the screen?"  # not skipped by the paint answer
+    c.says("rest", 12, "screen clean, battery 3 hrs",
+           [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a",
+                 paint="no scratches", display="screen clean", battery="battery 3 hrs")])
+    assert c.step(14)[-1]["text"].startswith("Touch or non-touch"), c.store.outgoing(("blocked", "waiting"), c.chat)[-1]
+
+
+@pytest.mark.parametrize("name, says, still, ready", [
+    ("an offer with model, price and quantity", {"records": [item()]}, 3, 8),
+    ("an offer without a price: more is coming", {"records": [item(outcome="incomplete", missing="price", their_price_inr=None,
+                                                                   extracted={"price_text": None, "price_kind": "unknown"})]}, 17, 35),
+    ("a full answer to the agent's question", {"answer": "condition"}, 3, 8),
+    ("half an answer to a joint question", {"answer": "condition+working"}, 8, 17),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_the_agent_answers_fast_when_the_trader_is_done(tmp_path, name, says, still, ready):
+    """DEC-066, DEC-068 (Vishal, 26 Oct): 30 s felt long. After a complete message (an offer with model, price and
+    quantity, or a full answer to what the agent asked) the agent replies once the trader has been quiet for
+    conversation.quiet_short_seconds (5); after half an answer to a joint question, quiet_partial_seconds (15); when
+    more is likely coming it still waits quiet_window_seconds (30). Seconds after the trader's message: nothing yet
+    at `still`, the agent's next message by `ready`."""
+    c = Chat(tmp_path)
+    if "answer" in says:  # the agent's question went; the trader answers condition, and not working
+        c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
+               [item(outcome="incomplete", missing="condition, working, touch", condition=None)])
+        c.talk._save(c.offer(), waiting="ask", field=says["answer"], asked=[says["answer"]],
+                     since=(c.start + timedelta(minutes=1)).isoformat())
+        c.says("reply", 5, "A grade", [item("details_answer", outcome="incomplete", missing="working, touch", condition="grade_a")])
+    else:
+        c.says("offer", 5, "Dell 5490 i5 8th 8/256", says["records"])
+    before = len(c.store.outgoing(EVERY_SEND, c.chat))
+    assert len(c.step(5 + still / 60)) == before, c.store.outgoing(EVERY_SEND, c.chat)
+    assert len(c.step(5 + ready / 60)) > before
+
+
+def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
+    """DEC-067, DEC-069 (Vishal, 26 Oct): the agent's first message to a trader each day is preceded by a greeting of
+    its own for the time of day; later, after a pause of conversation.greet_after_pause_hours, by "Hello sir!";
+    never in between. The message itself is unchanged."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    c = Chat(tmp_path, greetings=True, start=datetime(2026, 10, 26, 9, 0, tzinfo=ist))
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
+           [item(outcome="incomplete", missing="device_type, touch", condition="as_is")])
+    assert [r["text"] for r in c.step(1)] == ["Good morning sir!", "Laptop or desktop?"]
+    c.sent(1)
+    c.says("laptop", 2, "laptop", [item("details_answer", outcome="incomplete", missing="touch", condition="as_is")])
+    assert c.step(3)[-1]["text"] == "Touch or non-touch?"  # the same conversation: no greeting
+    c.sent(3)
+    c.says("no-touch", 30, "no touch", [item("details_answer")])  # complete and above the band: a counter
+    before = len(c.store.outgoing(EVERY_SEND, c.chat))
+    assert [r["action"] for r in c.step(31)[before:]] == ["counter_at_target"]
+    c.says("later", 300, "Dell 7490 i5 8th 8/256 10 pcs 21k cash", [item(item="Dell 7490 i5-8 8/256 14\"")])
+    before = len(c.store.outgoing(EVERY_SEND, c.chat))
+    new = c.step(301)[before:]  # 4.5 hours after "no touch"
+    assert [(r["action"], r["text"][:10]) for r in new] == [("greeting", "Hello sir!"), ("counter_at_target", "Our rates,")], new
+
+
+def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_path):
+    """DEC-062 (26 Oct): "display working fine", sent to "All pieces working?", didn't answer it, so the offer went
+    to a person, but the trader heard nothing and sent the offer again. Now they hear it was noted, quoting their
+    reply."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="working")])
+    c.talk._save(c.offer(), waiting="ask", field="working", asked=["working"],
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("reply", 3, "display working fine")  # read as no offer: the question isn't answered
+    out = c.step(5)
+    assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "unclear_after_ask"
+    assert [(r["action"], r["reply_to"]) for r in out if r["action"].endswith("_hold")] == [("offer_hold", "reply")], out
+
+
+def test_a_new_price_with_a_question_is_one_negotiation(tmp_path):
+    """DEC-068 (26 Oct): "can we do 15k incl gst" after our counter was read as a new price and as a general question;
+    the price drew the second counter, the question a "will check" and a Trader Questions row. A question that comes
+    with a new price during a negotiation is part of it: only the counter answers."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.talk._save(c.offer(), counters=1, last_counter=16000.0, last_terms="cash", waiting="counter",
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("push", 5, "can we do 15k incl gst",
+           [item("price_revision", their_price_inr=15000.0, gst_terms="incl_gst", ratio=1.15,
+                 extracted={"brand": "Dell", "model_raw": "5490", "price_text": "15k", "gst_terms": "incl_gst",
+                            "price_kind": "per_unit"})], asks=("other",))
+    actions = [r["action"] for r in c.step(7)]
+    assert actions == ["counter_at_target"], actions
+    assert [a["status"] for a in c.store.asks(c.chat, ("open", "needs_reply", "with_offer", "replying", "answered"))] \
+        == ["with_offer"]
+
+
+def test_a_hello_mid_conversation(tmp_path):
+    """DEC-068 (Vishal, 26 Oct): a trader's hello in a conversation the agent has already greeted gets nothing more;
+    after a long pause, with an offer open, just "Hello sir!" (no "please share your stock")."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    c = Chat(tmp_path, greetings=True, start=datetime(2026, 10, 26, 9, 0, tzinfo=ist))
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
+           [item(outcome="incomplete", missing="device_type, touch", condition="as_is")])
+    assert [r["text"] for r in c.step(1)][0] == "Good morning sir!"
+    c.sent(1)
+    hello = {"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}
+    c.says("hi", 2, "hello", [hello])
+    assert not [r for r in c.step(3) if r["action"] == "acknowledge"]  # greeted a minute ago
+    c.says("hi-later", 300, "hello", [hello])
+    assert [r["text"] for r in c.step(301) if r["action"] == "acknowledge"] == ["Hello sir!"]
+
+
+def test_a_counter_repeated_in_other_gst_terms_says_it_is_the_same_rate():
+    """26 Oct: our counter was 11.4k + GST; the trader then quoted incl. GST, and "our rate stays at 12.4k incl. GST"
+    read as a new number. The repeat names both, and still passes the guardrails."""
+    plus = {**RECORD, "gst_terms": "plus_gst"}
+    incl = {**RECORD, "gst_terms": "incl_gst"}
+    text = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, "en", 0, again=True)
+    assert "17.4k/pc incl. GST" in text and "16k/pc + GST" in text and "same" in text, text
+    assert "same" not in replies.counter([(plus, 16000, (16000, "plus_gst"))], CONFIRM, "en", 0, again=True)
+    for lang in ("en", "hi"):
+        again = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, lang, 0, again=True)
+        assert not problems(msg(again, walk=17500 * 1.09), ctx()), again
 
 
 @pytest.mark.parametrize("text, allowed", [
@@ -212,6 +769,41 @@ def test_alert_recipients(name, phone, over, allowed):
 
     c = AlertContext(**{**dict(kill_env=True, kill_sheet=True, live_sending=False, allowed={"919833333333"}), **over})
     assert (not alert_problems(phone, [BUYER, "+919855555555"], c)) == allowed
+
+
+def test_a_reply_waiting_for_approval_alerts_at_once(tmp_path, monkeypatch):
+    """DEC-068 (Vishal, 26 Oct): a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
+    run it appears, not in the next 30-minute digest; once only. Counts and the sheet's link, never a price."""
+    from types import SimpleNamespace
+
+    from purchase_agent.core.store import Store
+    from purchase_agent.njt import alerts as alerts_module
+    from purchase_agent.njt.alerts import Alerts
+
+    sent = []
+
+    class Channel:
+        def send_template(self, to, template, language, placeholders, client_id=None, sender=None):
+            sent.append((to, template, placeholders))
+            return f"wamid.{client_id}"
+
+    monkeypatch.setattr(alerts_module, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    s = get_settings()
+    buyer = s.channel["allowed_test_recipients"][0]
+    s = s.model_copy(update={"alerts": {**s.alerts, "enabled": True, "recipients": [buyer], "every_minutes": 30}})
+    store = Store(tmp_path / "alerts.db")
+    noon = datetime(2026, 10, 26, 12, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    store.add_alert({"alert_id": "digest-1150", "kind": "digest", "recipient": "1", "template": "t", "text": "1 escalation",
+                     "created_at": (noon - timedelta(minutes=10)).isoformat(), "status": "sent", "category": None,
+                     "cost_inr": None})  # the digest went 10 minutes ago: the next isn't due for 20
+    store.add_outgoing({"reply_id": "r1", "chat_id": "919811111111", "phone": "+919811111111", "offer_ids": ["o1"],
+                        "action": "counter_at_target", "mode": "approve", "text": COUNTER, "status": "waiting",
+                        "detail": None, "created_at": noon.isoformat()})
+    a = Alerts(s, store, Channel())
+    a.tick(noon, True)
+    assert len(sent) == 1 and "1 reply to approve" in sent[0][2][0] and "16k" not in " ".join(sent[0][2]), sent
+    a.tick(noon + timedelta(minutes=1), True)
+    assert len(sent) == 1, sent  # once
 
 
 @pytest.mark.parametrize("at, inside", [("22:30", True), ("07:59", True), ("08:00", False), ("12:00", False),
