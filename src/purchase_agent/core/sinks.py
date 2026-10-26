@@ -38,45 +38,91 @@ def _cell(value):
     return "" if value is None else value
 
 
+def _filled(row: Sequence[str]) -> bool:
+    """A row someone or something wrote: an unticked checkbox reads as FALSE in every empty row of its column."""
+    return any(v and v != "FALSE" for v in row)
+
+
+def _next_row(values: list[list[str]]) -> int:
+    """The row after the last filled one (checkbox-only rows below it don't count)."""
+    return max((n for n, row in enumerate(values, start=1) if _filled(row)), default=1) + 1
+
+
+def _as_rows(values: list[list[str]], header_row: int = 1) -> list[dict]:
+    """A tab's values as {header: value}, below its header row; rows nobody filled left out."""
+    if len(values) < header_row:
+        return []
+    header = values[header_row - 1]
+    return [dict(zip(header, row)) for row in values[header_row:] if _filled(row)]
+
+
 class GoogleSheet:
-    def __init__(self, sheet_id: str, key_path: Path) -> None:
-        self.book = gspread.service_account(filename=str(key_path)).open_by_key(sheet_id)
+    """One spreadsheet. Each tab is looked up once and remembered (every lookup is a read against Sheets' quota); a
+    caller that keeps this object between runs drops it after a failed read or write, so a tab someone renamed or
+    deleted is looked up afresh. header_row: the row holding each tab's column names; rows above it hold a note
+    saying what the tab is for (prepare writes it); rows below it hold the data."""
+
+    def __init__(self, sheet_id: str, key_path: Path, header_row: int = 1, timeout: float | None = 15) -> None:
+        client = gspread.service_account(filename=str(key_path))
+        client.set_timeout(timeout)  # a call that stalls fails instead of holding the pass (26 Oct: one held it ~26 s)
+        self.book = client.open_by_key(sheet_id)
+        self.h = header_row
+        self._tabs: dict[str, gspread.Worksheet] = {}
+        self._ensured: set[str] = set()
+
+    def _ws(self, tab: str) -> gspread.Worksheet:
+        """The tab, looked up once; raises gspread.WorksheetNotFound."""
+        if tab not in self._tabs:
+            self._tabs[tab] = self.book.worksheet(tab)
+        return self._tabs[tab]
+
+    def _add(self, tab: str, rows: int, cols: int) -> gspread.Worksheet:
+        self._tabs[tab] = self.book.add_worksheet(tab, rows=rows, cols=cols)
+        return self._tabs[tab]
 
     def rows(self, tab: str) -> list[dict]:
         """A tab's rows as {header: value} (values as the sheet shows them); [] when the tab doesn't exist."""
         try:
-            values = self.book.worksheet(tab).get_all_values()
+            return _as_rows(self._ws(tab).get_all_values(), self.h)
         except gspread.WorksheetNotFound:
             return []
-        if not values:
-            return []
-        header = values[0]
-        return [dict(zip(header, row)) for row in values[1:] if any(row)]
+
+    def rows_of(self, tabs: Sequence[str]) -> dict[str, list[dict]]:
+        """Several tabs' rows in one read. A tab that doesn't exist fails the whole read (gspread.exceptions.APIError):
+        then each is read on its own, a missing one as []."""
+        try:
+            got = self.book.values_batch_get([f"'{t}'" for t in tabs]).get("valueRanges", [])
+        except gspread.exceptions.APIError:
+            return {t: self.rows(t) for t in tabs}
+        return {t: _as_rows(r.get("values", []), self.h) for t, r in zip(tabs, got)}
 
     def ensure(self, tab: str, header: Sequence[str]) -> None:
         """A tab people maintain (no hidden key): created with its header if missing; columns it lacks are added
-        at the end of its header. Nothing else in it is touched."""
+        at the end of its header. Nothing else in it is touched. Checked once per GoogleSheet."""
+        if tab in self._ensured:
+            return
         try:
-            ws = self.book.worksheet(tab)
+            ws = self._ws(tab)
         except gspread.WorksheetNotFound:
-            ws = self.book.add_worksheet(tab, rows=100, cols=len(header))
-        current = [c for c in ws.row_values(1)]
+            ws = self._add(tab, rows=100, cols=len(header))
+        current = [c for c in ws.row_values(self.h)]
         if not any(current):
-            ws.update([list(header)], "A1")
+            ws.update([list(header)], f"A{self.h}")
         elif lacking := [c for c in header if c not in current]:
             if len(current) + len(lacking) > ws.col_count:
                 ws.add_cols(len(current) + len(lacking) - ws.col_count)
-            ws.update([lacking], rowcol_to_a1(1, len(current) + 1))
+            ws.update([lacking], rowcol_to_a1(self.h, len(current) + 1))
+        self._ensured.add(tab)
 
     def set_where(self, tab: str, column: str, match, values: dict) -> int:
         """In a tab people keep, set some cells of every row whose `column` value satisfies `match`. A value that is
         a function gets the cell's current value and returns the new one (to add to a note, not replace it).
         Returns how many rows matched."""
-        ws = self.book.worksheet(tab)
+        ws = self._ws(tab)
         rows = ws.get_all_values()
-        header = rows[0]
+        header = rows[self.h - 1]
         at = header.index(column)
-        hits = [(n, row) for n, row in enumerate(rows[1:], start=2) if len(row) > at and match(row[at])]
+        hits = [(n, row) for n, row in enumerate(rows[self.h:], start=self.h + 1) if len(row) > at and match(row[at])]
         updates = [{"range": rowcol_to_a1(n, header.index(k) + 1),
                     "values": [[v(row[header.index(k)] if header.index(k) < len(row) else "") if callable(v) else v]]}
                    for n, row in hits for k, v in values.items() if k in header]
@@ -86,16 +132,90 @@ class GoogleSheet:
 
     def append(self, tab: str, row: dict) -> None:
         """Add a row at the bottom of a tab people keep, under its header."""
-        ws = self.book.worksheet(tab)
-        header = ws.row_values(1)
-        ws.append_row([_cell(row.get(c)) for c in header], value_input_option="USER_ENTERED")
+        ws = self._ws(tab)
+        values = ws.get_all_values()
+        header, at = values[self.h - 1], max(_next_row(values), self.h + 1)  # not the API's append: checkbox-only rows would push it down
+        if at > ws.row_count:
+            ws.add_rows(at - ws.row_count)
+        ws.update([[_cell(row.get(c)) for c in header]], f"A{at}", value_input_option="USER_ENTERED")
+
+    def rename(self, old: str, new: str) -> bool:
+        """A tab given a new name, its rows and people's ticks kept. False when there is no such tab, or the new
+        name is taken."""
+        try:
+            ws = self.book.worksheet(old)
+        except gspread.WorksheetNotFound:
+            return False
+        try:
+            self.book.worksheet(new)
+            return False
+        except gspread.WorksheetNotFound:
+            pass
+        ws.update_title(new)
+        self._tabs.pop(old, None)
+        self._tabs[new] = ws
+        return True
+
+    def prepare(self, tabs: Sequence[tuple[str, Sequence[str], bool, Sequence[str], str]]) -> list[str]:
+        """Set a spreadsheet up before anything is written: each (tab, header, keyed, checkbox columns, note) in this
+        order, the note on the first row (merged across, italic) and the header on header_row, bold and frozen, the
+        row key hidden on keyed tabs, checkboxes where people tick. A tab whose header is still on row 1 (made before
+        notes) gets rows inserted above it. Tabs and rows already there are kept; an empty default tab ("Sheet1") is
+        removed. Returns what it did."""
+        done, requests, h = [], [], self.h
+        for tab, header, keyed, ticks, note in tabs:
+            try:
+                ws = self._ws(tab)
+            except gspread.WorksheetNotFound:
+                ws = self._add(tab, rows=1000, cols=max(len(header), 1))
+                done.append(f"added {tab}")
+            values = ws.get_all_values()
+            if h > 1 and values and values[0][: len(header)] == list(header):  # the header on row 1: notes above it
+                self.book.batch_update({"requests": [{"insertDimension": {"range": {
+                    "sheetId": ws.id, "dimension": "ROWS", "startIndex": 0, "endIndex": h - 1}, "inheritFromBefore": False}}]})
+                done.append(f"{tab}: note row added above the header")
+                values = ws.get_all_values()
+            if len(values) < h or not any(values[h - 1]):
+                ws.update([list(header)], f"A{h}")
+            if keyed:
+                ws.hide_columns(0, 1)
+            if note and h > 1:  # in the first visible column: a keyed tab's column A is hidden
+                first = 1 if keyed else 0
+                ws.update([[note]], rowcol_to_a1(1, first + 1))
+                width = {"sheetId": ws.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": first,
+                         "endColumnIndex": max(len(header), first + 1)}
+                requests += [{"unmergeCells": {"range": width}}, {"mergeCells": {"range": width, "mergeType": "MERGE_ALL"}},
+                             {"repeatCell": {"range": width, "cell": {"userEnteredFormat": {
+                                 "textFormat": {"italic": True}, "wrapStrategy": "WRAP",
+                                 "backgroundColor": {"red": 0.93, "green": 0.95, "blue": 0.97}}},
+                                 "fields": "userEnteredFormat(textFormat,wrapStrategy,backgroundColor)"}}]
+            requests += [
+                {"updateSheetProperties": {"properties": {"sheetId": ws.id, "gridProperties": {"frozenRowCount": h}},
+                                           "fields": "gridProperties.frozenRowCount"}},
+                {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": h - 1, "endRowIndex": h},
+                                "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}},
+                                "fields": "userEnteredFormat.textFormat.bold"}},
+                *({"setDataValidation": {
+                    "range": {"sheetId": ws.id, "startRowIndex": h, "startColumnIndex": list(header).index(c),
+                              "endColumnIndex": list(header).index(c) + 1},
+                    "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}} for c in ticks)]
+        order = {tab: n for n, (tab, *_) in enumerate(tabs)}
+        for ws in self.book.worksheets():
+            if ws.title in order:
+                requests.append({"updateSheetProperties": {"properties": {"sheetId": ws.id, "index": order[ws.title]},
+                                                           "fields": "index"}})
+            elif ws.title == "Sheet1" and not any(ws.get_all_values()):
+                requests.append({"deleteSheet": {"sheetId": ws.id}})
+                done.append("removed the empty Sheet1")
+        self.book.batch_update({"requests": requests})
+        return done
 
     def checkbox(self, tab: str, column: str) -> None:
         """Make a column (below the header) a checkbox, so buyers tick rather than type."""
-        ws = self.book.worksheet(tab)
-        c = ws.row_values(1).index(column)
+        ws = self._ws(tab)
+        c = ws.row_values(self.h).index(column)
         self.book.batch_update({"requests": [{"setDataValidation": {
-            "range": {"sheetId": ws.id, "startRowIndex": 1, "startColumnIndex": c, "endColumnIndex": c + 1},
+            "range": {"sheetId": ws.id, "startRowIndex": self.h, "startColumnIndex": c, "endColumnIndex": c + 1},
             "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}}]})
 
     def upsert(self, tab: str, rows: list[dict], columns: Sequence[str],
@@ -104,25 +224,25 @@ class GoogleSheet:
         so that stops the write."""
         header = [*columns, *buyer_columns]
         try:
-            ws = self.book.worksheet(tab)
+            ws = self._ws(tab)
         except gspread.WorksheetNotFound:
-            ws = self.book.add_worksheet(tab, rows=max(100, len(rows) + 1), cols=len(header))
-        values = ws.get_all_values()
-        if not values or not any(values[0]):
-            ws.update([header], "A1")
+            ws = self._add(tab, rows=max(100, len(rows) + 1), cols=len(header))
+        values, h = ws.get_all_values(), self.h
+        if len(values) < h or not any(values[h - 1]):
+            ws.update([header], f"A{h}")
             ws.hide_columns(0, 1)  # the row key
-            values = [header]
-        elif values[0][: len(header)] != header:
-            current = [c for c in values[0] if c]
+            values = [*(values + [[]] * h)[: h - 1], header]  # a note above stays where it is
+        elif values[h - 1][: len(header)] != header:
+            current = [c for c in values[h - 1] if c]
             if current != header[: len(current)]:
                 raise SheetLayoutChanged(f"tab {tab!r}: the header row differs from the expected columns")
             if len(header) > ws.col_count:  # columns added since the tab was made: extend its header
                 ws.add_cols(len(header) - ws.col_count)
-            ws.update([header[len(current):]], rowcol_to_a1(1, len(current) + 1))
-            values[0] = header
+            ws.update([header[len(current):]], rowcol_to_a1(h, len(current) + 1))
+            values[h - 1] = header
 
         at = {}
-        for n, existing in enumerate(values[1:], start=2):
+        for n, existing in enumerate(values[h:], start=h + 1):
             if existing and existing[0]:
                 at.setdefault(existing[0], n)
         keys = [str(_cell(row.get(columns[0]))) for row in rows]
@@ -138,7 +258,7 @@ class GoogleSheet:
         if updates:
             ws.batch_update(updates)
         if new:  # written below the last row; the API's own append can overwrite the header
-            start = len(values) + 1
+            start = _next_row(values)
             if (end := start + len(new) - 1) > ws.row_count:
                 ws.add_rows(end - ws.row_count)
             ws.update(new, f"A{start}")

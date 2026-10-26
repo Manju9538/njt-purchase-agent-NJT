@@ -7,6 +7,11 @@
   /whatsapp/1/message/template; header "Authorization: App <key>"
 - inbound media: the message's url, under GET /whatsapp/1/senders/{sender}/media/{mediaId}
 
+Real payloads (NJT's account, 24 Oct) match the specification, plus: contact carries phoneNumber and userId; media
+URLs are on api.infobip.com, not the account's own host; a DOCUMENT's caption holds the file name when the sender
+typed none; a quoted message's context is {from, id}, with a warning instead of Infobip's id when the quoted message
+is older than 4 days.
+
 Messages sent from the WhatsApp Business app (coexistence) arrive as the BUSINESS_APP_MESSAGE_ECHO event, whose
 body the specification doesn't describe. It is read leniently here: the contact is whichever of from/to isn't
 the business number. Phase II replaces this guess with real payloads (the echo test).
@@ -14,6 +19,7 @@ the business number. Phase II replaces this guess with real payloads (the echo t
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone, tzinfo
 from urllib.parse import urlparse
 
@@ -30,10 +36,24 @@ TYPES = {
     "VOICE": ("audio", "voice"), "VIDEO": ("video", "video"), "STICKER": ("sticker", "other"),
 }
 DOCUMENT_KINDS = {".pdf": "pdf", ".xlsx": "spreadsheet", ".xls": "spreadsheet", ".csv": "spreadsheet"}
+# A caption that is only a file name ("Stock Oct.xlsx"): Infobip puts the name there when the sender typed no caption
+_FILE_NAME = re.compile(r"^[^\n]{1,200}\.(pdf|xlsx|xls|csv|docx?|txt|jpe?g|png|zip)$", re.I)
+INFOBIP_HOST = "api.infobip.com"  # media URLs come on Infobip's general host, besides the account's own
 
 
 def _digits(number: str | None) -> str:
     return "".join(c for c in number or "" if c.isdigit())
+
+
+def event_time(body: dict) -> datetime | None:
+    """When Infobip says the first event in a webhook body happened (a message received, a delivery done, a message
+    seen), or None: the webhook logs how late it came (DEC-070)."""
+    try:
+        r = (body.get("results") or [{}])[0]
+        value = r.get("receivedAt") or r.get("doneAt") or r.get("seenAt") or r.get("sentAt")
+        return datetime.fromisoformat(value) if value else None
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
 
 
 class Infobip:
@@ -80,8 +100,10 @@ class Infobip:
         url = msg.get("url")
         text = msg.get("text") or msg.get("caption") or msg.get("title") or msg.get("payload") or ""
         if kind == "DOCUMENT":
-            name = (msg.get("caption") or urlparse(url or "").path).lower()
+            name = (msg.get("caption") or urlparse(url or "").path).strip().lower()
             attachment = next((k for ext, k in DOCUMENT_KINDS.items() if name.endswith(ext)), "other")
+            if _FILE_NAME.match((msg.get("caption") or "").strip()) and not msg.get("text"):
+                text = ""  # the file's name, not something the trader wrote
         frm, to = _digits(r.get("from")), _digits(r.get("to"))
         if not (r.get("messageId") or r.get("id")) or (direction == "inbound" and not frm):
             raise ValueError(f"{direction} message without a messageId or sender")
@@ -136,8 +158,9 @@ class Infobip:
 
     def fetch_media(self, url: str) -> tuple[bytes, str | None]:
         u, base = urlparse(url), urlparse(self.base_url)
-        if (u.scheme, u.netloc) != (base.scheme, base.netloc):  # the API key goes to Infobip only, as configured
-            raise ValueError(f"media URL isn't on the Infobip host: {u.scheme}://{u.netloc}")
+        infobip = u.scheme == "https" and (u.netloc == INFOBIP_HOST or u.netloc.endswith("." + INFOBIP_HOST))
+        if (u.scheme, u.netloc) != (base.scheme, base.netloc) and not infobip:  # the API key goes to Infobip only
+            raise ValueError(f"media URL isn't on an Infobip host: {u.scheme}://{u.netloc}")
         response = self.http.get(url)
         response.raise_for_status()
         return response.content, response.headers.get("content-type")

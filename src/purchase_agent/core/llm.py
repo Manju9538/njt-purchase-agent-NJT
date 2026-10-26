@@ -85,6 +85,14 @@ class LLM:
             + u.output_tokens * p.output
         ) / 1_000_000
 
+    def connect(self) -> None:
+        """Load the SDK and make the client now rather than on the first call (a process that starts answering
+        messages warms up first)."""
+        if self._client is None and self._api_key:
+            from openai import OpenAI
+
+            self._client = OpenAI(api_key=self._api_key)
+
     def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str,
               files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
               max_output_tokens: int | None = None) -> LLMResult[T]:

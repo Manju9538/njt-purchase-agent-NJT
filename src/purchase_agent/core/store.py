@@ -57,7 +57,13 @@ CREATE TABLE IF NOT EXISTS chats (
     chat_id TEXT PRIMARY KEY,          -- "*" holds a pause on every chat
     takeover_until TEXT,               -- a person is handling the chat until then: the agent stays out
     updated_at TEXT,
-    hold_for TEXT                      -- a trader message whose offer went to a person: a holding reply is due
+    quiet_seconds INTEGER              -- how long the trader must be quiet before the agent answers, from their newest message
+);
+CREATE TABLE IF NOT EXISTS holds (
+    chat_id TEXT NOT NULL,
+    kind TEXT NOT NULL,                -- what the holding reply acknowledges (the caller names the kinds)
+    message_id TEXT NOT NULL,          -- the trader message it quotes: the latest of its kind
+    PRIMARY KEY (chat_id, kind)
 );
 CREATE TABLE IF NOT EXISTS offers (
     offer_id TEXT PRIMARY KEY,         -- the record id of the offer's latest version
@@ -85,7 +91,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     provider_message_id TEXT,
     created_at TEXT NOT NULL,
     sent_at TEXT,
-    synced_at TEXT,                    -- when last written to the Pending Replies tab
+    synced_at TEXT,                    -- when last written to the Approve Replies tab
     label_numbers TEXT,                -- JSON: numbers in the names the text uses (models), never prices
     reply_to TEXT                      -- the trader's message it quotes, as a person replies on WhatsApp
 );
@@ -130,7 +136,8 @@ CREATE TABLE IF NOT EXISTS asks (
     status TEXT NOT NULL,              -- open / replying (its answer not yet delivered) / answered / needs_reply / buyer_replied
     action TEXT,                       -- what the agent did about it
     reply_id TEXT,                     -- the outbox row meant to answer it, while replying
-    synced_at TEXT
+    synced_at TEXT,
+    about TEXT                         -- the offer (thread id) the message quotes, when it quotes one
 );
 CREATE TABLE IF NOT EXISTS alerts (
     alert_id TEXT PRIMARY KEY,         -- written before the send: a retry never sends twice
@@ -185,8 +192,10 @@ class Store:
             self.db.execute("ALTER TABLE outbox ADD COLUMN label_numbers TEXT")  # a store from before B3
         if "reply_to" not in outbox:
             self.db.execute("ALTER TABLE outbox ADD COLUMN reply_to TEXT")  # a store from before 23 Oct
-        if "hold_for" not in {r["name"] for r in self.db.execute("PRAGMA table_info(chats)")}:
-            self.db.execute("ALTER TABLE chats ADD COLUMN hold_for TEXT")  # a store from before 23 Oct
+        if "quiet_seconds" not in {r["name"] for r in self.db.execute("PRAGMA table_info(chats)")}:
+            self.db.execute("ALTER TABLE chats ADD COLUMN quiet_seconds INTEGER")  # a store from before 26 Oct
+        if "about" not in {r["name"] for r in self.db.execute("PRAGMA table_info(asks)")}:
+            self.db.execute("ALTER TABLE asks ADD COLUMN about TEXT")  # a store from before 26 Oct
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(pushes)")}
         for column in ("lines", "label_numbers", "follow_up_category", "cost_inr REAL", "follow_up_cost_inr REAL", "delivery"):
             if column.split()[0] not in have:
@@ -252,10 +261,10 @@ class Store:
     # --- asks: questions from the other side -------------------------------------------------------------
 
     def add_ask(self, message_id: str, chat_id: str, kind: str, summary: str, created_at: str, status: str = "open",
-                action: str | None = None) -> None:
-        self.db.execute("INSERT OR IGNORE INTO asks (ask_id, message_id, chat_id, kind, summary, created_at, status, action) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (f"{message_id}:{kind}", message_id, chat_id, kind, summary, created_at, status, action))
+                action: str | None = None, about: str | None = None) -> None:
+        self.db.execute("INSERT OR IGNORE INTO asks (ask_id, message_id, chat_id, kind, summary, created_at, status, action, "
+                        "about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (f"{message_id}:{kind}", message_id, chat_id, kind, summary, created_at, status, action, about))
 
     def asks(self, chat_id: str | None, statuses: tuple[str, ...]) -> list[dict]:
         marks = ",".join("?" * len(statuses))
@@ -263,7 +272,7 @@ class Store:
         return [dict(r) for r in self.db.execute(sql + " ORDER BY created_at", (*statuses, *([chat_id] if chat_id else [])))]
 
     def update_ask(self, ask_id: str, **fields) -> None:
-        """Change an ask; it is written to the Needs Reply tab again."""
+        """Change an ask; it is written to the Trader Questions tab again."""
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE asks SET {sets}, synced_at = NULL WHERE ask_id = :id", {**fields, "id": ask_id})
 
@@ -279,7 +288,8 @@ class Store:
         person; records escalated. And the approved drafts a buyer left unchanged, which is how the gates widen."""
         q = lambda sql: self.db.execute(sql, (since, until)).fetchone()  # noqa: E731
         agent = q("SELECT COUNT(*) FROM outbox WHERE created_at >= ? AND created_at < ? AND mode = 'auto' "
-                  "AND status = 'sent' AND action != 'escalation_hold'")[0]
+                  "AND status = 'sent' AND action NOT IN ('escalation_hold', 'offer_hold', 'list_hold', 'acknowledge', "
+                  "'greeting')")[0]
         drafts = q("SELECT COUNT(*) FROM outbox WHERE created_at >= ? AND created_at < ? AND mode != 'auto' "
                    "AND status != 'cancelled'")[0]
         asks = q("SELECT COUNT(*) FROM asks WHERE created_at >= ? AND created_at < ? "
@@ -312,7 +322,7 @@ class Store:
         return row[0]
 
     def new_work(self) -> dict[str, list[str]]:
-        """What needs a person and no alert has named yet: escalated records, questions in Needs Reply, drafts waiting
+        """What needs a person and no alert has named yet: escalated records, questions in Trader Questions, drafts waiting
         for a buyer, Winning offers to confirm (a record superseded by a newer version isn't counted)."""
         def fresh(what: str, sql: str) -> list[str]:
             return [r[0] for r in self.db.execute(sql) if not self.db.execute(
@@ -324,6 +334,17 @@ class Store:
                 "drafts": fresh("drafts", "SELECT reply_id FROM outbox WHERE mode IN ('approve', 'suggest') "
                                           "AND status IN ('waiting', 'suggested', 'blocked')"),
                 "winning": fresh("winning", tab.format("Winning"))}
+
+    def approvals_waiting(self) -> list[str]:
+        """Drafts waiting for a buyer's approval that no alert has named yet (DEC-068)."""
+        return [r[0] for r in self.db.execute(
+            "SELECT reply_id FROM outbox WHERE mode = 'approve' AND status IN ('waiting', 'blocked') "
+            "AND reply_id NOT IN (SELECT key FROM alerted WHERE what = 'drafts')")]
+
+    def approval_drafts(self) -> list[str]:
+        """When each draft still waiting for a buyer's tick in Approve Replies was made."""
+        return [r[0] for r in self.db.execute(
+            "SELECT created_at FROM outbox WHERE mode = 'approve' AND status IN ('waiting', 'blocked', 'failed')")]
 
     def mark_alerted(self, keys: list[tuple[str, str]]) -> None:
         self.db.executemany("INSERT OR IGNORE INTO alerted (what, key) VALUES (?, ?)", keys)
@@ -395,15 +416,35 @@ class Store:
                         "(chat_id) DO UPDATE SET takeover_until = excluded.takeover_until, updated_at = excluded.updated_at",
                         (chat_id, until, _now()))
 
-    def set_hold_for(self, chat_id: str, message_id: str | None) -> None:
-        """A holding reply is due for this message (None: no longer)."""
-        self.db.execute("INSERT INTO chats (chat_id, hold_for, updated_at) VALUES (?, ?, ?) ON CONFLICT (chat_id) "
-                        "DO UPDATE SET hold_for = excluded.hold_for, updated_at = excluded.updated_at",
-                        (chat_id, message_id, _now()))
+    def set_quiet(self, chat_id: str, seconds: int) -> None:
+        """How long the trader must be quiet before the agent answers this chat, decided from their newest message."""
+        self.db.execute("INSERT INTO chats (chat_id, quiet_seconds, updated_at) VALUES (?, ?, ?) ON CONFLICT (chat_id) "
+                        "DO UPDATE SET quiet_seconds = excluded.quiet_seconds, updated_at = excluded.updated_at",
+                        (chat_id, seconds, _now()))
 
-    def holds_due(self) -> dict[str, str]:
-        """Chat → the trader message a holding reply is due for."""
-        return {r[0]: r[1] for r in self.db.execute("SELECT chat_id, hold_for FROM chats WHERE hold_for IS NOT NULL")}
+    def quiet_seconds(self, chat_id: str) -> int | None:
+        row = self.db.execute("SELECT quiet_seconds FROM chats WHERE chat_id = ?", (chat_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_hold(self, chat_id: str, kind: str, message_id: str) -> None:
+        """A holding reply of this kind is due, quoting this message (a later one of the same kind replaces it)."""
+        self.db.execute("INSERT INTO holds (chat_id, kind, message_id) VALUES (?, ?, ?) ON CONFLICT (chat_id, kind) "
+                        "DO UPDATE SET message_id = excluded.message_id", (chat_id, kind, message_id))
+
+    def clear_holds(self, chat_id: str | None) -> None:
+        """No holding reply due in this chat any more (None: in any chat)."""
+        if chat_id is None:
+            self.db.execute("DELETE FROM holds")
+        else:
+            self.db.execute("DELETE FROM holds WHERE chat_id = ?", (chat_id,))
+
+    def holds_due(self) -> dict[str, dict[str, str]]:
+        """Chat → kind → the trader message its holding reply quotes, in the order the messages came."""
+        out: dict[str, dict[str, str]] = {}
+        for r in self.db.execute("SELECT h.chat_id, h.kind, h.message_id FROM holds h LEFT JOIN messages m "
+                                 "ON m.message_id = h.message_id ORDER BY m.sent_at"):
+            out.setdefault(r[0], {})[r[1]] = r[2]
+        return out
 
     def last_inbound_at(self, chat_id: str) -> str | None:
         row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction = 'inbound'",
@@ -450,7 +491,7 @@ class Store:
         return [{**dict(r), "offer_ids": json.loads(r["offer_ids"])} for r in rows]
 
     def update_outgoing(self, reply_id: str, **fields) -> None:
-        """Change a reply's fields; it is written to the Pending Replies tab again."""
+        """Change a reply's fields; it is written to the Approve Replies tab again."""
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE outbox SET {sets}, synced_at = NULL WHERE reply_id = :reply_id",
                         {**fields, "reply_id": reply_id})

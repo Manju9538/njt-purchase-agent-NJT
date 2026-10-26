@@ -54,8 +54,9 @@ class LLMConfig(BaseModel):
 class ExtractionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    previous_messages_context: int = 8
+    previous_messages_context: int = 16  # DEC-060
     item_lines_per_call: int = 50  # more lines naming a processor than this: the message is read in parts (DEC-053)
+    parallel_reads: int = 4  # new messages read at once in a jobs pass, each on its own (DEC-059); 1: one by one
 
 
 class PricingExtrasConfig(BaseModel):
