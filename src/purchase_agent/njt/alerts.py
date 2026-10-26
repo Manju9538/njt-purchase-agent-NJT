@@ -1,6 +1,6 @@
 """WhatsApp alerts for NJT's buyers (DEC-049). The sheet stays the record; an alert only says that something needs a
 person, with the sheet's link: a digest at most every alerts.every_minutes when there is new work (escalations,
-traders' questions in Needs Reply, drafts waiting for a buyer, new Winning offers), and a summary of the day before,
+traders' questions in Trader Questions, drafts waiting for a buyer, new Winning offers), and a summary of the day before,
 once a day. Templates (business-initiated messages), counts only: never a price, a trader's name or a message.
 
 Who gets them, alerts.sender → alerts.recipients, one of:
@@ -60,8 +60,20 @@ class Alerts:
         """Each run: the digest when it's due and there's new work, the daily summary once its time has come."""
         if not self.a.get("enabled") or quiet(now, self.a.get("quiet_hours")):
             return
+        self._approvals(now, sheet_switch)
         self._digest(now, sheet_switch)
         self._summary(now, sheet_switch)
+
+    def _approvals(self, now: datetime, sheet_switch: bool) -> None:
+        """DEC-068 (Vishal, 26 Oct): a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
+        run it appears, not in the next digest; with the digest's template, counts only."""
+        if not self.a.get("approvals_at_once", True):
+            return
+        waiting = self.store.approvals_waiting()
+        if waiting and self._send("approval", self.a["templates"]["digest"],
+                                  [_plural(len(waiting), "reply to approve", "replies to approve"), self._link()],
+                                  now, sheet_switch):
+            self.store.mark_alerted([("drafts", key) for key in waiting])  # the digest doesn't name them again
 
     def _digest(self, now: datetime, sheet_switch: bool) -> None:
         last = self.store.last_alert("digest")

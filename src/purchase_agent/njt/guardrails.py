@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from purchase_agent.njt import plain
+
 PRICE_ACTIONS = {"counter_at_target"}  # the only templates that may carry a price
 _SHORTHAND = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|lakhs?|lacs?)\b")
 _RUPEES = re.compile(r"(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)")
@@ -106,13 +108,13 @@ def recipient_problems(phone: str, c: Context) -> list[str]:
     out = []
     number = _digits(phone)
     if number in c.staff:
-        out.append("never a message to an NJT staff number")
+        out.append("this is an NJT staff number: the agent never messages staff")
     if not (c.trader and _yes(c.trader.get("agent_enabled"))):
-        out.append("the agent isn't enabled for this trader (Traders tab)")
+        out.append("the agent isn't switched on for this trader in the Traders tab")
     elif c.pilot_only and not _yes(c.trader.get("pilot")):
-        out.append("not a pilot trader (channel.pilot_traders_only)")
+        out.append("this trader isn't ticked as a pilot trader in the Traders tab")
     if not c.live_sending and number not in c.allowed:
-        out.append("live sending is off and the number isn't in channel.allowed_test_recipients")
+        out.append("during testing the agent only messages the test numbers")
     return out
 
 
@@ -121,23 +123,23 @@ def problems(o: Outgoing, c: Context) -> list[str]:
     if not o.text.strip():
         out.append("empty message")
     if not (c.kill_env and c.kill_sheet):
-        out.append("kill switch: sending is off (AGENT_SENDING_ENABLED and the Control tab must both allow it)")
+        out.append("sending is switched off (the Control tab, or the agent's own setting)")
     out += recipient_problems(o.phone, c)
     if c.takeover_until and c.takeover_until > c.now:
-        out.append("a person is handling this chat (takeover)")
+        out.append("a buyer is handling this chat")
     if not o.template and (not c.last_inbound_at or c.now - c.last_inbound_at > timedelta(hours=c.window_hours)):
-        out.append("outside the 24-hour window: only templates may go")
+        out.append("the trader hasn't written in 24 hours, so WhatsApp allows only an approved template")
     if o.template and not (c.trader and _yes(c.trader.get("opted_in"))):
-        out.append("a template goes only to a trader who opted in (Traders tab)")
+        out.append("this trader hasn't agreed to get our messages (Traders tab)")
     if hits := _banned(o.text, c.banned):
-        out.append(f"commits NJT: {', '.join(hits)}")
+        out.append(f"it reads like NJT committing to something: {', '.join(hits)}")
     if o.action in WRITTEN_BY_LLM:  # DEC-046: no number of any kind in a reply the LLM wrote, nothing like a promise, short
         if any(ch.isdigit() for ch in o.text) or _NUMBER_WORDS.search(o.text):
-            out.append("a number in a reply the LLM wrote")
+            out.append("a number in a reply in the agent's own words")
         if hits := _banned(o.text, c.llm_banned):
             out.append(f"sounds like a promise: {', '.join(hits)}")
         if len(o.text) > LLM_REPLY_MAX_CHARS:
-            out.append(f"an LLM-written reply longer than {LLM_REPLY_MAX_CHARS} characters")
+            out.append(f"a reply in the agent's own words longer than {LLM_REPLY_MAX_CHARS} characters")
     return out + _price_problems(o, c)
 
 
@@ -155,11 +157,11 @@ def alert_problems(phone: str, recipients: list[str], c: AlertContext) -> list[s
     out = []
     number = _digits(phone)
     if not (c.kill_env and c.kill_sheet):
-        out.append("kill switch: sending is off (AGENT_SENDING_ENABLED and the Control tab must both allow it)")
+        out.append("sending is switched off (the Control tab, or the agent's own setting)")
     if number not in {_digits(r) for r in recipients}:
-        out.append("not in alerts.recipients")
+        out.append("not on the alert list")
     if not c.live_sending and number not in c.allowed:
-        out.append("live sending is off and the number isn't in channel.allowed_test_recipients")
+        out.append("during testing the agent only messages the test numbers")
     return out
 
 
@@ -169,28 +171,31 @@ def counter_gates(record: dict, counters_sent: int, trader: dict | None, s) -> l
     A flag stops it unless autonomy.auto_counter.allowed_flags names it, so a flag added later stops it too."""
     g = s.autonomy.get("auto_counter") or {}
     if not g.get("enabled"):
-        return ["automatic counters are off"]
+        return ["automatic counters are switched off"]
     out = []
     if not s.pricing.rules_confirmed:
-        out.append("pricing rules not confirmed (pricing.rules_confirmed)")
-    if record.get("attachment_kind") in ("pdf", "spreadsheet") or _yes((trader or {}).get("lot_seller")):
-        out.append("a lot: never a price (DEC-026)")
+        out.append("NJT's pricing rules aren't confirmed yet")
+    if record.get("attachment_kind") in ("pdf", "spreadsheet"):
+        out.append("it's from a stock list, which never gets a price from the agent")
+    if _yes((trader or {}).get("lot_seller")):
+        out.append("this trader is marked as a lot seller")
     if record.get("llm_confidence") != "high":
-        out.append(f"read with {record.get('llm_confidence') or 'unknown'} confidence")
+        out.append("the agent wasn't fully sure it read the offer right")
     flags = {f.strip() for f in (record.get("flags") or "").split(",") if f.strip()}
     if hits := sorted(flags - set(g.get("allowed_flags") or [])):
-        out.append(f"assumed, derived or unusual: {', '.join(hits)}")
+        out.append("something about the offer was assumed or unusual: "
+                   + plain.flags(", ".join(hits)))
     if (record.get("ratio") or 0) > g.get("max_ratio", 0):
-        out.append(f"their price is {record.get('ratio'):.2f}x target, above {g.get('max_ratio')}x")
+        out.append(f"their price is {record['ratio'] - 1:.0%} above our target")
     value = (record.get("their_price_inr") or 0) * (record.get("qty") or 0)
     if not record.get("qty"):
-        out.append("quantity not stated")
+        out.append("the quantity isn't stated")
     elif value > g.get("max_value_inr", 0):
-        out.append(f"worth {value:,.0f}, above {g.get('max_value_inr'):,}")
+        out.append(f"the deal is worth ₹{value:,.0f}, more than ₹{g.get('max_value_inr'):,} goes to a buyer")
     if counters_sent + 1 > g.get("max_round", 0):
-        out.append(f"counter {counters_sent + 1}: only the first {g.get('max_round')} go on their own")
+        out.append(f"it's counter {counters_sent + 1}; only the first {g.get('max_round')} go on their own")
     if not _yes((trader or {}).get(g.get("trader_column", "auto_counter"))):
-        out.append(f"trader not ticked {g.get('trader_column', 'auto_counter')} in the Traders tab")
+        out.append("this trader isn't ticked for automatic counters in the Traders tab")
     return out
 
 
@@ -199,18 +204,18 @@ def _price_problems(o: Outgoing, c: Context) -> list[str]:
         return []
     out = []
     if o.lot:
-        out.append("a price for a lot: never sent (DEC-026)")
+        out.append("a price for a lot: the agent never sends one")
     if o.action not in PRICE_ACTIONS:
-        out.append(f"a price in a {o.action} message: only a price template may carry one")
+        out.append(f"a price in a message of kind \"{plain.action(o.action).lower()}\": only a counter may carry one")
     if c.confirmation.lower() not in o.text.lower():
         out.append(f"a price without '{c.confirmation}'")
     if not o.walk_aways:
-        return out + ["a price with no walk-away to check it against"]
+        return out + ["a price with no highest price of ours to check it against"]
     lowest = min(o.walk_aways.values())
     for line in o.text.splitlines():
         named = [w for name, w in o.walk_aways.items() if name.lower() in line.lower()]
         cap = named[0] if len(named) == 1 else lowest  # several items or none on the line: the strictest
         if any(p > cap + 0.5 for p in prices(line, c.label_numbers)):
-            out.append("a price above the walk-away")
+            out.append("a price above the most we can pay")
             break
     return out

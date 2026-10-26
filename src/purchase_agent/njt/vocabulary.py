@@ -285,28 +285,37 @@ def roce_storage_key(label: str) -> tuple | None:
 
 # Written around a model, not part of it: labels, form factors (D9: NJT doesn't track them), "touch", the brand
 _MODEL_NOISE = {"mtm", "workstation", "laptop", "notebook", "touch", "model", "sff", "usff", "mt", "tiny", "micro",
-                "tower", "dell", "hp", "lenovo", "apple", "asus", "acer"}
-_MODEL_YEAR = re.compile(r"[(\[]\s*20[0-3]\d\s*[)\]]")  # "MacBook Pro 2141 (2019)"
+                "tower", "dell", "hp", "lenovo", "apple", "asus", "acer",
+                "retina", "4k", "5k"}  # display words are specs (guide rule 1): "iMac Retina 5K" is the iMac
+# a year, bracketed or not: "MacBook Pro 2141 (2019)", "iMac 5K, 2019" (holdout v2, 24 Oct)
+_MODEL_YEAR = re.compile(r"[(\[]\s*20[0-3]\d\s*[)\]]|(?<![\w.])(?:200[89]|201\d|202[0-6])(?![\w.])")
 _SPLIT_SERIES = re.compile(r"\b(pro|elite|think|idea)[\s-]+(book|pad|centre)\b")  # "PRO-BOOK 440 G8"
 
 
 def _part_number(word: str) -> bool:
-    """A maker's part number ("D560860WIN9BE", "83LK009VIN", "6X4B2PA"): 7+ characters, 3+ digits, 2+ letters."""
-    return len(word) >= 7 and sum(c.isdigit() for c in word) >= 3 and sum(c.isalpha() for c in word) >= 2
+    """A maker's product or part number ("D560860WIN9BE", "83LK009VIN", "6X4B2PA", HP's "BK2F0PT"): 7+ letters and
+    digits, at least 2 of each, interleaved, so a model written as one word ("Vivobook15", "X1Carbon") isn't one."""
+    w = re.sub(r"[^a-z0-9]", "", word.lower())
+    switches = sum(a.isdigit() != b.isdigit() for a, b in zip(w, w[1:]))
+    return len(w) >= 7 and sum(c.isdigit() for c in w) >= 2 and sum(c.isalpha() for c in w) >= 2 and switches >= 2
 
 
 def model_key(model: str | None) -> str | None:
-    """"ELITEBOOK 840 G5", "Elitebook840G5", "840G5" and "840 g5" alike; brackets, dashes, "°", "|", ":", a
-    bracketed year, words like "MTM" or "SFF", and a part number after the model don't count (DEC-051), so
-    "Inspiron 3511 D560860WIN9BE" is "Inspiron 3511" while "T14 Gen 2" stays apart from "T14"."""
+    """"ELITEBOOK 840 G5", "Elitebook840G5", "840G5" and "840 g5" alike; brackets, dashes, "°", "|", ":", commas, a
+    year, words like "MTM", "SFF" or "Retina", a word written twice, and a part number before or after the model don't
+    count (DEC-051), so "Inspiron 3511 D560860WIN9BE" and "82K2022YIN Gaming 3" are "Inspiron 3511" and "Gaming 3",
+    while "T14 Gen 2" stays apart from "T14"."""
     if not model:
         return None
-    s = re.sub(r"[()\[\]{}_–—°|:]", " ", _MODEL_YEAR.sub(" ", clean(model))).replace("thinkcenter", "thinkcentre")
+    s = re.sub(r"[()\[\]{}_–—°|:,]", " ", _MODEL_YEAR.sub(" ", clean(model))).replace("thinkcenter", "thinkcentre")
     s = _SPLIT_SERIES.sub(r"\1\2", s)
     words = [_SERIES_PREFIX.sub("", w) for w in re.split(r"[\s-]+", s)
              if w and w not in _SERIES_WORDS | _MODEL_NOISE]
+    words = [w for n, w in enumerate(words) if not n or w != words[n - 1]]  # "G15 5530 5530"
     while len(words) > 1 and _part_number(words[-1]):
         words.pop()
+    while len(words) > 1 and _part_number(words[0]):
+        words.pop(0)
     return "".join(words) or None
 
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from purchase_agent.njt import plain
+
 OFFERS_LOG, WINNING, LOST, ESCALATIONS = "Offers Log", "Winning", "Lost", "Escalations"
 DOCUMENTS = {"pdf", "spreadsheet"}  # stock lists: one the agent didn't read (switched off, file missing) goes to a buyer
 VALIDATION = {"llm_low_confidence", "price_out_of_range"}  # rule 3: flags that send an item to a human
@@ -99,7 +101,7 @@ TABS = (
 )
 
 # Tabs the conversation layer keeps (spec §14), besides the records' tabs above
-PENDING_REPLIES = Tab("Pending Replies", ("reply_id", "created", "trader_phone", "action", "mode", "draft_text",
+PENDING_REPLIES = Tab("Approve Replies", ("reply_id", "created", "trader_phone", "action", "mode", "draft_text",
                                           "status", "detail", "offers"), ("approve", "edited_text"))
 CONTROL = Tab("Control", ("control", "last_job_run", "pipeline_version", "sources_warning"), ("sending_enabled",))
 # DEC-046's 80/20: messages that went out on their own vs work for a person, over the last 7 days
@@ -107,10 +109,39 @@ AUTONOMY = Tab("Autonomy", ("window", "agent_share", "by_the_agent", "for_a_pers
                             "counters_approved_unchanged", "updated", "llm_replies_approved",
                             "llm_replies_approved_unchanged"))  # new columns go last (sheets extend)
 # DEC-046: what traders asked that only a person can answer (and what the agent did about each question)
-NEEDS_REPLY = Tab("Needs Reply", ("ask_id", "date", "trader", "trader_phone", "asked", "summary", "status",
-                                  "agent_did"), ("handled", "notes"))
+NEEDS_REPLY = Tab("Trader Questions", ("ask_id", "date", "trader", "trader_phone", "asked", "summary", "status",
+                                       "agent_did"), ("handled", "notes"))
+RENAMED = {"Pending Replies": PENDING_REPLIES.name, "Needs Reply": NEEDS_REPLY.name}  # 26 Oct: names buyers can tell apart
+# 26 Oct: the note on each tab's first row, above its header (outputs.header_row), saying what the tab is for
+NOTES = {
+    OFFERS_LOG: "Every offer the agent has read, one row per offer, updated as the conversation moves. Status says who "
+                "has the offer now and what it is waiting for. Config: what NJT's quotation template priced (type, "
+                "processor, RAM, storage, screen, touch, working, graphics card), then the Grade A answers as the "
+                "trader wrote them. Read only.",
+    WINNING: "Offers at or within 5% of NJT's target, waiting for NJT to confirm. Set status to bought or dropped, and "
+             "fill in the buyer and notes.",
+    LOST: "Offers that ended without a deal: the trader declined, didn't reply, or wanted more than we offered. Read only.",
+    ESCALATIONS: "Offers and messages a person must handle, with the reason and a suggested next step. Assign a buyer; "
+                 "tick resolved when it's done.",
+    "Approve Replies": "Messages the agent wrote that need a buyer's OK before they go: tick approve (edit the text first "
+                       "if you like). A suggestion is for you to send yourself from the WhatsApp Business app.",
+    "Trader Questions": "Questions from traders that only a person can answer. The agent has told the trader you'll get "
+                        "back; reply from the WhatsApp Business app, then tick handled.",
+    "Traders": "NJT's traders. The agent messages only traders ticked opted_in, pilot and agent_enabled. auto_counter: "
+               "counters may go without approval; lot_seller: every counter waits for approval; language: english or "
+               "hinglish (blank follows the trader).",
+    "Pushes": "Requirement messages sent to traders, the one follow-up, and their delivery and replies. Read only.",
+    "Autonomy": "How much the agent handled on its own versus work for a person, today and over 7 days (aim: 80/20). "
+                "Read only.",
+    "PO Tracking": "Each To Purchase row: PO due 5 days after Date Added, goods due 10 days after; on time, late or "
+                   "overdue. Read only.",
+    "Control": "The agent's switch. Untick sending_enabled to stop every message at once; last_job_run shows the agent "
+               "is running (updated at least every 5 minutes).",
+}
 TRADERS = ("name", "phone", "opted_in", "opted_in_at", "pilot", "agent_enabled", "lot_seller", "notes",
-           "auto_counter")  # people keep it; auto_counter: this trader's counters may go on their own (DEC-046)
+           "auto_counter", "language")  # people keep it; auto_counter: this trader's counters may go on their own
+# (DEC-046); language: english or hinglish fixes the replies' language for this trader, blank follows them (DEC-056)
+TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter")
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
 
@@ -121,11 +152,13 @@ _NEXT_STEP = {
     "price_out_of_range": "Check the price: it is outside the plausible range",
     "impossible_config": "CPU and RAM don't go together: confirm with the trader",
     "ask_njt": "Not in the pricing sheet: price it by hand",
-    "grade_b": "Grade B is not priced: a buyer decides (DEC-023)",
+    "grade_b": "Grade B is not priced: a buyer decides",
     "large_lot": "Large lot: a buyer handles it (priced for reference)",
     "unclear_after_ask": "The trader didn't answer the agent's question: follow up yourself",
+    "needs_negotiation": "Negotiate with the trader yourself: their prices, our target and the most we can pay are "
+                         "in the reason",
     "link_ambiguous": "An answer or revision fits more than one open offer: say which",
-    "document_lot_price": "One price for the whole list: compare it with the rows' targets by hand (DEC-026)",
+    "document_lot_price": "One price for the whole list: compare it with the rows' targets by hand",
     "pdf_no_items": "No offer rows were read from the PDF: open it",
     "spreadsheet_no_items": "No offer rows were read from the spreadsheet: open it",
     "document_too_large": "Too long to read automatically: open the file",
@@ -134,14 +167,26 @@ _NEXT_STEP = {
 
 
 def _lifecycle(r: dict) -> str:
-    """The offer status of spec §6.4: the conversation layer's when it has one, else as far as an offline run gets."""
+    """The offer status of spec §6.4, in words: as far as an offline run gets (the live run writes its stage)."""
     if r.get("offer_status"):
-        return r["offer_status"]
+        return plain.status(r["offer_status"])
     if r["tab"] == WINNING:
-        return "winning_pending_confirmation"
+        return plain.status("winning_pending_confirmation")
     if r["tab"] == ESCALATIONS:
-        return "escalated"
-    return "priced" if r["outcome"] == "above_band" else "new"
+        return plain.status("escalated")
+    return plain.status("priced" if r["outcome"] == "above_band" else "new")
+
+
+def _config(r: dict) -> str:
+    """The template's inputs, then the Grade A answers (DEC-072: no columns of their own): what each means (DEC-073),
+    or the trader's words, quoted, when no meaning was read."""
+    checks = []
+    for (key, (name, words)), raw in zip(plain.CHECKS.items(), ("paint", "display", "battery")):
+        if meaning := words.get(r.get(key) or ""):
+            checks.append(f"{name}: {meaning}")
+        elif r.get(raw):
+            checks.append(f'{name}: "{r[raw]}"')
+    return " | ".join(filter(None, [r.get("sheet_labels") or "", *checks]))
 
 
 def _row(r: dict) -> dict:
@@ -153,21 +198,21 @@ def _row(r: dict) -> dict:
     return {
         "offer_id": r.get("thread_id") or r["record_id"], "received_at": when, "date": when[:10], "trader": r.get("sender") or r["chat"],
         "trader_phone": r.get("sender_phone"), "source": r.get("attachment_kind") or "text", "item": r["item"],
-        "summary": r["item"] or r.get("attachment_kind") or "", "config": r["sheet_labels"],
-        "condition": r["condition"], "gst_terms": r["gst_terms"], "qty": r["qty"],
+        "summary": r["item"] or r.get("attachment_kind") or "", "config": _config(r),
+        "condition": plain.condition(r["condition"]), "gst_terms": plain.gst(r["gst_terms"]), "qty": r["qty"],
         "their_price": r["their_price_inr"], "target_price": r["target_inr"], "our_target": r["target_inr"],
         "their_last_price": r["their_price_inr"], "our_last_counter": r.get("last_counter_inr"),
-        "target": r["target_inr"], "reason_lost": r.get("lost_reason") or "",
+        "target": r["target_inr"], "reason_lost": plain.lost(r.get("lost_reason")),
         "target_grade_a": r.get("target_grade_a_inr"), "target_as_is": r.get("target_as_is_inr"),
         "our_counter": r.get("last_counter_inr"),
         "ratio": round(r["ratio"], 3) if r["ratio"] is not None else None,
         "requirement_ref": r.get("requirement_ref") or "",
-        "outcome": r["outcome"], "status": _lifecycle(r),
-        "missing": r["missing"], "flags": r["flags"], "media_link": r["media_ref"],
+        "outcome": plain.outcome(r["outcome"]), "status": r.get("stage") or _lifecycle(r),
+        "missing": plain.fields(r["missing"]), "flags": plain.flags(r["flags"]), "media_link": r["media_ref"],
         "message_ref": (f"{r['chat']} line {r['line_no']}" if r["line_no"] else r["message_id"])
                        + (f", page {r['page']}" if r.get("page") else "") + (f", sheet {r['sheet']}" if r.get("sheet") else "")
                        + (f", row {r['row']}" if r.get("row") else ""),
-        "reason": f"{label}: {r['reason']}" if r["reason"] else label,
+        "reason": f"{plain.outcome(label)}: {plain.clean(r['reason'])}" if r["reason"] else plain.outcome(label),
         "suggested_next_step": _NEXT_STEP.get(label, ""),
     }
 
@@ -177,6 +222,8 @@ def route(records: list[dict]) -> dict[str, list[dict]]:
     tabs: dict[str, list[dict]] = {t.name: [] for t in TABS}
     for r in records:
         row = _row(r)
+        if r["outcome"] == "not_an_offer" and not r.get("attachment_kind"):
+            continue  # a greeting, thanks or a deleted message: in the database, not the sheet (DEC-065)
         tabs[OFFERS_LOG].append(row)
         if r["tab"] != OFFERS_LOG:
             tabs[r["tab"]].append({**row, "status": "pending NJT confirmation"} if r["tab"] == WINNING else row)

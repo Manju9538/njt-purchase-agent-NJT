@@ -61,6 +61,8 @@ QUESTIONS = {
     "storage_type": {"en": ["SSD or HDD?"], "hi": ["SSD hai ya HDD?"]},
     "condition": {"en": ["Grade A or as-is?"], "hi": ["Grade A hai ya as-is?"]},
     "working": {"en": ["All pieces working?"], "hi": ["Saare pieces working hain?"]},
+    "condition+working": {"en": ["Grade A or as-is? And are all pieces working?"],  # DEC-064
+                          "hi": ["Grade A hai ya as-is? Aur saare pieces working hain?"]},
     "screen_in": {"en": ["What screen size?"], "hi": ["Screen size kya hai?"]},
     "touch": {"en": ["Touch or non-touch?"], "hi": ["Touch hai ya non-touch?"]},
     "screen_in+touch": {"en": ["Screen size? And touch or non-touch?"], "hi": ["Screen size kya hai? Touch hai ya non-touch?"]},
@@ -74,7 +76,7 @@ QUESTIONS = {
 PRICE_MRP = {"en": ["That's the MRP. What's your rate?"], "hi": ["Ye MRP hai. Aapka rate kya hai?"]}
 PRICE_HIDDEN = {"en": ["The price isn't clear. What's your rate?"], "hi": ["Rate clear nahi hai. Kitna hai?"]}
 TWO_DRIVES = {"en": ["Which drive is the SSD and which the HDD?"], "hi": ["Kaunsi drive SSD hai aur kaunsi HDD?"]}
-CHECKS = {  # DEC-027: asked of Grade A offers, one per message, last
+CHECKS = {  # DEC-027: asked of Grade A offers right after the grade (DEC-064), one per message (DEC-069)
     "paint": {"en": ["Any paint or body scratches?"], "hi": ["Body pe paint ya scratches hain?"]},
     "display": {"en": ["Any scratches or marks on the screen?"], "hi": ["Screen pe koi scratch ya mark hai?"]},
     "battery": {"en": ["Battery backup 2 hours or more (health 75%+)?"], "hi": ["Battery backup 2 hours ya zyada hai (health 75%+)?"]},
@@ -87,6 +89,7 @@ CONDITIONS = {"grade_a": "Grade A", "as_is": "As Is"}  # in the item's name: a G
 COUNTER_ONE = {"en": ["Our rate for this is {price}, {confirmation}.", "We can offer {price} for this, {confirmation}."],
                "hi": ["Is pe humara rate {price} hai, {confirmation}."]}
 COUNTER_AGAIN = {"en": ["Our rate stays at {price}, {confirmation}."], "hi": ["Humara rate {price} hi hai, {confirmation}."]}
+SAME_RATE = {"en": "{now} (same as {before})", "hi": "{now} ({before} ke barabar)"}  # the rate in the trader's new GST terms
 COUNTER_MANY = {"en": ["Our rates, {confirmation}:"], "hi": ["Humare rates, {confirmation}:"]}
 BEST_PRICE = {"en": ["What's your best price?", "What's the best you can do?"],  # DEC-046: never a price
               "hi": ["Aapka best rate kya hai?", "Best rate kya hoga?"]}
@@ -95,6 +98,23 @@ ESCALATION_HOLD = {"en": ["Sure sir, will check and get back to you.", "Let me c
                    "hi": ["Ji, check karke batate hain.", "Ji, team se check karke batate hain."]}
 OFFER_HOLD = {"en": ["Noted sir, will check and get back to you."], "hi": ["Note kar liya ji, check karke batate hain."]}
 LIST_HOLD = {"en": ["Got the list, thanks sir. Will check and get back to you."], "hi": ["List mil gayi ji, check karke batate hain."]}
+DAY_GREETING = {"morning": "Good morning", "afternoon": "Good afternoon", "evening": "Good evening",
+                "other": "Hello"}  # DEC-067: how the agent's first message of the day, or after a long pause, opens
+ADDRESS = {"en": "sir", "hi": "ji"}
+GREETED = re.compile(r"^(good (morning|afternoon|evening)|hello)\b", re.IGNORECASE)  # a message opening with one
+
+
+def day_greeting(lang: str, part: str) -> str:
+    """DEC-067, DEC-069: the agent's greeting, a message of its own: "Good morning sir!", "Hello ji!"."""
+    return f"{DAY_GREETING[part]} {ADDRESS.get(lang, 'sir')}!"
+
+
+GREETING = re.compile(  # DEC-065: a message that is only a greeting ("hi sir", "good morning ji", "namaste 🙏")
+    r"^\W*(hi+|hel+o+|hey+|hlo|good\s*(morning|afternoon|evening|day)|gm|namaste|namaskar|ram\s*ram|jai\s*shri\s*ram"
+    r"|salaa?m|assalam\w*(\s*alaikum)?)(\s+(sir|ji|bhai|bhaiya|team|njt|dear|all))*\W*$", re.IGNORECASE)
+GREETING_REPLY = {"en": ["Hello sir, please share your stock and rates."],
+                  "hi": ["Namaste ji, apna stock aur rate bhej dijiye."]}
+HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello mid-conversation
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}
 DECLINED = {"en": ["No problem sir, do share if anything else comes up."], "hi": ["Koi baat nahi ji, aur kuch ho to bhejiye."]}
 ACKNOWLEDGE = "Thanks, we have noted your offer and will get back to you."  # off, not built
@@ -118,7 +138,8 @@ def about(text: str, records: list[dict], lang: str) -> str:
     labels = list(dict.fromkeys(label(r) for r in records))
     if len(labels) <= 1:
         return text
-    if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet") for r in records):
+    if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet")
+                                        or "text_stock_list" in (r.get("flags") or "") for r in records):  # DEC-061
         return f"{text}\n{YOUR_LIST.get(lang, YOUR_LIST['en'])}"
     return text + "".join(f"\n- {name}" for name in labels)
 
@@ -146,6 +167,21 @@ def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:
     return about(pick(BEST_PRICE, lang, seed), records, lang)
 
 
+# Which offer a new price is for. Never the price itself: the question quotes their message. One earlier offer
+# that ended a while ago (DEC-071), or several open ones it could be (DEC-073)
+WHICH_OFFER = {"en": ["Is this for the {item} you sent earlier, or a new offer?"],
+               "hi": ["Ye pehle wale {item} ke liye hai, ya naya offer hai?"]}
+WHICH_OF = {"en": ["Is this for the {items}?"], "hi": ["Ye {items} ke liye hai?"]}
+WHICH_JOIN = {"en": (", the ", " or the "), "hi": (", ", " ya ")}
+
+
+def which_offer(offers: list[dict], lang: str = "en", seed: int = 0) -> str:
+    if len(offers) == 1:
+        return pick(WHICH_OFFER, lang, seed).format(item=label(offers[0]))
+    names, (comma, last) = [label(o) for o in offers], WHICH_JOIN.get(lang, WHICH_JOIN["en"])
+    return pick(WHICH_OF, lang, seed).format(items=comma.join(names[:-1]) + last + names[-1])
+
+
 def shorthand(price: float) -> str:
     """Trade shorthand: 17500 → 17.5k, 18000 → 18k, 9850 → 9,850."""
     p = int(price)
@@ -165,27 +201,30 @@ def counter_prices(record: dict, gst_divisors: dict[str, float], opening_factor:
     return counter, walk_away
 
 
-def counter(lines: list[tuple[dict, float]], confirmation: str, lang: str = "en", seed: int = 0,
-            again: bool = False) -> str:
+def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int = 0, again: bool = False) -> str:
     """NJT's price: one item in a sentence (the message quotes the trader's offer), several one line each, named.
+    Each line is (record, price) or (record, price, was): was is our earlier counter (price, GST terms) when the
+    trader has since changed their GST terms, so the repeat says it is the same rate (26 Oct).
     again: our earlier counter stands (every counter is at target, so the price is the same)."""
     words = GST_WORDS.get(lang, GST_WORDS["en"])
 
-    def price(record: dict, value: float) -> str:
-        return f"{shorthand(value)}/pc{words.get(record.get('gst_terms') or '', '')}"
+    def price(record: dict, value: float, was: tuple | None = None) -> str:
+        now = f"{shorthand(value)}/pc{words.get(record.get('gst_terms') or '', '')}"
+        if not was or was[1] == (record.get("gst_terms") or "unknown"):
+            return now
+        before = f"{shorthand(was[0])}/pc{words.get(was[1] or '', '')}"
+        return SAME_RATE.get(lang, SAME_RATE["en"]).format(now=now, before=before)
     if len(lines) == 1:
-        record, value = lines[0]
-        return pick(COUNTER_AGAIN if again else COUNTER_ONE, lang, seed).format(price=price(record, value),
+        return pick(COUNTER_AGAIN if again else COUNTER_ONE, lang, seed).format(price=price(*lines[0]),
                                                                                confirmation=confirmation)
-    body = "\n".join(f"{label(r)}: {price(r, v)}" for r, v in lines)
+    body = "\n".join(f"{label(line[0])}: {price(*line)}" for line in lines)
     return pick(COUNTER_MANY, lang, seed).format(confirmation=confirmation) + "\n" + body
 
 
 # --- pushes (B3, spec §12): the templates' wording lives in Meta (docs/WHATSAPP_TEMPLATES.md); these previews are
 # what the outbox and the Pushes tab record. The free-text replies below are sent inside the 24-hour window.
-PUSH_PREVIEW = ("Hi {name}, NewJaisa is buying: {summary}. Please reply with model, config, condition "
-                "(Grade A or As Is), quantity and your price.")
-FOLLOW_UP_PREVIEW = "Hi {name}, checking again on our requirement: {summary}. Do you have stock? Reply with price and quantity."
+PUSH_PREVIEW = "Hi {name}, we're buying: {summary}. Send model, config, condition (Grade A or as-is), qty and your rate."
+FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
 REQUIREMENT_LIST = {"en": "We're buying these right now:\n{lines}\nSend model, config, condition (Grade A or as-is), qty and your rate.",
                     "hi": "Abhi humein ye chahiye:\n{lines}\nModel, config, condition (Grade A ya as-is), qty aur rate bhejiye."}
 OPT_OUT = {"en": "Ok, no more requirement messages from us. You can still send offers here anytime.",

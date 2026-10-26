@@ -256,11 +256,7 @@ class Pushes:
         if words in {_words(w) for w in self.p["stop_words"]}:
             self._stop(m, now)
             return records
-        window = timedelta(hours=self.s.conversation["window_hours"])
-        push = next((p for p in reversed(self.store.pushes("chat_id = ? AND status IN ('sent', 'unconfirmed')", (m.chat_id,)))
-                     if (p["sent_at"] or p["created_at"]) <= m.sent_at.isoformat()
-                     and m.sent_at - datetime.fromisoformat(max(p["sent_at"] or p["created_at"], p["follow_up_at"] or "")) <= window),
-                    None)
+        push = self.push_for(m)
         listed = words in {_words(w) for w in self.p.get("list_words") or []}  # "LIST": always
         in_words = any(a.get("kind") in LIST_ASKS for r in records for a in r.get("asks") or [])  # "koi requirement?" (DEC-046)
         asked = demand is not None and (listed or in_words and not self._list_sent_lately(m.chat_id, now))
@@ -277,6 +273,19 @@ class Pushes:
         if demand and (asked or (first and push["more"])) and not push["list_sent_at"] or asked:
             if self._full_list(m.chat_id, demand, now):
                 self.store.update_push(push["push_id"], list_sent_at=now.isoformat())
+        return self.matched(push, records, demand)
+
+    def push_for(self, m: Message) -> dict | None:
+        """The push this message answers: the chat's latest, sent before it, within the window after it (or its
+        follow-up). Reads only."""
+        window = timedelta(hours=self.s.conversation["window_hours"])
+        return next((p for p in reversed(self.store.pushes("chat_id = ? AND status IN ('sent', 'unconfirmed')", (m.chat_id,)))
+                     if (p["sent_at"] or p["created_at"]) <= m.sent_at.isoformat()
+                     and m.sent_at - datetime.fromisoformat(max(p["sent_at"] or p["created_at"], p["follow_up_at"] or "")) <= window),
+                    None)
+
+    def matched(self, push: dict, records: list[dict], demand: Demand | None) -> list[dict]:
+        """The records' offer items marked with the push, and matched to the pushed requirements first. Reads only."""
         rows = {r.req_id: requirement_line(r) for r in demand.active} if demand else {}
         out = []
         for r in records:
