@@ -1,0 +1,129 @@
+"""Run the agent on one machine (DEC-057): the webhook and the jobs, in one process.
+
+    uv run python -m purchase_agent.serve [--no-sheet] [--log data/logs/serve.log]
+
+The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; a tunnel (Tailscale
+Funnel, or Cloudflare's quick tunnel for a test) gives Infobip the public HTTPS address. The jobs run one pass at a
+time, exactly as `jobs --once`: at once when the webhook keeps a trader's or a buyer's message (the message is read
+while its quiet window runs), again just after that window ends (the reply goes then), and every
+serve.jobs_every_seconds regardless (the sheet's approvals and kill switch) (DEC-059). While a draft made within the
+last serve.approval_watch_minutes waits for a buyer's approval, every serve.approval_poll_seconds instead, so a tick
+goes out within seconds (DEC-070). A pass that fails is logged and the next one runs as usual. Once a day
+the live database is copied into serve.backup_dir with SQLite's own backup, which is
+safe while the database is in use, keeping serve.backup_keep_days copies. Ctrl+C stops both. Prints counts, never
+message text (Hard rule 5).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sqlite3
+import sys
+import threading
+import time
+from datetime import date, datetime
+from pathlib import Path
+
+import uvicorn
+
+from purchase_agent import jobs
+from purchase_agent.config import ROOT, Settings, get_settings
+from purchase_agent.webhook.app import ARRIVALS, app
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def backup(db: Path, folder: Path, keep_days: int, today: date) -> Path | None:
+    """Today's copy of the database, unless it exists already; older copies beyond keep_days are removed."""
+    target = folder / f"{db.stem}-{today:%Y%m%d}.db"
+    if target.exists() or not db.exists():
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    src, dst = sqlite3.connect(db), sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        dst.close()
+    for old in sorted(folder.glob(f"{db.stem}-*.db"))[:-keep_days]:
+        old.unlink()
+    return target
+
+
+MIN_GAP = 1.0  # seconds between two passes' starts (DEC-070: was 5; only messages wake a pass now, not reports)
+
+
+def next_pass(started: float, every: float, dues: list[float]) -> float:
+    """When the next pass starts: the timer's turn, or sooner when a trader's quiet window ends."""
+    return min([started + every, *dues])
+
+
+def _every(s: Settings) -> float:
+    """The timer: shorter while a draft waits for a buyer's approval (DEC-070)."""
+    c, until = s.serve, jobs.WATCH["approvals_until"]
+    if until and datetime.now(until.tzinfo) < until:
+        return min(c.get("approval_poll_seconds", 3), c.get("jobs_every_seconds", 30))
+    return c.get("jobs_every_seconds", 30)
+
+
+def _jobs(s: Settings, no_sheet: bool, stop: threading.Event) -> None:
+    c = s.serve
+    quiets = {s.conversation["quiet_window_seconds"], s.conversation.get("quiet_short_seconds", 0),
+              s.conversation.get("quiet_partial_seconds", 0)}  # DEC-066, DEC-068: any of them may end
+    db, folder = ROOT / s.channel["webhook_db"], ROOT / c.get("backup_dir", "data/backups")
+    dues: list[float] = []  # when quiet windows end (monotonic): a pass then sends what waited for them
+    try:
+        print(f"{_now()} {jobs.warm_up(s)}", flush=True)
+    except Exception as e:  # the first pass loads them instead
+        print(f"{_now()} warm-up failed: {type(e).__name__}; the first message loads them", flush=True)
+    started = time.monotonic() - MIN_GAP
+    while not stop.is_set():
+        stop.wait(max(0.0, started + MIN_GAP - time.monotonic()))
+        started = time.monotonic()
+        dues = [d for d in dues if d > started] + [t + q + 1 for t in ARRIVALS.take() for q in quiets if q]
+        try:
+            print(f"{_now()} {jobs.run_once(s, no_sheet)}", flush=True)
+        except SystemExit as e:  # the jobs refused to run (a setting is missing): tried again next pass
+            print(f"{_now()} jobs stopped: {e}", flush=True)
+        except Exception as e:  # never the message: an error's text can quote one
+            print(f"{_now()} jobs failed: {type(e).__name__}; the next pass runs as usual", flush=True)
+        try:
+            if made := backup(db, folder, c.get("backup_keep_days", 14), date.today()):
+                print(f"{_now()} backup: {made.relative_to(ROOT)}", flush=True)
+        except Exception as e:
+            print(f"{_now()} backup failed: {type(e).__name__}", flush=True)
+        if not stop.is_set():  # a new body (or stopping) wakes it early
+            ARRIVALS.event.wait(max(0.5, next_pass(started, _every(s), dues) - time.monotonic()))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="The webhook and the jobs every minute, in one process (DEC-057).")
+    ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
+    ap.add_argument("--log", type=Path, help="append everything printed to this file (a scheduled task has no console)")
+    args = ap.parse_args()
+    if args.log:
+        args.log.parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(args.log, "a", encoding="utf-8", buffering=1)
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+    s = get_settings()
+    c = s.serve
+    print(f"{_now()} serving: provider {s.channel['provider']}, webhook on {c.get('host', '127.0.0.1')}:{c.get('port', 8000)}, "
+          f"jobs on each new message and every {c.get('jobs_every_seconds', 30)} s"
+          f"{', no sheet: nothing is sent' if args.no_sheet else ''}", flush=True)
+    stop = threading.Event()
+    worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
+    worker.start()
+    try:
+        uvicorn.run(app, host=c.get("host", "127.0.0.1"), port=c.get("port", 8000), log_level="warning")
+    finally:
+        stop.set()
+        ARRIVALS.event.set()  # out of its wait
+        worker.join(timeout=120)  # a pass in progress finishes first
+        print(f"{_now()} stopped", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -8,31 +8,97 @@ HTTP Basic authentication: user "infobip", password WEBHOOK_SECRET from .env. In
 Basic, HMAC or OAuth 2.0 per notification profile (docs: subscriptions/manage/authentication-settings); Basic
 keeps the secret out of URLs and access logs. Without WEBHOOK_SECRET every call is refused. Every body is kept,
 even one that isn't JSON: the job gives it a record (coverage). A redelivered body is kept once. /health is for
-the server's monitoring (DEC-040).
+the server's monitoring (DEC-040). Each new trader or buyer message wakes purchase_agent.serve's jobs at once
+(ARRIVALS, DEC-059); delivery and seen reports wait for the jobs' timer (DEC-070).
+
+Each body is kept on a worker thread, not the server's own, so a slow write never holds up the next request, and
+is answered only once it is kept: a body Infobip was told we have is never lost. The log gets a line for each
+message, and for any body kept slowly, one that came more than LATE_SECONDS after Infobip had it (a retry after a
+first try that failed: Infobip tries again 1, 3, 8, 18 ... minutes later), a refused call and one not kept; never
+the body (DEC-070, Hard rule 5).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import json
+import threading
+import time
+from datetime import datetime
 from functools import lru_cache
 from hmac import compare_digest
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from purchase_agent.config import ROOT, get_secrets, get_settings
 from purchase_agent.core.channel.base import KINDS
+from purchase_agent.core.channel.infobip import event_time
 from purchase_agent.core.store import Store
 
 PROVIDERS = ("infobip",)
 USER = b"infobip"
+WAKE = ("inbound", "echo")  # a trader's or a buyer's message: the jobs run at once (DEC-070)
+LATE_SECONDS = 20  # a body this long after Infobip had it is logged
 
 app = FastAPI(title="purchase agent webhook", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class Arrivals:
+    """When new bodies were kept (monotonic seconds): purchase_agent.serve runs a pass at once, and another when the
+    trader's quiet window ends, instead of waiting for its timer (DEC-059)."""
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self._times: list[float] = []
+        self._lock = threading.Lock()
+
+    def note(self) -> None:
+        with self._lock:
+            self._times.append(time.monotonic())
+        self.event.set()
+
+    def take(self) -> list[float]:
+        """The arrival times since the last take."""
+        with self._lock:
+            times, self._times = self._times, []
+            self.event.clear()
+        return times
+
+
+ARRIVALS = Arrivals()
 
 
 @lru_cache(maxsize=1)
 def _store() -> Store:
     return Store(ROOT / get_settings().channel["webhook_db"])
+
+
+_STORE = threading.Lock()  # the store's one connection, used by the server's worker threads one at a time
+
+
+def _keep(provider: str, kind: str, body: str) -> bool:
+    with _STORE:
+        return _store().add_event(provider, kind, body)
+
+
+def _pending() -> int:
+    with _STORE:
+        return _store().count_pending()
+
+
+def _log(line: str) -> None:
+    print(f"{datetime.now().astimezone().isoformat(timespec='seconds')} webhook {line}", flush=True)
+
+
+def _late(body: str) -> float | None:
+    """Seconds between Infobip having the event and this body reaching us."""
+    try:
+        at = event_time(json.loads(body))
+    except ValueError:
+        return None
+    return (datetime.now().astimezone() - at).total_seconds() if at else None
 
 
 def _authorised(header: str | None) -> bool:
@@ -51,12 +117,25 @@ async def receive(provider: str, kind: str, request: Request) -> dict:
     if provider not in PROVIDERS or kind not in KINDS:
         raise HTTPException(status_code=404)
     if not _authorised(request.headers.get("authorization")):
+        _log(f"{kind}: refused, wrong or missing password")
         raise HTTPException(status_code=401, headers={"WWW-Authenticate": "Basic"})
     body = (await request.body()).decode("utf-8", errors="replace")
-    new = _store().add_event(provider, kind, body)
+    started = time.monotonic()
+    try:
+        new = await run_in_threadpool(_keep, provider, kind, body)
+    except Exception as e:  # answered 500: Infobip sends it again a minute later
+        _log(f"{kind}: not kept ({type(e).__name__}); Infobip will send it again")
+        raise
+    took = time.monotonic() - started
+    if new and kind in WAKE:
+        ARRIVALS.note()
+    late = _late(body)
+    if kind in WAKE or took > 1 or (late or 0) > LATE_SECONDS:
+        _log(f"{kind}{'' if new else ' again'}: kept in {took * 1000:.0f} ms"
+             + (f", {late:.1f} s after Infobip had it" if late is not None else ""))
     return {"ok": True, "duplicate": not new}
 
 
 @app.get("/health")
-async def health() -> dict:  # async like receive(): both run on the event loop, one thread for the store
-    return {"ok": True, "pending_events": _store().count_pending()}
+async def health() -> dict:
+    return {"ok": True, "pending_events": await run_in_threadpool(_pending)}
