@@ -74,34 +74,43 @@ demand:
 decide:
   large_lot_qty: 100                  # TBC
   large_lot_value_inr: 500000         # TBC
-  ask_timeout_hours: 24               # a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
+  text_list_over_items: 15            # DEC-061 (Vishal, 26 Oct: "only more than 15"): a text message offering more items than this is a stock list pasted as text, handled as a lot: priced in the sheet for the buyer, "got the list", no counters
+  ask_timeout_hours: 0.1667           # TEST ONLY (end-to-end run, 25 Oct): 10 minutes. Restore 12 after the run. DEC-059 (Vishal, 25 Oct: 24 → 12): a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   # DEC-034: questions to traders go one per message; only a linked pair shares one, never more than 2.
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
   ask_max_questions_per_message: 2
-  ask_together: [[screen_in, touch]]  # one question: "Screen size? And touch or non-touch?"
+  ask_together: [[screen_in, touch], [condition, working]]  # one question each: "Screen size? And touch or non-touch?"; DEC-064 (Vishal, 26 Oct): "Grade A or as-is? And are all pieces working?". The Grade A checks go one per message (DEC-069)
   ask_quantity: true                  # DEC-056: "How many pcs?" after the missing details, before a counter; it never holds the offer back as incomplete
-  ask_order: [price, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, screen_in, touch, gpu_gb, price_kind, gst_terms, paint_raw, display_raw, battery_raw]  # deal-breakers first; DEC-027's Grade A checks last
-  lost_after_hours: 48                # no reply after a counter → Lost (no_reply)
+  ask_order: [price, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms]  # deal-breakers first; DEC-064 (Vishal, 26 Oct): DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
+  lost_after_hours: 0.1667            # TEST ONLY (end-to-end run, 25 Oct): 10 minutes. Restore 48 after the run (Vishal, 25 Oct: stays 48). No reply after a counter → Lost (no_reply)
+  reopen_within_hours: 24            # DEC-071 (Vishal, 26 Oct: "reopen if it is fairly recent"; 24 is Vero's default, Proposed): a new price naming no item, with no open offer, reopens the trader's latest offer if it was last discussed within this many hours; an older one: the agent asks whether the price is for it or a new offer
   not_in_demand_reply: false
 
 negotiation:                          # TBC: all placeholders until NJT gives limits
   opening_factor: 1.00                # every counter = target × this, in the trader's GST terms, rounded down to 100 (Proposed: the spec sets only the first)
-  max_agent_messages: 5               # DEC-025 (Agreed 9 Oct): counters per offer, then Lost (price_above_band); asks don't count (DEC-034). Replaces the spec's max_rounds: 2
+  max_agent_messages: 2               # DEC-063 (Vishal, 26 Oct: 5 → 2): counters per offer ("our rate", then "our rate stays"); a trader still pushing after that goes to a person with the negotiation (Escalations). Asks don't count (DEC-034)
   walk_away_factor: null              # null → 1 + tolerance_pct/100
 
 conversation:                         # B2: the per-chat state machine
-  quiet_window_seconds: 75            # DEC-018 (Proposed): no outbound action until the trader has been silent this long
+  quiet_window_seconds: 30            # DEC-018, DEC-059 (Vishal, 25 Oct: 75 → 30): no outbound action until the trader has been silent this long, when more is likely coming (an offer without price or quantity, half an answer, a photo or file)
+  greetings: true                     # DEC-067 (Vishal, 26 Oct): the agent's first message to a trader each day opens with the time of day ("Good morning sir!"; "Hello sir!" before 05:00 and from 21:00 IST); after a long pause, its next message with "Hello sir!". Never a message of its own; no names
+  greet_after_pause_hours: 4          # DEC-067 (Vishal, 26 Oct): the pause after which the next message opens with "Hello sir!"
+  quiet_partial_seconds: 15           # DEC-068 (Vishal, 26 Oct): after half an answer to a joint question ("A" to "Grade A or as-is? And are all pieces working?")
+  quiet_short_seconds: 5            # DEC-066 (Vishal, 26 Oct): after a complete message (a full answer, an offer with model, price and quantity, a new price after our counter, acceptance or decline, a greeting or a question) the agent answers once the trader has been quiet this long; reading takes ~4-6 s, so ~5-8 s in all
   unknown_echo: pause_all             # Proposed: an echo whose chat can't be told pauses every chat for takeover_pause_hours (DEC-039: the echo's format is unknown)
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
-  hold_every_hours: 24                # DEC-046: at most one holding reply per chat in this time
+  hold_same_kind_minutes: 10          # DEC-058 (Vishal, 25 Oct): holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
+  which_offer_words:                # DEC-071: the trader's answer to "is this for the <item> you sent earlier, or a new offer?": whole words, any case. Only one side matching counts; anything else keeps it a new offer
+    earlier: [earlier, previous, same, old, pehle, pahle, pehla, pehli, wahi, vahi, wohi, purana, purane, upar, "yes", haan, han]
+    new: [new, naya, nayi, naye, alag, dusra, doosra, another, different, fresh]
   reply_language: auto                # DEC-056: auto (English, or Hinglish when the trader's newest message is), english or hinglish. The Traders tab's language column wins for a trader
 
 autonomy:                             # off | suggest | approve | auto
   ask_missing: auto
   counter_at_target: approve          # a counter that fails any auto_counter gate: a buyer approves it
   auto_counter:                       # DEC-046 (Vishal, 19 Oct): aim 80% agent / 20% human. A counter goes on its own only when every gate holds
-    enabled: true                     # and never before pricing.rules_confirmed is true; never for a lot or lot seller (DEC-026)
+    enabled: true                     # and never before pricing.rules_confirmed is true; never for a lot (none is countered, DEC-026, DEC-061); a lot seller's counters always wait for a buyer (DEC-061)
     max_ratio: 1.30                   # placeholder: their price at most this x target (further off often means a misread config)
     max_value_inr: 300000             # placeholder: their price x quantity; no quantity stated → approval
     max_round: 2                      # placeholder: counters 1 and 2 on their own; later rounds approved
@@ -117,12 +126,15 @@ autonomy:                             # off | suggest | approve | auto
       - requirement_models_not_checked
       - b2b_model_differs
       - matched_pushed_requirement
-  acknowledge: off
+      - details_carried_over          # DEC-060: an answer laid over its offer by code, nothing assumed
+  acknowledge: auto                   # DEC-065 (Vishal, 26 Oct): a greeting on its own ("hi sir", "good morning") gets "Hello sir, please share your stock and rates."; thanks and ok get nothing
   not_needed: off
-  escalation_hold: auto               # DEC-046: a question only a person can answer gets a holding reply ("Sure sir, will check and get back to you"), once a day per chat (conversation.hold_every_hours)
-  offer_hold: auto                    # DEC-056: an offer, list or photo that goes to a person gets the same kind of holding reply; shares escalation_hold's once a day
+  escalation_hold: auto               # DEC-046: a question only a person can answer gets a holding reply ("Sure sir, will check and get back to you"); by kind, DEC-058 (conversation.hold_same_kind_minutes)
+  offer_hold: auto                    # DEC-056: an offer or photo that goes to a person: "Noted sir, will check and get back to you"
+  list_hold: auto                     # DEC-056, DEC-058: a stock list: "Got the list, thanks sir. Will check and get back to you" (the one list reply that goes on its own, Vishal 24 Oct)
   accepted_reply: auto                # DEC-056: the trader accepts our counter: "Thanks sir, will get back to you shortly" (commits nothing)
   declined_reply: auto                # DEC-056: the trader declines: "No problem sir, do share if anything else comes up"
+  winning_reply: auto                 # DEC-072 (Vishal, 26 Oct): an offer that reaches Winning on the trader's own price (revised or new, after its Grade A checks): the accepted reply's words (commits nothing)
   ask_best_price: auto                # DEC-046: "thoda badhao" after our counter: "please share your best price for ...", once per counter
   llm_reply: approve                  # DEC-046: a plain question the LLM can answer from the facts in prompt reply_v1: a draft a buyer approves (pilot week 1); auto once buyers approve them unchanged
   document_items: suggest             # PDF/Excel items never get automatic counters
@@ -139,16 +151,32 @@ guardrails:
                      "order", "book", "booked", "reserve", "sure", "definitely", "final", "zaroor", "bilkul", "fix"]  # DEC-046: more for replies the LLM wrote
 
 channel:
-  provider: fake                      # fake: the local stand-in for Infobip (Phase I); infobip: NJT's account (Phase II) (DEC-039)
+  provider: infobip                   # fake: the local stand-in for Infobip (Phase I); infobip: NJT's account (Phase II, from 23 Oct: the format test on the API-only number) (DEC-039)
   fake_base_url: "http://127.0.0.1:8100"  # the local stand-in's address: provider fake uses only this, with no API key
   infobip:
     base_url: "https://l2z89d.api.infobip.com"  # NJT's account (Vishal, 23 Oct); used only when provider is infobip
-    sender: "916364929824"            # the purchase number as Infobip writes it (country code, no +; Vishal, 23 Oct). On the account: CONNECTED, quality HIGH, limit 100K (read 23 Oct)
+    sender: "917619278001"            # the purchase number as Infobip writes it (country code, no +). Vishal, 24 Oct: +91 76192 78001 for the format test, replacing +91 63649 29824, whose inbound goes to WebEngage. Read 24 Oct: status, quality and limit not reported yet (UNKNOWN, LIMIT_NA)
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
   live_sending: false                 # only Vishal sets true, for the pilot
   allowed_test_recipients: ["+918303051506"]  # Vishal's / Alakh's numbers, E.164 (Vishal's, 23 Oct)
   pilot_traders_only: true            # record everyone, reply only to pilot traders
   njt_staff_numbers: []               # forwarded offers from these are tagged forwarded_by; never auto-replied
+
+po_tracking:                          # DEC-028 (Agreed 9 Oct; built 24 Oct): NJT's purchase lead's measure, from To Purchase only (D6)
+  po_days: 5                          # a PO within this many days of the row's Date Added
+  goods_days: 10                      # the goods within this many days
+  day_count: calendar                 # calendar or working (working skips weekend_days); D6 asks which NJT means
+  weekend_days: [6]                   # Monday = 0: Sunday; used only for working days
+  received_statuses: [Closed, Received, Delivered]  # To Purchase Status values that mean the goods arrived (D6; default Proposed). "In Transit" and "Payment pending" don't
+
+serve:                                # DEC-057: one machine at NJT runs `uv run python -m purchase_agent.serve` (Proposed)
+  host: 127.0.0.1                     # this machine only: the tunnel gives Infobip the public HTTPS address
+  port: 8000
+  jobs_every_seconds: 10              # DEC-059 (Vishal, 25 Oct: 60 → 30), DEC-065 (26 Oct: → 10, so a buyer's approval goes within about 10 s): a pass at least this often; also one on each new message and one as its quiet window ends. Each idle pass reads the sheet once
+  approval_poll_seconds: 3           # DEC-070 (Vishal, 26 Oct): while a draft waits for a buyer's approval, the sheet is read this often, so a tick goes out within seconds
+  approval_watch_minutes: 10          # ... for drafts made within this many minutes; an older one waits for the usual pass (Sheets' read quota: 60 a minute)
+  backup_dir: data/backups/           # a copy of the live database each day
+  backup_keep_days: 14
 
 senders:                              # exports only
   njt_senders:                        # NJT staff names exactly as they appear in the exports. Alakh (9 Oct): Sharad and Vishesh are NJT. Vishal (14 Oct): Santu, Aashish Cfo, and "You" (questions.md X1)
@@ -169,6 +197,7 @@ alerts:                               # DEC-049: WhatsApp alerts to NJT's buyers
   sender: null                        # null: the purchase number, to buyers' own WhatsApp. Or a second number on the Infobip account, to the purchase number itself, so alerts land in the Business app (the purchase number can't message itself: Meta error 131021)
   recipients: []                      # E.164: the buyers' numbers, or the purchase number when sender is the second number. While live sending is off, only allowlisted ones get them
   every_minutes: 30                   # a digest at most this often, only when something new needs a person
+  approvals_at_once: true             # DEC-068 (Vishal, 26 Oct): a reply waiting for a buyer's approval is alerted in the run it appears (it holds a trader up), the rest in the digest
   daily_summary_at: "09:00"           # IST: the day before, once a day
   quiet_hours: ["21:00", "08:00"]     # IST: no alerts in between; the first digest after catches up
   templates: {digest: njt_buyer_alert, summary: njt_daily_summary}
@@ -217,18 +246,20 @@ documents:                            # spec §13, milestone B4: stock lists sen
   max_output_tokens: 32000            # per document call: ~50 rows of items fit (gpt-6.1-sol allows 128k; text calls keep llm.max_output_tokens)
 
 extraction:
-  previous_messages_context: 8        # earlier messages shown to the LLM; revisions like "17 final" need the original offer in view
+  previous_messages_context: 16       # DEC-060 (Vishal, 26 Oct: 8 → 16): earlier messages shown to the LLM, the agent's own included; revisions like "17 final" need the original offer in view. Eval to be re-run on 16
   item_lines_per_call: 50             # a message with more lines naming a processor is read in equal parts of at most this many, each part seeing the whole message. Measured 22 Oct: the wordiest list fits 50 such lines in 13,800 tokens and would reach the 16,000 cap near 58; the tersest reaches it between 80 and 91 (DEC-053)
+  parallel_reads: 4                   # DEC-059 (Vishal, 25 Oct): a jobs pass reads up to this many new messages at once, each its own LLM call with only its own chat as context; filing and replies stay one at a time, in order. 1: one by one
 
 timezone: Asia/Kolkata
 
 outputs:
   db_path: data/processed/njt.db
   records_csv: data/out/records.csv
-  google_sheet_id: "1Pho7zMErckbcrttlYBkyfs31V9EPd1fgNNsc863RaI0"  # Vero TEST sheet (Vishal, 14 Oct) until Vishal switches to NJT's
-  real_data_sheet_id: null            # NJT's own sheet's ID (Vishal sets it). Real chats go to google_sheet_id only when it equals this; until then invented chats only (Hard rule 5)
+  google_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # "NJT Purchase Agent" (S10; Vishal, 25 Oct). Was the Vero TEST sheet 1Pho7zMErckbcrttlYBkyfs31V9EPd1fgNNsc863RaI0
+  real_data_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # the sheet real chats may go to (Vishal, 25 Oct). Real chats go to google_sheet_id only when it equals this (Hard rule 5)
   google_service_account_json_env: GOOGLE_SA_JSON
-  tabs: [Offers Log, Winning, Lost, Escalations, Pending Replies, Needs Reply, Traders, Pushes, Autonomy, Control]
+  tabs: [Offers Log, Winning, Lost, Escalations, Approve Replies, Trader Questions, Traders, Pushes, Autonomy, PO Tracking, Control]  # 26 Oct: Pending Replies → Approve Replies, Needs Reply → Trader Questions (jobs --setup-sheet renames them)
+  header_row: 2                       # 26 Oct: row 1 of each tab says what the tab is for; the column names are on row 2
 
 eval:
   gold_dir: gold/
@@ -244,4 +275,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.14.0"               # 0.8.0: stock lists read (B4); 0.9.0: asks answered, automatic counters, list fixes (DEC-045, DEC-046); 0.10.0: prompt v6, hidden prices, no RAM/HDD and two-drive rows, text cleanup (DEC-051); 0.11.0: prompt v7, part numbers ignored in model keys; 0.12.0: long messages read in parts (DEC-053); 0.13.0: cash counts at × 1.09 against the GST-inclusive target (DEC-054); 0.14.0: replies in English or Hinglish, quoting, holding replies, the quantity question (DEC-056)
+  pipeline_version: "0.25.0"               # 0.8.0: stock lists read (B4); 0.9.0: asks answered, automatic counters, list fixes (DEC-045, DEC-046); 0.10.0: prompt v6, hidden prices, no RAM/HDD and two-drive rows, text cleanup (DEC-051); 0.11.0: prompt v7, part numbers ignored in model keys; 0.12.0: long messages read in parts (DEC-053); 0.13.0: cash counts at × 1.09 against the GST-inclusive target (DEC-054); 0.14.0: replies in English or Hinglish, quoting, holding replies, the quantity question (DEC-056); 0.15.0: holding replies by kind (DEC-058), 30 s replies, parallel reading, 12 h ask timeout (DEC-059); 0.16.0: an answer keeps what its offer had, 16 messages of context (DEC-060); 0.17.0: a lot is decided by the offer (DEC-061), no offer left silent, readable Needs Reply (DEC-062); 0.18.0: the 26 Oct review: quoting, 2 counters, grouped questions, sheet clarity, greetings, extract_v10 (DEC-063..065); 0.19.0: the quiet window adapts, 5 s after a complete message (DEC-066); 0.20.0: the agent greets first each day and after a 4-hour pause (DEC-067); 0.21.0: faster passes, 15 s after half an answer, one negotiation, hello mid-conversation, approval alerts at once (DEC-068); 0.22.0: greeting on its own, checks one per message, warm-up, the sheet in words (DEC-069); 0.23.0: faster passes and the webhook log (DEC-070), a push on price is no decline, a new price reopens a recent offer or asks which, extract_v11 (DEC-071); 0.24.0: Winning offers hear back, no reply while a newer message is read, the config column with the Grade A answers (DEC-072); 0.25.0: which offer a price is for, asked when unclear, extract_v12 with the Grade A answers' meaning (DEC-073)

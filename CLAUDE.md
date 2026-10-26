@@ -213,8 +213,12 @@ uv run python -m purchase_agent.pipeline --db data/processed/njt.db --out data/o
 uv run python -m eval.make_gold_template --db data/processed/njt.db --n 60
 uv run python -m eval.run_eval --split dev        # holdout only once, at C1's end
 uv run python -m purchase_agent.core.llm          # LLM spend so far, from the usage log
+uv run python -m purchase_agent.serve             # NJT's machine: the webhook, and the jobs on each message and every 30 s (DEC-057, DEC-059)
+uv run python -m purchase_agent.webhook.subscriptions list   # our Infobip webhooks (set --url / remove)
+uv run python -m purchase_agent.njt.po_tracking   # PO deadlines (DEC-028): counts by status
 uv run uvicorn purchase_agent.webhook.app:app --port 8000
 uv run python -m purchase_agent.jobs --once       # follow-ups, approvals, retries
+uv run python -m purchase_agent.jobs --setup-sheet <sheet id>   # set up every tab of a new output sheet
 uv run python -m purchase_agent.njt.pushes --dry-run
 uv run python -m purchase_agent.njt.pilot_report --from 2026-10-20 --to 2026-11-02
 ```

@@ -1,11 +1,13 @@
-# WhatsApp message templates (drafts for NJT to approve)
+# WhatsApp message templates (ready for NJT to approve, 24 Oct)
 
-Business-initiated messages need Meta-approved templates. That covers pushes, follow-ups, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window. Templates have to be approved inside NJT's WhatsApp Business account, so the wording needs NJT's OK early (questions.md S7).
+Business-initiated messages need Meta-approved templates. That covers pushes, follow-ups, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are created on the pilot number in NJT's Infobip account and approved by Meta, so the wording needs NJT's OK first (questions.md S7).
+
+Rewritten 24 Oct in the same short, plain tone as the agent's replies (DEC-056): the way NJT's buyers write on WhatsApp.
 
 Notes for submission:
 - **Category:** Meta assigns utility or marketing at review. Requirement pushes will probably be classed as marketing, which is priced higher (our inference). Record whatever Meta assigns.
 - **Variables:** keep each one on a single line. Meta rejects newlines and long runs of spaces inside variables (re-verify at setup).
-- **Language:** English (`en`). Traders write Hinglish, but short English templates are clear to them.
+- **Language:** English (`en`). A template goes before the trader has written, so their language isn't known yet; short English is clear to every trader. Once they reply, the agent answers in their language (DEC-056). A Hinglish version can be added later as its own template.
 - Meta asks for sample values when you submit, so examples are given below. They are invented.
 - No em dashes, no emojis, no prices in pushes.
 
@@ -15,14 +17,14 @@ Notes for submission:
 
 NJT staff post this in their existing trader groups or send it from their own phones. The trader's first message to the new number opens the 24-hour window and serves as their opt-in. Record it in the Traders tab.
 
-> Hi, NewJaisa purchase requirements will now come from our purchase number +91XXXXXXXXXX. Please save it and send "Hi" there to receive our requirements. You can share offers there anytime. Reply STOP on that number to stop messages.
+> Hi, this is NewJaisa. Our purchase requirements will now come from +91XXXXXXXXXX. Please save it and send "Hi" there to get them. You can send offers there anytime, and reply STOP there to stop requirement messages.
 
 A wa.me link with prefilled text makes this one tap: `https://wa.me/91XXXXXXXXXX?text=Hi`
 
 ## 1. `njt_requirement_push`
 
 Body:
-> Hi {{1}}, NewJaisa is buying: {{2}}. Please reply with model, config, condition (Grade A or As Is), quantity and your price.
+> Hi {{1}}, we're buying: {{2}}. Send model, config, condition (Grade A or as-is), qty and your rate.
 
 Footer: `Reply STOP to stop these messages`
 
@@ -40,7 +42,7 @@ When the trader replies (any button or text), the window opens. If the summary l
 Sent once, `follow_up_after_hours` after a push, only if the trader hasn't messaged since.
 
 Body:
-> Hi {{1}}, checking again on our requirement: {{2}}. Do you have stock? Reply with price and quantity.
+> Hi {{1}}, any stock for this? {{2}}. If yes, send your rate and qty.
 
 Footer: `Reply STOP to stop these messages`
 
@@ -51,7 +53,7 @@ Quick-reply buttons: `Have stock` · `No stock` · `Stop messages`
 For a trader who went quiet after NJT's counter, when the 24-hour window has closed. The price in {{3}} must pass the same guardrail as any price message: it must be the computed counter, never above walk-away.
 
 Body:
-> Hi {{1}}, following up on your offer for {{2}}. Our price was Rs {{3}} per unit, subject to confirmation. Let us know if it works for you.
+> Hi {{1}}, about your {{2}}: our rate was Rs {{3}}/pc, subject to confirmation. Let us know if it works.
 
 | Variable | Meaning | Sample |
 |---|---|---|
@@ -61,9 +63,9 @@ Body:
 
 ## 4. Opt-out confirmation (free text, inside the window)
 
-> Okay, you won't get requirement messages from us any more. You can still send offers here anytime.
+> Ok, no more requirement messages from us. You can still send offers here anytime.
 
-(Was "Done, …": "done" is now a banned phrase, so the agent can't send it; changed 18 Oct, B3.)
+Hinglish, when the trader writes Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi yahan bhej sakte hain." ("Done" is a banned phrase, so it never starts with it.)
 
 ## 5. `njt_buyer_alert` (to NJT's buyers, DEC-049)
 

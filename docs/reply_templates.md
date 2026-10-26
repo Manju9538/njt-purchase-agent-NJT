@@ -43,11 +43,19 @@ Several items lacking the same detail share one question:
 > \- Dell Latitude 5490 i5 8th 8/256 14"
 > \- HP EliteBook 840 G5 i5 8th 8/256 14"
 
+**Grade and working together** (DEC-064): when both are missing, one question: "Grade A or as-is? And are all pieces working?" (Hinglish: "Grade A hai ya as-is? Aur saare pieces working hain?"). A reply that answers only one of them isn't unclear: the other is asked on its own.
+
+Every question quotes the trader's offer, not their last answer (DEC-065).
+
+**Which offer** (DEC-071, Vero's draft wording): a new price that names no item ("14k"), with no open offer in the chat, when the trader's latest offer ended more than `decide.reopen_within_hours` (24) ago: "Is this for the Dell Latitude 5480 i5 7th 8/256 you sent earlier, or a new offer?" (Hinglish: "Ye pehle wale Dell Latitude 5480 i5 7th 8/256 ke liye hai, ya naya offer hai?"). It quotes their message and never repeats the price. "The earlier one" (`conversation.which_offer_words`): the price goes to that offer, which opens again. Anything else: a new offer, asked for its details. No answer: closed in the Offers Log, no person needed. Ended within 24 hours: no question, the offer just opens again with the new price.
+
+**Which of the open offers** (DEC-073, Vero's draft wording): a new price or answer that could be for more than one open offer, after the agent told them apart by model, brand and its own latest message: "Is this for the Lenovo T480 i5 8th 8/256 14" or the Dell Latitude 5480 i5 7th 8/256 14"?" (Hinglish: "Ye Lenovo T480 … ya Dell Latitude 5480 … ke liye hai?"). It quotes their message, never the price. The offer the answer names (its model or brand) gets the price; "new" keeps it a new offer; an answer that names neither goes to a person.
+
 **Quantity** (`decide.ask_quantity`, DEC-056): "How many pcs?" / "How many pieces do you have?" (Hinglish: "Kitne pcs hain?"), after the missing details and before a counter, for an offer that doesn't state one. Any reply settles it, as a Grade A check's does, so it never holds the offer back. A stated quantity also lets a counter pass the `auto_counter` gates.
 
 ## Grade A checks (`grade_a_check`, DEC-027; autonomy: as ask_missing, so auto)
 
-Asked of Grade A offers after everything else, one per message. A Winning offer stays Winning while they are asked; the answers are added to it. Vero's draft wording; NJT may replace it.
+Asked of Grade A offers right after the grade is known, one per message, each quoting where the trader said Grade A (DEC-064, DEC-065, DEC-069: grouped, one reply let a trader skip some). Any reply settles the check it answers. A Winning offer stays Winning while they are asked; the answers are added to it. Vero's draft wording; NJT may replace it.
 
 | Check | English | Hinglish |
 |---|---|---|
@@ -57,19 +65,20 @@ Asked of Grade A offers after everything else, one per message. A Winning offer 
 
 ## Counter at target (`counter_at_target`: auto when every gate holds, else approve)
 
-NJT's target per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Pending Replies, where the draft says why, and may edit it; an edited text passes the same checks.
+NJT's target per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Approve Replies, where the draft says why in plain words, and may edit it; an edited text passes the same checks. It quotes the message where the trader stated the price it answers. At most 2 counters per offer; a trader still pushing after the second goes to a person with the negotiation so far, and hears "Sure sir, will check and get back to you." (DEC-063).
 
 | | English | Hinglish |
 |---|---|---|
 | one item (quoting their offer) | Our rate for this is 12.2k/pc + GST, subject to confirmation. / We can offer 12.2k/pc + GST for this, subject to confirmation. | Is pe humara rate 12.2k/pc + GST hai, subject to confirmation. |
 | again, after a revision (every counter is at target) | Our rate stays at 12.2k/pc + GST, subject to confirmation. | Humara rate 12.2k/pc + GST hi hai, subject to confirmation. |
+| again, the trader now quoting other GST terms (DEC-063) | Our rate stays at 13.3k/pc incl. GST (same as 12.2k/pc + GST), subject to confirmation. | Humara rate 13.3k/pc GST ke saath (12.2k/pc + GST ke barabar) hi hai, subject to confirmation. |
 | several items | Our rates, subject to confirmation:<br>Dell Latitude 5490 i5 8th 8/256 14": 12.2k/pc + GST<br>HP EliteBook 840 G6 i5 8th 8/256 14": 13.4k/pc + GST | Humare rates, subject to confirmation:<br>… |
 
-"Subject to confirmation" stays in English in both: Hard rule 3 requires it, and traders use the phrase. Never for a lot (DEC-026): stock lists and lot sellers get questions only.
+"Subject to confirmation" stays in English in both: Hard rule 3 requires it, and traders use the phrase. Never for a lot (DEC-026, DEC-061): stock lists (a file, or more than 15 items pasted as text) and one price for the whole batch get questions only; a lot seller's normal offers are countered, each approved by a buyer.
 
 ## Stock lists (B4; autonomy: `document_items`, so suggest)
 
-Items read from a PDF or spreadsheet get the same questions and Grade A checks, but only as suggestions in Pending Replies, after any question about the chat's other offers: a buyer sends them from the app, or not. When a question covers more than 3 items of a list it says so instead of naming them:
+Items read from a PDF or spreadsheet get the same questions and Grade A checks, but only as suggestions in Approve Replies, after any question about the chat's other offers: a buyer sends them from the app, or not. When a question covers more than 3 items of a list it says so instead of naming them:
 
 > Grade A or as-is?
 > (for the items in your list)
@@ -99,21 +108,24 @@ Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi ya
 |---|---|---|
 | what NJT needs, how many | the requirement list (above); asked in words, at most once a day ("LIST" always) | `requirement_list`: auto |
 | NJT's price | the counter, when their offer is above target | as the counter |
-| a better price, without a number ("thoda badhao"), after our counter | What's your best price? / What's the best you can do? (Hinglish: Aapka best rate kya hai? / Best rate kya hoga?), once per counter | `ask_best_price`: auto |
-| payment, pickup, PO, photos, inspection | a holding reply (below), at most once a day per chat, and a row in Needs Reply | `escalation_hold`: auto |
-| anything else | a reply the LLM drafts, or Needs Reply when it can't answer from the facts | `llm_reply`: approve |
+| a better price, without a number ("thoda badhao"), or turning down our price ("itna kam nahi hoga", "not possible"; DEC-071: a push on price, never a decline), after our counter | What's your best price? / What's the best you can do? (Hinglish: Aapka best rate kya hai? / Best rate kya hoga?), once per counter | `ask_best_price`: auto |
+| payment, pickup, PO, photos, inspection | a holding reply (below) and a row in Trader Questions | `escalation_hold`: auto |
+| anything else | a reply the LLM drafts, or Trader Questions when it can't answer from the facts | `llm_reply`: approve |
 
 ## Holding and closing replies (DEC-056)
 
-Nothing in them commits NJT or carries a price. Each quotes the trader's message. Holding replies (to a question or an offer) go at most once a day per chat between them (`conversation.hold_every_hours`).
+Nothing in them commits NJT or carries a price. Each quotes the trader's message. Holding replies go by kind (a question, an offer or photo, a stock list), so a "Noted" never stops a "Got the list"; one of the same kind within 10 minutes covers the next, so five photos in a row get one "Noted", quoting the last (`conversation.hold_same_kind_minutes`, DEC-058).
 
 | When | English | Hinglish | Autonomy |
 |---|---|---|---|
 | a question only a person can answer | Sure sir, will check and get back to you. / Let me check with the team and get back to you, sir. | Ji, check karke batate hain. / Ji, team se check karke batate hain. | `escalation_hold`: auto |
 | an offer or photo goes to a person (Ask NJT, Grade B, a large lot, a newer processor, a link that can't be told…) | Noted sir, will check and get back to you. | Note kar liya ji, check karke batate hain. | `offer_hold`: auto |
-| a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | as `document_items` (suggest, spec §10) |
+| a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | `list_hold`: auto. The one list reply that goes on its own (Vishal, 24 Oct): no price, no commitment |
 | the trader accepts our counter | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `accepted_reply`: auto |
-| the trader declines | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
+| the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `winning_reply`: auto |
+| the trader declines: ends the deal ("nahi dena", "sold out"; DEC-071), not turning down our price | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
+| (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
+| a greeting on its own ("hi sir", "good morning"; DEC-065) | Hello sir, please share your stock and rates. | Namaste ji, apna stock aur rate bhej dijiye. | `acknowledge`: auto. Thanks and ok get nothing |
 
 No holding reply goes while a person is handling the chat.
 

@@ -4,6 +4,17 @@ Owner: Vishal. Kickoff: 6 Oct 2026; the contract timeline counts from this date.
 
 This spec replaces the earlier week-1 spec. It covers the whole build. Work milestone by milestone (§17).
 
+**Updated 24 Oct 2026** to match what is built: Vishal accepted the proposed spec changes. Decisions are numbered as in `DECISIONS.md`. In short:
+- **Channel:** Infobip with coexistence (DEC-039), not Meta's test number; a local fake Infobip for development. The agent runs on a machine at NJT first (DEC-057): one command (`purchase_agent.serve`) behind a Tailscale Funnel address, not a hosted server. A number already on the API can't get coexistence, so the pilot uses a number connected from the WhatsApp Business app (S15).
+- **Pricing:** NJT's Target-ROCE model with the master sheet's numbers and the template's formula (DEC-019, DEC-031, DEC-033); the GST (DEC-020, DEC-054), RAM (DEC-021), storage (DEC-022) and grade (DEC-023) rules; Mac and Chromebook factors. NJT's files are read from its Google Drive, vetted and versioned (DEC-037, DEC-038).
+- **Demand:** the To Purchase tab, B2B rows by model and replenishment rows by brand and processor (DEC-030); desktops too (DEC-047).
+- **Conversation:** at most 2 counters per offer, then a person with the negotiation so far (DEC-063, replacing DEC-025's 5); questions grade + working together, the Grade A checks together right after the grade (DEC-064); each message quotes what it is about, plain reasons for approvals, status in words, greetings answered (DEC-065); asks don't count (DEC-034); Grade A checks (DEC-027); Grade B to Escalations; counters on their own past every gate, LLM-drafted replies to plain questions, holding replies (DEC-046); replies in English or Hinglish as the trader writes, quoting their message, with holding and closing replies and a quantity question (DEC-056).
+- **Lots:** decided by the offer (DEC-061): a stock list file, a text message offering more than 15 items, or one price for the whole batch; recorded and priced for the team, never a price sent (DEC-026, DEC-055). A text offer over `large_lot_qty` or `large_lot_value_inr` still goes to a person. A lot seller's other offers are countered, each approved by a buyer. An offer the agent can't take further goes to a person with a holding reply, never left silent (DEC-062).
+- **Documents:** Excel, CSV and old .xls lists are read like PDFs (DEC-043), with a row limit beside the page limit; paperwork with no offers goes to the Offers Log (DEC-048).
+- **Extraction:** prompt `extract_v9`, 16,000-token output cap (DEC-052), long messages read in parts (DEC-053); the LLM returns `price_text` and code makes the number; sender role `staff` for NJT's people; 8 earlier messages as context.
+- **Evaluation:** a dev set (329 messages) for tuning and holdouts scored once each (v1: 150, v2: 300, v3: 500 with edge cases and new formats). Claude may read holdout differences to review the scoring (Vishal, 24 Oct).
+- **PO deadline tracking** (DEC-028, built 24 Oct): each To Purchase row's PO due 5 days after its Date Added and goods due 10 days after, from the tab's Po, Po Date and Status and its saved versions; a PO Tracking tab in NJT's sheet.
+
 ---
 
 ## 1. Goal
@@ -48,7 +59,7 @@ Facts from conversations with NJT. Treat them as unverified; the data wins.
 | Read trader text offers, extract items, price against the Price Finder | **In** |
 | Ask for missing details: price, condition, GST terms, specs | **In** |
 | Basic counter-offers within NJT's limits (on their own when every gate holds, else approved by a buyer; never a commitment: DEC-046, 19 Oct) | **In** |
-| Match offers to requirements (Open Demand now; To Purchase when access arrives), including model for B2B rows | **In** |
+| Match offers to requirements (To Purchase, DEC-030), including model for B2B rows | **In** |
 | Record every offer: Offers Log + Winning / Lost / Escalations tabs | **In** |
 | Human takeover of any chat; kill switch | **In** |
 | Push requirements to traders + one follow-up | **In** |
@@ -56,9 +67,9 @@ Facts from conversations with NJT. Treat them as unverified; the data wins.
 | Pilot report | **In** |
 | Photos and videos: store and link in the sheet, no processing | **In (link only)** |
 | Voice notes: store and link, no transcription | Link only now; transcription is a later add-on |
-| Excel stock lists | Optional: same path as PDFs, only if they appear in the data and time allows. Not promised. |
-| 4-day requirement / PO tracking and PO-based metrics | **Parked** (definition unclear). Store the timestamps that would allow it later; build nothing for it. |
-| Desktops | Behind a config flag until NJT confirms they buy them |
+| Excel stock lists | **In**: same path as PDFs, CSV and old .xls too (DEC-043) |
+| PO deadline tracking (a PO within 5 days of To Purchase's "Date Added", goods within 10) | **In** (DEC-028): built 24 Oct, the PO Tracking tab |
+| Desktops | **In**: priced on the template's desktop tables (DEC-047) |
 | ERP integration, purchase orders, payments, grading laptops, dashboards beyond the sheet | Out |
 
 ## 4. Inputs and status
@@ -66,7 +77,7 @@ Facts from conversations with NJT. Treat them as unverified; the data wins.
 | Input | Status | Blocks | Put it in |
 |---|---|---|---|
 | Pricing sheet (a vendor copy of the Price Finder) | Have it. Vishal downloads it as .xlsx | A2 | `data/raw/pricing/` |
-| Open Demand tab | In the same file | A3 | (same) |
+| To Purchase tab (DEC-030) | NJT's Drive copy | A3 | read live, versioned |
 | Chat exports from NJT (2+ temporary from Alakh, proper ones from NJT's phone) | Pending | C1 only | `data/raw/chats/` |
 | NJT staff names/numbers in those chats | Pending | C1 sender roles | `config/njt.yaml` |
 | Self-made test export (a WhatsApp group Vishal and Alakh fill with invented offers) | Vishal can make it now | A5 parser | `data/raw/chats_test/` |
@@ -76,7 +87,7 @@ Facts from conversations with NJT. Treat them as unverified; the data wins.
 | Sample lot files (PDF/Excel) | Pending | B4 tuning | `data/raw/lots/` |
 | OpenAI API key + model choice (`llm.model`) | Vishal | A5 | `.env`, config |
 | Google service account + Vero test sheet | Vishal | A4 sheet writer | `.env`, config |
-| Meta developer app + test number, Vishal's phone as recipient | Vishal | B1 | `.env` |
+| Infobip access (DEC-039) and a fake Infobip for development; Vishal's phone as recipient | Vishal, NJT | B1 | `.env` |
 | NJT Meta Business account, SIM, partner signup, hosting, approved templates | NJT (Alakh's list) | C3 | — |
 
 **If an input is missing, build against a synthetic stand-in, note it in `questions.md`, and move on.**
@@ -201,19 +212,19 @@ new → priced → (awaiting_trader) → (countered) → winning_pending_confirm
 ## 7. Pricing
 
 Full notes are in `PRICING_NOTES.md`. In short:
-- **Base value** = processor + RAM + storage (+ screen adjustment for laptops) + brand adjustment + GPU adjustment, all looked up in the Lists tab.
-- **Grade A target** and **As Is target** are computed from the base with constants stored in Lists.
+- **Target-ROCE** (DEC-019, DEC-031, DEC-033): the buy price at the standard config is K × SP − C, with the master sheet's selling prices, K, C and rates and the template's formula; the offered RAM and storage are swapped in. Grade A and As Is each have their own K and C. `pricing_logic.md` has the details.
+- **GST** (DEC-020, DEC-054): the target includes GST; a cash price counts at × 1.09 against it, a "+ GST" price like cash while traders bill 9% (P36), an "incl GST" price as quoted.
 - **"Import" condition:** NJT doesn't use it (DEC-023). A trader who writes it is asked Grade A or As Is, like an unstated condition.
 - **Validity:** the sheet's RAM check (confirmed from its cell comment; see `PRICING_NOTES.md` §5) rejects impossible CPU-generation/DDR combinations, and when it warns the sheet calculates no price. Mirror that exactly: no price, `impossible_config`, Escalations. A failed lookup means "Ask NJT", which also goes to Escalations.
-- **Source:** the .xlsx download now. In C2, switch to the master sheet through the Sheets API with a read-only service account, behind the same interface.
+- **Source:** the master and template from NJT's Google Drive (they're .xlsx files the Sheets API refuses), vetted and versioned before use (DEC-037, DEC-038).
 - **Unknowns are config switches with defaults** (§12 of `PRICING_NOTES.md`). Every priced offer carries `pricing_rules_unconfirmed` until Vishal marks the rules confirmed in config.
 
 ## 8. Demand matching
 
-- **Now:** the Open Demand tab, where each row is brand + "any of these processors" + qty.
+- **Now:** the To Purchase tab (DEC-030), read from NJT's Drive copy. (The Open Demand tab was the first plan.)
   - Treat rows as alternative pools. Record every matching row id. Don't add up quantities.
   - Demand rows and price lists use different spellings ("INTELM5" vs "Intel Core M5"), so build a mapping table in `vocabulary.py`.
-- **Later:** the To Purchase tab, with two row types:
+- **To Purchase** has two row types:
   - B2B rows: a specific model; model must match
   - replenishment rows: brand + processor list + price band
   - Build the matcher against a `Requirement` interface now and use synthetic To Purchase rows until access arrives.
@@ -250,7 +261,7 @@ Notes on the rules:
 
 After a counter:
 - The trader accepts, or revises to ≤ walk-away → Winning (pending confirmation).
-- The trader revises above walk-away and rounds < `max_rounds` → another counter.
+- The trader revises above walk-away after our first counter → our rate once more ("our rate stays at…"); still pushing after the second → a person, with their prices, our counters, target and walk-away (DEC-063, replacing DEC-025's 5).
 - Rounds are used up, or the trader declines → Lost, with reason `price_above_band` or `trader_declined`.
 - No reply within `lost_after_hours` → Lost, reason `no_reply`.
 
@@ -268,7 +279,7 @@ After a counter:
   - `ask_missing`: one question per message (a linked pair at most), covering every item that lacks that detail
   - `counter_at_target`: per item, states NJT's price "subject to confirmation"
   - `acknowledge` (optional) and `not_needed` (optional): off by default
-  - `escalation_hold`: "our team will get back to you", sent only if config enables it (on since DEC-046: for questions only a person can answer, once a day per chat)
+  - `escalation_hold`: "our team will get back to you", sent only if config enables it (on since DEC-046: for questions only a person can answer). Holding replies go by kind (a question, an offer or photo, a stock list), each quoting its message; one of the same kind within `conversation.hold_same_kind_minutes` covers the next (DEC-058)
   - `ask_best_price` (DEC-046): "please share your best price", after our counter, when the trader asks for more without a number
   - `llm_reply` (DEC-046): the one reply not from a fixed text: the LLM drafts a short answer to a plain question from a few given facts; no numbers, nothing that commits NJT, checked by code, approved by a buyer while set to `approve`
   - English by default, short, matching trade shorthand (17.5k). Hinglish variants later, if NJT wants them.
@@ -277,8 +288,8 @@ After a counter:
   | Mode | Meaning |
   |---|---|
   | `off` | no message |
-  | `suggest` | draft written to Pending Replies; the buyer sends it themselves from the app |
-  | `approve` | draft written to Pending Replies; the agent sends it after the buyer ticks approve (the buyer may edit) |
+  | `suggest` | draft written to Approve Replies; the buyer sends it themselves from the app |
+  | `approve` | draft written to Approve Replies; the agent sends it after the buyer ticks approve (the buyer may edit) |
   | `auto` | sent directly |
 
   Pilot defaults:
@@ -291,8 +302,8 @@ After a counter:
 - **Counter offers:**
   - opening counter = target × `negotiation.opening_factor` (default 1.00)
   - never above walk-away
-  - at most `max_rounds` counters (default 2)
-- **Stock lists from PDFs** get no automatic counters. Their items go to the sheet, and replies for them are `suggest` only.
+  - at most 2 counters per offer, asks not counted (DEC-063, DEC-034)
+- **Stock lists from PDFs** get no automatic counters. Their items go to the sheet, and replies for them are `suggest` only, except the holding reply acknowledging the list, which goes on its own (DEC-056; Vishal, 24 Oct).
 - **Guardrails** (`njt/guardrails.py`, every send goes through it):
   - Sending is allowed only if:
     - the kill switch is off (`.env` `AGENT_SENDING_ENABLED` and the Control tab cell)
@@ -307,11 +318,11 @@ After a counter:
   - pauses sending there for `takeover_pause_hours`
   - marks open offers `human_handling`
 - **Quiet window (Proposed, 8 Oct 2026; DEC-018):** traders often split one offer across several quick messages.
-  - Before any outbound action in a chat (sending, or writing a draft to Pending Replies), wait until the trader has been silent there for `conversation.quiet_window_seconds` (config, default 75).
+  - Before any outbound action in a chat (sending, or writing a draft to Approve Replies), wait until the trader has been silent there for `conversation.quiet_window_seconds` (config, 30 since DEC-059; was 75).
   - Each new trader message in that chat restarts the window. Each chat has its own window.
   - When it ends, decide on the chat's state as it is then, so continuation messages are already merged into their offer.
   - Recording is never delayed: every inbound message is still stored and logged at once (coverage). Only outbound actions wait.
-  - The timer job must run at least as often as the window.
+  - The timer job must run at least as often as the window. Since DEC-059, `serve` also runs a pass as each message arrives and again as its window ends (a reply about 30–35 s after the trader's last message), and reads several new messages at once (`extraction.parallel_reads`), each with only its own chat as context.
 - **Outbox:** every send is recorded before the API call; retries are idempotent; delivery and failure statuses come back from status webhooks.
 
 ## 11. Live channel
@@ -322,7 +333,7 @@ After a counter:
   - send a template
   - fetch media
 - **`meta_cloud.py`:** Meta Cloud API. Used now with the test number, and later if NJT ever goes direct.
-- **`bsp.py`:** finished in C3, once NJT picks a partner.
+- **`infobip.py`** (DEC-039; was `bsp.py`): NJT's partner is Infobip. Webhooks are Infobip subscriptions, one per kind, made with `purchase_agent.webhook.subscriptions`, in a group of their own and limited to the purchase number.
   - Some partners pass Meta's payload through unchanged; others wrap it and rename events. For example, the echo event is called `message.echo` by one partner and `smb_message_echoes` by Meta.
   - Map whichever arrives to the same `Message` model with `direction=echo`.
 - **Webhook (`webhook/app.py`):**
@@ -356,7 +367,7 @@ After a counter:
 - **Run:** `pushes` is a CLI with `--dry-run` that prints what would be sent. Live pushes are triggered by Vishal or NJT, not on a schedule, until the pilot has settled.
 - **Template category:** Meta assigns utility or marketing at review. Store the category and log the cost per send.
 
-## 13. PDF stock lists (and optional Excel)
+## 13. PDF and Excel stock lists
 
 - On a document message:
   1. store the file
@@ -378,13 +389,14 @@ After a counter:
 
 | Tab | One row per | Columns |
 |---|---|---|
-| Offers Log | offer item (plus one row per non-item record) | received_at, trader, trader_phone, source (text/pdf/photo/voice), item summary, config fields, condition, gst_terms, qty, their_price, target_price, ratio, requirement_ref, outcome, status, flags, media_link, message_ref |
+| Offers Log | offer item (plus one row per non-item record, except a text with no offer: a greeting, thanks or deleted message stays in the database, DEC-065) | received_at, trader, trader_phone, source (text/pdf/photo/voice), item summary, config fields, condition, gst_terms, qty, their_price, target_price, ratio, requirement_ref, outcome, status, flags, media_link, message_ref |
 | Winning | offer that reached winning_pending_confirmation | date, trader, trader_phone, config, condition, qty, their_price, our_target, ratio, requirement_ref (link to the requirement row), status (pending NJT confirmation), buyer, notes |
 | Lost | offer that ended | date, trader, trader_phone, config, qty, their_last_price, our_last_counter, target, reason_lost, requirement_ref |
 | Escalations | offer or message needing a human | date, trader, reason, summary, media_link, suggested_next_step, assigned_buyer, resolved |
-| Pending Replies | draft awaiting a buyer | chat, offer, draft_text, approve (checkbox), edited_text, status |
+| Approve Replies (was Pending Replies, DEC-065) | draft awaiting a buyer | chat, offer, draft_text, approve (checkbox), edited_text, status |
 | Traders | trader (maintained by NJT/us) | name, phone, opted_in, opted_in_at, pilot, agent_enabled, notes |
 | Pushes | push | date, trader, requirements, template, status, follow_up, replied |
+| PO Tracking (DEC-028) | To Purchase row | requirement, date_added, po_due, po_date, po_status, goods_due, received, goods_status, status_now, flags; written to NJT's own sheet only |
 | Control | — | sending_enabled, last_job_run, pipeline_version |
 
 Rows update in place by `offer_id` (stored in a hidden column). The sheet writer is idempotent.
@@ -433,7 +445,7 @@ Generated by `njt/pilot_report.py` as Markdown plus a sheet tab, for any date ra
 | Cost | LLM and WhatsApp spend; cost per offer |
 | Findings | issues found and recommended next steps (written by Vishal) |
 
-PO conversion and 4-day metrics are excluded (parked).
+PO deadlines (DEC-028) are included: the share of To Purchase rows with a PO within 5 days and goods within 10 (`njt/po_tracking.py`).
 
 ## 17. Phases and milestones
 
@@ -442,18 +454,18 @@ PO conversion and 4-day metrics are excluded (parked).
 | **A** | **Core pipeline. No NJT inputs needed.** | | **Week 1** | |
 | A1 | Scaffold: pyproject, config loader (`config_hash`), `.env`, store, all schemas | — | | Schemas validate; `uv run pytest` runs |
 | A2 ⏸ | Pricing engine. First check whether Lists holds values or only import formulas (if empty, stop and report). Read the formulas, comments and named ranges, then go straight to code: engine + vocabulary normaliser + config switches + `test_pricing.py`. Then write a one-page `docs/pricing_logic.md` listing anything that differs from `PRICING_NOTES.md`. **Stop for review with the test results.** | xlsx | | `test_pricing.py` reproduces every sheet-computed price available, exactly. Invalid combos give no price, as the sheet does. |
-| A3 | Demand matcher (Open Demand + synthetic To Purchase) | A2 | | Correct pools matched on invented cases; mapping table built |
+| A3 | Demand matcher (To Purchase, DEC-030) | A2 | | Correct pools matched on invented cases; mapping table built |
 | A4 | Decide + routing + sinks: outcomes (§9), Offers Log/Winning/Lost/Escalations to CSV and the Vero test sheet, coverage check | A2, A3 | | `test_outcomes.py`, `test_coverage.py` pass; sheet populated from synthetic records |
 | A5 | Extraction v0 (intent + items, versioned prompts, cache, cost log); export parser on the self-made test export; eval harness; `eval/synthetic/` set | OpenAI key + model | | End-to-end run on synthetic messages; parser handles the test export with 0 unparsed lines; eval runs |
-| **B** | **Live loop on Meta's test number** | | **Week 2** | |
-| B1 | Channel adapter + webhook + media store + outbox + status events | Meta test app | | A message from Vishal's phone becomes sheet rows; a photo is stored and linked |
+| **B** | **Live loop on a fake Infobip** (DEC-039) | | **Week 2** | |
+| B1 | Channel adapter (Infobip) + local fake + webhook + media store + outbox + status events | — | | A message from Vishal's phone becomes sheet rows; a photo is stored and linked |
 | B2 | Conversation layer: states, reply templates, autonomy modes, Pending Replies approval, takeover, kill switch, guardrails, per-chat quiet window before any outbound action (Proposed, §10). Draft `reply_templates.md` as you go; sending stays limited to the allowlisted test numbers, and Vishal reviews the wording before live sending. | B1 | | `test_guardrails.py` passes; full loop on the test number: offer → ask → answer → counter (approved) → revision → Winning |
 | B3 | Pushes + follow-ups + opt-in/STOP + reply linking (test templates) | B2 | | Dry run correct; a push and a follow-up delivered to Vishal's phone; the reply links to the requirement |
 | B4 | PDF stock lists (and optional Excel) on self-made PDFs | A5 | | A 2-page invented list becomes priced rows; a 0-item PDF escalates |
 | **C** | **Real data and NJT setup, as inputs arrive** | | **Week 2** | |
 | C1 | NJT exports: parser variants, `profile.md`, gold-set labelling (humans), eval on dev, fix the top errors, holdout once. PDF gold set if lot files arrive. | exports | | Holdout report; profile answers how many offers arrive as attachments |
 | C2 | NJT sources: master sheet + To Purchase via the Sheets API; apply NJT's answers by flipping switches; sanity-check pricing against past purchases | access, answers | | `pricing_rules_unconfirmed` cleared where answered |
-| C3 | Deploy on NJT's hosting; NJT number through the partner (`bsp.py`); templates approved in NJT's account; UAT test set agreed with NJT; dry run on real traffic with sending off | NJT setup | | Live inbound recorded on NJT's number with sending off; UAT set run with coverage 100% |
+| C3 | Run on NJT's machine (DEC-057: `serve` behind Tailscale Funnel); NJT's number through Infobip with coexistence (`infobip.py`); templates approved in NJT's account; UAT test set agreed with NJT; dry run on real traffic with sending off | NJT setup | | Live inbound recorded on NJT's number with sending off; UAT set run with coverage 100% |
 | **D** | **Pilot** | | **Weeks 3–4** | |
 | D1 | Pilot ops: turn on live sending for 3–5 traders; daily check of Escalations and errors; fixes | C3 | | Pilot running; UAT passed |
 | D2 | Pilot report | D1 | | Report generated for the pilot period |
@@ -465,7 +477,6 @@ Nothing in scope gets cut. If time runs short:
 ## 18. Out of scope / parked
 
 - Voice transcription (add-on); photo processing (link only).
-- 4-day / PO tracking and PO metrics. Parked, but keep received/pushed/closed timestamps.
 - Accepting offers, purchase orders, payments, delivery commitments.
 - ERP integration; writing to NJT's source sheets.
 - Unofficial WhatsApp automation; reading WhatsApp groups.
