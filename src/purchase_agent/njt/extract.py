@@ -20,7 +20,7 @@ from purchase_agent.core.llm import LLM, LLMResult, Usage
 from purchase_agent.core.message import Message
 from purchase_agent.njt.vocabulary import CpuTier
 
-PROMPT_VERSION = "extract_v9"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052)
+PROMPT_VERSION = "extract_v13"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073)
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
 DOCUMENT_PROMPT_VERSION = "document_v5"  # v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
 DOCUMENT_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{DOCUMENT_PROMPT_VERSION}.md").read_text(encoding="utf-8")
@@ -58,6 +58,11 @@ class ExtractedItem(BaseModel):
     battery_raw: str | None
     display_raw: str | None
     paint_raw: str | None
+    # DEC-073: what those answers mean, against NJT's Proposal Form (Paint: Done / Need to Paint; Display: Grade A /
+    # K/B Imprint / White Patches; Battery: > 70% & 2 hrs backup / Not Good); null when nothing is written
+    paint_check: Literal["fine", "needs_paint"] | None
+    screen_check: Literal["clean", "keyboard_imprint", "white_patches", "other_marks"] | None
+    battery_check: Literal["good", "not_good"] | None
     qty: int | None
     price_text: str | None
     price_kind: Literal["per_unit", "lot", "unknown"]
@@ -68,7 +73,7 @@ class ExtractedItem(BaseModel):
 
 class Ask(BaseModel):
     kind: AskKind
-    summary: str  # what is asked, in a few English words: the Needs Reply tab shows it
+    summary: str  # what is asked, in a few English words: the Trader Questions tab shows it
 
 
 class MessageExtraction(BaseModel):
