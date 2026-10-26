@@ -22,6 +22,8 @@ Test-only settings still on: `decide.ask_timeout_hours` and `lost_after_hours` a
 
 ## Before the pilot (23 Oct)
 
+27 Oct: the message to NJT for what is still needed (pilot traders, the number, templates, the Drive folder, buyers' emails for the sheet; no automatic counters or alerts until the handler is confirmed) is in `docs/handover/message_to_njt.md`; the review pack for NJT is `data/out/NJT_review_pack_2026-10-27.zip` (not committed); running the agent on NJT's machine: `docs/DEPLOYMENT.md`.
+
 The full checklist, with what each item involves and why, is in `docs/OVERVIEW.md` §4. In short:
 
 | # | Must be done | Who | Stands |
@@ -34,8 +36,8 @@ The full checklist, with what each item involves and why, is in `docs/OVERVIEW.m
 | 6 | Buyer roles (N5): drafts, Needs Reply, Escalations | NJT | Not blocking (Vishal, 23 Oct): NJT's own matter |
 | 7 | Reply wording (`reply_templates.md`), and the facts LLM replies may state (S14) | Vishal | Done 23 Oct (DEC-056); S14 answered: no review before the pilot |
 | 8 | UAT set agreed, and a dry run on real traffic with sending off (C3) | Vishal, NJT, Claude | Not started |
-| 9 | Housekeeping and commit before deploying | Vishal | Nothing committed since 6f907c2 |
-| 10 | `live_sending` on | Vishal | Last |
+| 9 | Housekeeping and commit before deploying | Vishal | Done 27 Oct: committed through a91db5d; test timers restored (12 h, 48 h) |
+| 10 | `live_sending` on | Vishal | On, 27 Oct (Vishal). Still only to traders ticked agent_enabled and pilot |
 
 Recommended: holdout v2 (Vishal labels 300; about $1.50 to score), the 5,000-message run (about $20), and re-reading the 5 lot files (about $0.65). Off until their inputs arrive: pushes (S7), buyer alerts, automatic counters (`rules_confirmed`, N9, P34), file links (S9), and the lot quotation file (DEC-055, parked by Vishal 23 Oct; three questions before building, in OVERVIEW §5).
 
