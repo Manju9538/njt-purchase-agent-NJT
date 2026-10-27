@@ -473,6 +473,26 @@ def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
     assert [r["action"] for r in acc.step(7)] == ["accepted_reply"]
 
 
+def test_an_offer_njt_doesnt_need_hears_so(tmp_path):
+    """DEC-074 (Vishal, 28 Oct): an offer not in NJT's To Purchase was closed in silence (spec §9 rule 6). It now
+    hears "we don't need this right now", once, quoting it; with other items in the message that NJT does need, the
+    reply names the ones it doesn't, and the others go on as usual."""
+    texts = {*replies.NOT_NEEDED["en"], *replies.NOT_NEEDED["hi"]}
+    c = Chat(tmp_path)
+    c.says("dell", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="not_in_demand", tab="Offers Log")])
+    sent = c.step(1)
+    assert [(r["action"], r["reply_to"]) for r in sent] == [("not_needed", "dell")] and sent[0]["text"] in texts, sent
+    assert len(c.step(2)) == 1, "said twice"
+
+    mixed = Chat(tmp_path / "mixed")
+    mixed.says("two", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash, HP 840 G5 i5 8th 8/256 10 pcs 18k cash",
+               [item(), item(item_index=2, **HP, outcome="not_in_demand", tab="Offers Log")])
+    sent = {r["action"]: r for r in mixed.step(1)}
+    assert "counter_at_target" in sent and "840" in sent["not_needed"]["text"] and "5490" not in sent["not_needed"]["text"], sent
+    for text in (*texts, sent["not_needed"]["text"]):  # nothing a guardrail stops: no price, nothing that commits NJT
+        assert not problems(msg(text, "not_needed", walk=None), ctx()), text
+
+
 BARE = {"brand": None, "model_raw": None, "cpu_tier": None, "price_text": "14k", "price_kind": "unknown", "gst_terms": "unknown"}
 HP = dict(item=OTHER["item"], target_inr=14000.0, extracted={"brand": "HP", "model_raw": "840 G5", "price_text": "18k",
                                                               "gst_terms": "cash", "price_kind": "per_unit"})

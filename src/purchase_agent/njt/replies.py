@@ -12,7 +12,7 @@ trader doesn't read the same words every time. Hinglish uses "hum" forms ("batat
 - grade_a_check: DEC-027's three checks for Grade A offers, one per message, after everything else
 - counter: NJT's price per item, in the trader's own GST terms, "subject to confirmation"
 - holding replies, after an acceptance or a decline: nothing that commits NJT, never a price
-- acknowledge, not_needed: off by default (config `autonomy`)
+- acknowledge: a hello back to a greeting; not_needed: an offer NJT doesn't need (DEC-074)
 """
 
 from __future__ import annotations
@@ -118,7 +118,18 @@ HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}
 DECLINED = {"en": ["No problem sir, do share if anything else comes up."], "hi": ["Koi baat nahi ji, aur kuch ho to bhejiye."]}
 ACKNOWLEDGE = "Thanks, we have noted your offer and will get back to you."  # off, not built
-NOT_NEEDED = "Thanks. We don't need {items} right now."  # off, not built
+# DEC-074: an offer not in NJT's To Purchase. "this" when the message had nothing else; else the items named
+NOT_NEEDED = {"en": ["Thanks sir, we don't need this right now. Will message you when we do."],
+              "hi": ["Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge."]}
+NOT_NEEDED_SOME = {"en": ["Thanks sir, we don't need the {items} right now. Will message you when we do."],
+                   "hi": ["Thanks ji, abhi {items} ki zarurat nahi hai. Zarurat hogi to message karenge."]}
+
+
+def not_needed(records: list[dict], everything: bool, lang: str = "en", seed: int = 0) -> str:
+    """The reply for offers NJT doesn't need: "this" when they were all the message offered, else named."""
+    if everything:
+        return pick(NOT_NEEDED, lang, seed)
+    return pick(NOT_NEEDED_SOME, lang, seed).format(items=" and ".join(label(r) for r in records))
 
 
 def label(record: dict) -> str:

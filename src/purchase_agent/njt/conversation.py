@@ -73,13 +73,13 @@ UNDELIVERED = {"undeliverable", "rejected", "expired"}  # Infobip's delivery gro
 LINKED_INTENTS = {"details_answer", "price_revision"}
 DOCUMENTS = {"pdf", "spreadsheet"}
 TEXT_LIST = "text_stock_list"  # pipeline.TEXT_LIST: a stock list pasted as text (DEC-061)
-NOT_BUILT = ("not_needed",)  # spec §10's optional replies: off by default, not built (acknowledge: greetings, DEC-065)
 LIST_ASKS = {"requirements", "quantity_needed"}  # answered with the requirement list (njt/pushes.py sends it)
 PERSON_ASKS = {"payment_pickup_po", "photos_inspection"}  # only a person answers: a holding reply, and Trader Questions
 NEGOTIATION_ASKS = {"our_price", "best_price", "other"}  # with a new price during a negotiation, part of it (DEC-068)
 HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("offer_hold", replies.OFFER_HOLD),
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
-         "greeting": ("acknowledge", replies.GREETING_REPLY)}  # a greeting on its own: hello back (DEC-065)
+         "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
+         "not_needed": ("not_needed", None)}  # an offer NJT doesn't need: said so, its items named (DEC-074)
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
 APPROVAL = "Needs your approval"  # how a counter's detail in Approve Replies starts when a buyer must approve it
@@ -174,10 +174,6 @@ def new_state() -> dict:
 
 class Conversation:
     def __init__(self, s: Settings, store: Store, channel: Channel) -> None:
-        on = [a for a in NOT_BUILT if mode(s, a) != "off"] + (["not_in_demand_reply"]
-                                                                             if s.decide.get("not_in_demand_reply") else [])
-        if on:
-            raise SystemExit(f"{', '.join(on)}: switched on in config, but not built yet (spec §10's optional replies)")
         self.s, self.store, self.ch = s, store, channel
         self.traders: dict[str, dict] = {}  # the Traders tab by phone digits (the job sets it each run)
         self.sending_enabled = False  # the Control tab's sending_enabled; False without a sheet (fail safe)
@@ -316,6 +312,10 @@ class Conversation:
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and not asks and replies.GREETING.match(m.text or "") \
                 and not any(r.get("item_index") is not None for r in out):
             self.store.set_hold(m.chat_id, "greeting", m.message_id)  # "hi sir" alone: hello back; thanks or ok: nothing
+        if mode(self.s, "not_needed") != "off" and not (until and datetime.fromisoformat(until) > m.sent_at) \
+                and m.attachment_kind not in DOCUMENTS and not text_list \
+                and any(r.get("item_index") is not None and r.get("outcome") == "not_in_demand" for r in out):
+            self.store.set_hold(m.chat_id, "not_needed", m.message_id)  # "we don't need this right now" (DEC-074)
         quoted = self._quoted(m)
         about = next(iter(quoted)) if len(quoted) == 1 else None  # a question about the offer it quotes (26 Oct)
         # a new price during a negotiation: its question ("can we do 15k?") is part of it, answered by the counter
@@ -836,6 +836,15 @@ class Conversation:
         of the same kind within conversation.hold_same_kind_minutes covers this one (five photos in a row: one
         "noted")."""
         action, texts = HOLDS[kind]
+        if kind == "not_needed":  # the offers of that message NJT doesn't need, named unless they were all of it
+            items = [o for o in self.store.offers(chat, (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED))
+                     if o["record"].get("message_id") == reply_to]
+            unwanted = [o["record"] for o in items if o["record"].get("outcome") == "not_in_demand"]
+            if not unwanted:
+                return False
+            text = replies.not_needed(unwanted, len(unwanted) == len(items), self.lang(chat, now), self._seed(chat))
+            return bool(self._out(chat, [], action, None, text, now, reply_to=reply_to,
+                                  label_models=[replies.label(r) for r in unwanted]))
         if kind == "greeting":  # the trader's hello (DEC-068)
             if self.s.conversation.get("greetings") and not self._greeting_due(chat, now):
                 return False  # the agent has greeted this conversation already

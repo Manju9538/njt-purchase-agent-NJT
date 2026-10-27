@@ -123,6 +123,7 @@ Nothing in them commits NJT or carries a price. Each quotes the trader's message
 | a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | `list_hold`: auto. The one list reply that goes on its own (Vishal, 24 Oct): no price, no commitment |
 | the trader accepts our counter | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `accepted_reply`: auto |
 | the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `winning_reply`: auto |
+| an offer not in NJT's To Purchase (DEC-075; NJT said silent on 8 Oct, D4: to reconfirm), once, quoting it | Thanks sir, we don't need this right now. Will message you when we do. With other items NJT needs: "we don't need the <item> right now" | Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge. | `not_needed`: auto |
 | the trader declines: ends the deal ("nahi dena", "sold out"; DEC-071), not turning down our price | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
 | (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
 | a greeting on its own ("hi sir", "good morning"; DEC-065) | Hello sir, please share your stock and rates. | Namaste ji, apna stock aur rate bhej dijiye. | `acknowledge`: auto. Thanks and ok get nothing |
@@ -140,7 +141,6 @@ In the trader's language, one or two short sentences, the way a buyer chats, onl
 | Action | Message |
 |---|---|
 | acknowledge | Thanks, we have noted your offer and will get back to you. |
-| not_needed | Thanks. We don't need {items} right now. |
 
 ## What a message may never say (guardrails)
 
