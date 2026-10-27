@@ -90,6 +90,22 @@ def test_the_sheet_reads_in_plain_words():
     assert clean("a buyer counters (DEC-026, DEC-061); asked (autonomy.ask_missing off)") == "a buyer counters; asked"
 
 
+def test_answers_and_unsettled_prices_have_no_rows_of_their_own():
+    """DEC-077 (Vishal, 28 Oct): "dell 5420", answering which offer a price was for, became a row of its own beside the
+    offer it added details to; a price waiting on that question was a blank row. An answer that only adds details
+    updates its offer's row; a price waiting on "which offer?" shows once it is settled as a new offer or goes to a
+    person, never when it moved to an earlier offer."""
+    base = dict(message_id="m1", chat="chat", sender="Trader", sender_phone=None, line_no=None,
+                sent_at="2026-10-28T10:00:00+05:30", item="Dell 5420 i5-11 16/512", condition="grade_a", gst_terms="incl_gst",
+                qty=10, their_price_inr=27000.0, status="priced", target_inr=26000.0, ratio=1.04, missing="", flags="",
+                attachment_kind=None, media_ref=None, sheet_labels="", reason="", tab=OFFERS_LOG)
+    records = [dict(base, record_id="added", outcome="details_added"),
+               dict(base, record_id="asking", outcome="incomplete", sheet_hidden=True),
+               dict(base, record_id="shown", outcome="incomplete", sheet_hidden=False)]
+    shown = {r["offer_id"] for rows in route(records).values() for r in rows}
+    assert shown == {"shown"}, shown
+
+
 def test_the_config_column_says_what_priced_it_and_the_grade_a_answers():
     """DEC-072 (Vishal, 26 Oct): "battery not extracted": it was, but no column showed the Grade A answers. No new
     columns: the config column gives the template's inputs, the screen in inches and the graphics card in words, then

@@ -599,6 +599,24 @@ def test_a_new_price_for_an_old_offer_asks_which(tmp_path, answer, earlier):
         assert nxt[-1]["text"] in {*replies.QUESTIONS["device_type"]["en"], *replies.QUESTIONS["device_type"]["hi"]}, nxt[-1]
 
 
+def test_a_detail_goes_to_the_offer_just_discussed(tmp_path):
+    """DEC-077 (Vishal, 28 Oct): "with gst" right after "27000" was a detail for the offer just discussed, but a Winning
+    offer from the day before stood beside it, neither waiting on a question: a tie, so the agent asked which. Real
+    chats keep Winning offers for days. A reply goes to the offer the trader was just talking about when every other
+    is older than conversation.recent_offer_minutes."""
+    c = Chat(tmp_path)
+    old = {"item": 'Dell 5480 i5-7 8/256 14"', "extracted": {"brand": "Dell", "model_raw": "5480", "price_text": "12k",
+                                                            "gst_terms": "cash", "price_kind": "per_unit"}}
+    c.says("old", -1500, "Dell 5480 i5 7th 8/256 20 pcs 12k cash", [item(**old, outcome="near_target", tab="Winning")])
+    now = {"item": 'Dell 5420 i5-11 16/512 15"', "extracted": {"brand": "Dell", "model_raw": "5420", "price_text": "27000",
+                                                              "gst_terms": "unknown", "price_kind": "per_unit"}}
+    c.says("offer", 0, "dell 5420 i5 11th 16/512 27000", [item(**now, outcome="near_target", tab="Winning")])
+    c.says("gst", 2, "with gst", [item("details_answer", item="? ?/?", outcome="incomplete", missing="device_type",
+                                       extracted={**BARE, "price_text": None, "gst_terms": "incl_gst"})])
+    every = ("open", "winning_pending_confirmation", "escalated", "closed", "lost")
+    assert not [o for o in c.store.offers(c.chat, every) if o["thread_id"] == "gst-1"], "filed as an offer of its own"
+
+
 @pytest.mark.parametrize("answer, ends", [("hp wala", "hp"), ("naya hai", "new"), ("pata nahi", "person")])
 def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends):
     """DEC-073 (Vishal, 27 Oct: "the agent should ask first to the trader then escalate if it is unclear"): a new price
@@ -615,6 +633,7 @@ def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends)
     c.says("16k", 5, "16k last", [item("price_revision", item="? ?/?", their_price_inr=16000.0, outcome="incomplete",
                                        missing="device_type", extracted=BARE)])
     assert not c.store.offers(c.chat, ("escalated",)), "went to a person before asking"
+    assert c.talk._latest(c.chat, "16k-1")["record"].get("sheet_hidden"), "shown before it was settled"
     asked = c.step(6)[-1]
     assert asked["action"] == "ask_missing" and "5490" in asked["text"] and "840" in asked["text"], asked
     assert asked["reply_to"] == "16k", asked
@@ -624,6 +643,7 @@ def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends)
     c.step(8)
     hp = c.talk._latest(c.chat, hp_thread)
     escalated = c.store.offers(c.chat, ("escalated",))
+    assert c.talk._latest(c.chat, "16k-1")["record"].get("sheet_hidden") == (ends == "hp")  # moved: never shown
     if ends == "hp":
         assert hp["record"]["their_price_inr"] == 16000.0 and hp["record"]["message_id"] == "16k", hp["record"]
     elif ends == "new":

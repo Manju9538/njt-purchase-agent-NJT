@@ -224,6 +224,8 @@ def route(records: list[dict]) -> dict[str, list[dict]]:
         row = _row(r)
         if r["outcome"] == "not_an_offer" and not r.get("attachment_kind"):
             continue  # a greeting, thanks or a deleted message: in the database, not the sheet (DEC-065)
+        if r["outcome"] == "details_added" or r.get("sheet_hidden"):
+            continue  # an answer updates its offer's own row; a price waiting on "which offer?" shows once settled (DEC-077)
         tabs[OFFERS_LOG].append(row)
         if r["tab"] != OFFERS_LOG:
             tabs[r["tab"]].append({**row, "status": "pending NJT confirmation"} if r["tab"] == WINNING else row)

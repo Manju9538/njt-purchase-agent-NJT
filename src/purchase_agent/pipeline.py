@@ -85,6 +85,7 @@ class Record(BaseModel):
     battery_check: str | None = None
     offer_status: str = ""  # spec §6.4's lifecycle, kept by the conversation layer (B2); "" offline
     stage: str = ""  # who has the offer and what it waits for, in words: the Offers Log's status (26 Oct); "" offline
+    sheet_hidden: bool = False  # a price waiting on "which offer is this for?": no row until settled (DEC-077)
     thread_id: str = ""  # the offer this version belongs to: its sheet rows are keyed by it (B2); "" offline
     last_counter_inr: float | None = None  # our last counter, in the trader's GST terms
     lost_reason: str = ""  # price_above_band / trader_declined / no_reply

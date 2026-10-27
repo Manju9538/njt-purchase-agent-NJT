@@ -165,6 +165,11 @@ def status_for(record: dict) -> str:
     return OPEN if record.get("outcome") in ("incomplete", "above_band") else CLOSED
 
 
+def _active(o: dict) -> datetime:
+    """When an offer was last talked about: its latest version from the trader, or our latest message about it."""
+    return max(datetime.fromisoformat(t) for t in (o["record"].get("sent_at"), o["state"].get("since")) if t)
+
+
 def _brand(record: dict) -> str:
     return str((record.get("extracted") or {}).get("brand") or "").strip().lower()
 
@@ -320,6 +325,7 @@ class Conversation:
                      "record": {**r, "thread_id": thread}, "state": dict(prev["state"]) if prev else new_state()}
             if which:
                 offer["state"]["which"] = which  # asked first: that offer, or a new one (DEC-071)
+                offer["record"]["sheet_hidden"] = True  # no row until it is settled (DEC-077)
             self._save(offer, status, **({} if status in ACTIVE else {"waiting": None}))  # an ended thread waits on nothing
             out.append(offer["record"])
             filed.append((offer["record"], offer["state"]))
@@ -388,8 +394,9 @@ class Conversation:
     def _link(self, r: dict, m: Message, pool: list[dict]) -> dict | list[dict] | None:
         """The offer an answer or revision continues (spec §6.2; DEC-073): the one it quotes; else told apart by what
         it names (a model number, else the brand), then the one our latest message was about (a counter or a
-        question), then an open offer before a Winning one. None: a new offer (it names another model). Several
-        left: those offers; the trader is asked which."""
+        question), then the one the trader was just talking about when every other is older than
+        conversation.recent_offer_minutes (DEC-077), then an open offer before a Winning one. None: a new offer (it
+        names another model). Several left: those offers; the trader is asked which."""
         if m.reply_to:  # quoting our ask or counter, or one of the trader's own offer messages
             quoted = self._quoted(m)
             if quoted:
@@ -411,6 +418,9 @@ class Conversation:
         if len(pool) > 1 and waiting:  # what the trader answers: our latest message, a counter or a question
             last = max(o["state"]["since"] for o in waiting)
             pool = [o for o in waiting if o["state"]["since"] == last]
+        if len(pool) > 1:  # real chats keep Winning offers for days: the one just discussed (DEC-077)
+            window = timedelta(minutes=self.s.conversation.get("recent_offer_minutes", 30))
+            pool = [o for o in pool if m.sent_at - _active(o) <= window] or pool
         if len(pool) > 1:
             pool = [o for o in pool if o["status"] == OPEN] or pool
         return pool[0] if len(pool) == 1 else pool
@@ -449,6 +459,7 @@ class Conversation:
         if not replied:
             if hours <= self.s.decide["ask_timeout_hours"]:
                 return True
+            self._record(o, sheet_hidden=False)  # settled without an answer: its row shows (DEC-077)
             if several:
                 self._hand_over(o["chat_id"], o, "asked which offer the price was for: no reply", now)
             else:
@@ -465,6 +476,7 @@ class Conversation:
         if chosen:
             self._move(o, chosen)
             return False
+        self._record(o, sheet_hidden=False)  # a new offer, or one for a person: its row shows (DEC-077)
         if several and value != "new":
             self._hand_over(o["chat_id"], o, "asked which offer the price was for: the reply didn't say", now,
                             quote=replied[-1].message_id)
