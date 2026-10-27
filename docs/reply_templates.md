@@ -14,7 +14,7 @@ Rewritten 23 Oct after Vishal's review (DEC-056). NJT's review of the Hinglish w
 
 ## Questions (`ask_missing`, autonomy: auto)
 
-One per message; only screen size and touch share one (DEC-034). Asked in this order, deal-breakers first (`decide.ask_order`), each once.
+One per message; only screen size and touch share one (DEC-034). Asked in this order, deal-breakers first (`decide.ask_order`), each once. A reply that doesn't answer (more stock, a correction) leaves the question open: once the chat is quiet it is asked again, for every offer still missing that detail, new ones too; passed over twice, a person follows up (`decide.max_asks`, DEC-078). One answer to a question that named several offers answers each of them.
 
 | Missing | English | Hinglish |
 |---|---|---|
@@ -114,15 +114,15 @@ Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi ya
 
 ## Holding and closing replies (DEC-056)
 
-Nothing in them commits NJT or carries a price. Each quotes the trader's message. Holding replies go by kind (a question, an offer or photo, a stock list), so a "Noted" never stops a "Got the list"; one of the same kind within 10 minutes covers the next, so five photos in a row get one "Noted", quoting the last (`conversation.hold_same_kind_minutes`, DEC-058).
+Nothing in them commits NJT. Only the recap carries a price: the trader's own, or our counter they accepted, always "subject to confirmation" and never above the walk-away (DEC-078). Each quotes the trader's message. Holding replies go by kind (a question, an offer or photo, a stock list), so a "Noted" never stops a "Got the list"; one of the same kind within 10 minutes covers the next, so five photos in a row get one "Noted", quoting the last (`conversation.hold_same_kind_minutes`, DEC-058).
 
 | When | English | Hinglish | Autonomy |
 |---|---|---|---|
 | a question only a person can answer | Sure sir, will check and get back to you. / Let me check with the team and get back to you, sir. | Ji, check karke batate hain. / Ji, team se check karke batate hain. | `escalation_hold`: auto |
 | an offer or photo goes to a person (Ask NJT, Grade B, a large lot, a newer processor, a link that can't be told…) | Noted sir, will check and get back to you. | Note kar liya ji, check karke batate hain. | `offer_hold`: auto |
 | a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | `list_hold`: auto. The one list reply that goes on its own (Vishal, 24 Oct): no price, no commitment |
-| the trader accepts our counter | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `accepted_reply`: auto |
-| the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks | Thanks sir, will get back to you shortly. | Thanks ji, thodi der mein batate hain. | `winning_reply`: auto |
+| the trader accepts our counter: the recap at our counter's price (DEC-078) | Thanks sir. We have your offer as: HP 840 G6 i5 8th 8/256 14" Grade A, non-touch, no graphics card, all working, 10 pcs, at 18.5k/pc incl. GST, subject to confirmation. Will get back to you shortly. Several offers: one line each, then "All subject to confirmation." | Thanks ji. Aapka offer humare paas aise hai: …, subject to confirmation. Thodi der mein batate hain. | `accepted_reply`: auto |
+| the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks; the recap at their price (DEC-078). Only what the agent knows is stated; a lot's line has no price | as above | as above | `winning_reply`: auto |
 | an offer not in NJT's To Purchase (DEC-075; NJT said silent on 8 Oct, D4: to reconfirm), once, quoting it | Thanks sir, we don't need this right now. Will message you when we do. With other items NJT needs: "we don't need the <item> right now" | Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge. | `not_needed`: auto |
 | the trader declines: ends the deal ("nahi dena", "sold out"; DEC-071), not turning down our price | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
 | (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
