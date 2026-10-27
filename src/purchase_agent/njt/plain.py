@@ -67,8 +67,8 @@ ACTIONS = {
     "ask_missing": "Question", "grade_a_check": "Grade A check", "counter_at_target": "Counter",
     "llm_reply": "Reply to their question", "ask_best_price": "Asked for their best price",
     "escalation_hold": "Holding reply", "offer_hold": "Holding reply", "list_hold": "Holding reply",
-    "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Closing reply",
-    "declined_reply": "Closing reply", "winning_reply": "Closing reply", "not_needed": "Not needed reply", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation",
+    "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Recap",
+    "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation",
 }
 MODES = {"auto": "Sent by the agent", "approve": "Needs your approval", "suggest": "For you to send from the app"}
 SEND_STATUS = {

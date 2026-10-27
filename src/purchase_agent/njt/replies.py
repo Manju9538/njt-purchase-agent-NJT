@@ -20,6 +20,8 @@ from __future__ import annotations
 import math
 import re
 
+from purchase_agent.njt import plain
+
 # Common Hindi words in Roman script. Two of them in a message of 3+ words make it Hinglish: 5.3% of traders' messages
 # in NJT's exports (23 Oct); NJT's own buyers wrote English 98% of the time
 _HINDI = frozenset("""hai hain nahi nhi nai kya kitna kitne kitni bhai bhaiya ji chahiye chaiye bhejo bhej karo kar
@@ -118,6 +120,40 @@ HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}
 DECLINED = {"en": ["No problem sir, do share if anything else comes up."], "hi": ["Koi baat nahi ji, aur kuch ho to bhejiye."]}
 ACKNOWLEDGE = "Thanks, we have noted your offer and will get back to you."  # off, not built
+# DEC-078: a Winning offer restated, so a misread detail is caught: config, the trader's answers, quantity, price
+RECAP = {"en": ("Thanks sir. We have your offer as: {lines}, {confirmation}. Will get back to you shortly.",
+                "Thanks sir. We have your offers as:\n{lines}\nAll {confirmation}. Will get back to you shortly."),
+         "hi": ("Thanks ji. Aapka offer humare paas aise hai: {lines}, {confirmation}. Thodi der mein batate hain.",
+                "Thanks ji. Aapke offers humare paas aise hain:\n{lines}\nSab {confirmation}. Thodi der mein batate hain.")}
+
+
+def _recap_line(r: dict) -> str:
+    e = r.get("extracted") or {}
+    parts = [label(r)]
+    if e.get("touch") is not None:
+        parts.append("touch" if e["touch"] else "non-touch")
+    if e.get("gpu_gb") is not None:
+        parts.append(f"{e['gpu_gb']} GB graphics" if e["gpu_gb"] else "no graphics card")
+    if (e.get("working") or "") in ("working", "not_working"):
+        parts.append("all working" if e["working"] == "working" else "not working")
+    for key, (name, words) in plain.CHECKS.items():
+        if meaning := words.get(r.get(key) or e.get(key) or ""):
+            parts.append(f"{name}: {meaning}")
+    if r.get("qty"):
+        parts.append(f"{r['qty']} pcs")
+    if r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
+        parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}")
+    return ", ".join(parts)
+
+
+def recap(records: list[dict], confirmation: str, lang: str = "en") -> str:
+    one, many = RECAP.get(lang, RECAP["en"])
+    lines = [_recap_line(r) for r in records]
+    if len(lines) == 1:
+        return one.format(lines=lines[0], confirmation=confirmation)
+    return many.format(lines="\n".join(f"- {line}" for line in lines), confirmation=confirmation)
+
+
 # DEC-074: an offer not in NJT's To Purchase. "this" when the message had nothing else; else the items named
 NOT_NEEDED = {"en": ["Thanks sir, we don't need this right now. Will message you when we do."],
               "hi": ["Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge."]}

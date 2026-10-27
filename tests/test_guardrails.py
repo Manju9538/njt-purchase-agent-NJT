@@ -443,7 +443,7 @@ def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
     within the band, so the offer went to Winning, and the agent said nothing. An offer that reaches Winning on the
     trader's own price, revised or new, hears "Thanks sir, will get back to you shortly" once, quoting that message,
     never a price; one that accepted our counter hears it once too, not twice."""
-    thanks = {*replies.ACCEPTED["en"], *replies.ACCEPTED["hi"]}
+    thanks = lambda text: CONFIRM.lower() in text.lower() and "pcs" in text  # the recap (DEC-078)  # noqa: E731
 
     def countered(c):
         o = c.offer()
@@ -455,9 +455,9 @@ def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
     countered(c)
     c.says("rev", 5, "hum 15k with gst se niiche nhi jaa payenge",
            [item("price_revision", outcome="near_target", tab="Winning", their_price_inr=15000.0, ratio=1.04)])
-    sent = [r for r in c.step(6) if r["text"] in thanks]
+    sent = [r for r in c.step(6) if thanks(r["text"])]
     assert [(r["action"], r["reply_to"]) for r in sent] == [("winning_reply", "rev")], sent
-    assert len([r for r in c.step(7) if r["text"] in thanks]) == 1, "thanked twice"
+    assert len([r for r in c.step(7) if thanks(r["text"])]) == 1, "thanked twice"
 
     new = Chat(tmp_path / "new")  # a new As Is offer at target: no checks to ask first
     new.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash", [item(outcome="at_or_below_target", tab="Winning", ratio=0.98)])
@@ -507,12 +507,81 @@ def reader(**words):
     return read
 
 
+DELL = {"item": 'Dell 5420 i5-11 16/512', "extracted": {"brand": "Dell", "model_raw": "5420", "cpu_tier": "i5", "cpu_gen": 11,
+        "ram_gb": 16, "storage_gb": 512, "price_text": "29500", "gst_terms": "incl_gst", "price_kind": "per_unit"}}
+E14 = {"item": 'Lenovo E14 i5-10 16/512', "extracted": {"brand": "Lenovo", "model_raw": "E14", "cpu_tier": "i5", "cpu_gen": 10,
+       "ram_gb": 16, "storage_gb": 512, "price_text": "24000", "gst_terms": "incl_gst", "price_kind": "per_unit"}}
+G7 = {"item": 'HP 840 G7 i7-10 16/512', "extracted": {"brand": "HP", "model_raw": "840 G7", "cpu_tier": "i7", "cpu_gen": 10,
+      "ram_gb": 16, "storage_gb": 512, "price_text": "33000", "gst_terms": "incl_gst", "price_kind": "per_unit"}}
+LIST = "lenovo e14 i5 10th gen 16/512 24000/-\ndell 5420 i5 11th gen 16/512 29500/-\nhp 840 g7 i7 10th gen 16/512 33000/-"
+
+
+def asking(field, **over):
+    return item(outcome="incomplete", missing=field, condition="as_is", **over)
+
+
+def test_a_trader_who_sends_more_stock_instead_of_answering(tmp_path):
+    """DEC-078 (Vishal, 28 Oct, the first real-pattern scenario): the agent asked "Laptop or desktop?"; the trader sent
+    the full list instead, then corrections; each message counted as an unclear answer, and three offers went to a
+    person. A message that doesn't answer keeps the question open. When the trader is quiet, it is asked again for
+    every item still missing that detail, the new ones too; the same item sent again is the same offer; and one
+    answer to a question that named several items is each of theirs."""
+    c = Chat(tmp_path)
+    c.says("one", 0, "dell 5420 i5 11th gen 16/512gb price 29500/- taxpaid", [asking("device_type", **DELL)])
+    assert c.step(1)[-1]["text"] in replies.QUESTIONS["device_type"]["en"]
+    c.sent(1)
+    c.says("list", 2, LIST, [asking("device_type", item_index=1, **E14), asking("device_type", item_index=2, **DELL),
+                             asking("device_type", item_index=3, **G7)])
+    asked = c.step(3)[-1]
+    assert not c.store.offers(c.chat, ("escalated",)), "went to a person"
+    assert asked["action"] == "ask_missing" and all(w in asked["text"] for w in ("5420", "E14", "840")), asked["text"]
+    threads = {o["thread_id"] for o in c.store.offers(c.chat, ("open",))}
+    assert len(threads) == 3 and "one-1" in threads, threads  # the list's Dell is the first offer, sent again
+    c.sent(3)
+    keep = ("record_id", "message_id", "intent", "missing")  # as the jobs do: the answer joins the offer's details
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}}
+    c.says("laptop", 4, "laptop", [item("details_answer", item="? ?/?", outcome="incomplete", missing="screen_in, touch",
+                                        condition="as_is", extracted={**BARE, "device_type": "laptop"})])
+    nxt = c.step(5)[-1]
+    assert not [o for o in c.store.offers(c.chat, ("open",)) if o["state"].get("which")], "asked which offer"
+    assert nxt["text"].startswith(replies.QUESTIONS["screen_in+touch"]["en"][0]) and "840" in nxt["text"], nxt["text"]
+
+
+def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
+    """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
+    c = Chat(tmp_path)
+    c.says("one", 0, "dell 5420 i5 11th gen 16/512gb price 29500/- taxpaid", [asking("device_type", **DELL)])
+    other = [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}]
+    for minute in (1, 3):
+        assert c.step(minute)[-1]["action"] == "ask_missing" and not c.store.offers(c.chat, ("escalated",))
+        c.sent(minute)
+        c.says(f"x{minute}", minute + 1, "aur bhi maal hai", other)
+    c.step(5)
+    assert c.store.offers(c.chat, ("escalated",)), "asked a third time"
+
+
+def test_a_winning_offer_hears_its_recap(tmp_path):
+    """DEC-078 (Vishal, 28 Oct): a Winning offer's closing reply restates the offer as the agent has it, the trader's
+    answers, config, quantity and price, subject to confirmation, so a misread detail is caught before NJT acts."""
+    c = Chat(tmp_path)
+    won = {**DELL, "extracted": {**DELL["extracted"], "touch": False, "gpu_gb": 0, "working": "working"}}
+    c.says("offer", 0, "dell 5420 ...", [item(outcome="near_target", tab="Winning", ratio=1.03, qty=10,
+                                              their_price_inr=27000.0, gst_terms="incl_gst", paint_check="fine", **won)])
+    recap = [r for r in c.step(1) if r["action"] == "winning_reply"]
+    assert len(recap) == 1, recap
+    text = recap[0]["text"]
+    for part in ("5420", "10 pcs", "27k", "non-touch", "no graphics card", "all working", "no paint needed"):
+        assert part in text, (part, text)
+    assert CONFIRM.lower() in text.lower() and not problems(msg(text, "winning_reply", walk=28500.0, phone=TRADER),
+                                                             ctx(label_numbers=label_numbers([replies.label(won)]))), text
+
+
 @pytest.mark.parametrize("said, settled", [("graphics card not available", True), ("bhai rate batao pehle", False)])
 def test_a_reply_the_words_dont_settle_is_read_for_its_meaning(tmp_path, said, settled):
     """DEC-076 (Vishal, 28 Oct): "graphics card not available" answered "Any graphics card?", but a word list in code
     knew only "no", "integrated", "without" and "nahi", so the offer went to a person. A reply that doesn't settle the
-    agent's question is read once more for what it means, and the offer goes on; only a reply that means nothing for
-    the question goes to a person."""
+    agent's question is read once more for what it means, and the offer goes on; a reply that means nothing for the
+    question leaves it open, asked again (DEC-078)."""
     c = Chat(tmp_path)
     c.talk.interpreter = reader(**{"not available": ("gpu_gb", "0")})
     c.talk.carry = lambda m, r, before: {**r, "missing": "", "outcome": "above_band"}  # priced again, as the jobs do
@@ -521,9 +590,10 @@ def test_a_reply_the_words_dont_settle_is_read_for_its_meaning(tmp_path, said, s
     assert asked["text"] in {*replies.QUESTIONS["gpu_gb"]["en"], *replies.QUESTIONS["gpu_gb"]["hi"]}, asked
     c.sent(1)
     c.says("reply", 2, said, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
-    c.step(3)
-    escalated = c.store.offers(c.chat, ("escalated",))
-    assert bool(escalated) != settled, escalated
+    again = c.step(3)[-1]
+    assert not c.store.offers(c.chat, ("escalated",))
+    if not settled:
+        assert again["text"] in {*replies.QUESTIONS["gpu_gb"]["en"], *replies.QUESTIONS["gpu_gb"]["hi"]}, again
     if settled:
         now = c.offer()
         assert now["record"]["extracted"]["gpu_gb"] == 0 and "reply_interpreted" in now["record"]["flags"], now["record"]
@@ -659,7 +729,7 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
 
     c = Chat(tmp_path)
     c.says("a", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
-    c.says("b", 1, "HP 840 G5 i5 8th 8/256 10 pcs 17k cash", [item(item="HP 840 G5 i5-8 8/256 14\"", target_inr=14000.0)])
+    c.says("b", 1, "HP 840 G5 i5 8th 8/256 10 pcs 17k cash", [item(**HP)])
     for o in c.store.offers(c.chat, ("open",)):
         c.talk._save(o, counters=2, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
                      since=(c.start + timedelta(minutes=2)).isoformat())
@@ -745,7 +815,8 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
     c.says("no-touch", 30, "no touch", [item("details_answer")])  # complete and above the band: a counter
     before = len(c.store.outgoing(EVERY_SEND, c.chat))
     assert [r["action"] for r in c.step(31)[before:]] == ["counter_at_target"]
-    c.says("later", 300, "Dell 7490 i5 8th 8/256 10 pcs 21k cash", [item(item="Dell 7490 i5-8 8/256 14\"")])
+    c.says("later", 300, "Dell 7490 i5 8th 8/256 10 pcs 21k cash",
+           [item(item="Dell 7490 i5-8 8/256 14\"", extracted={**item()["extracted"], "model_raw": "7490"})])
     before = len(c.store.outgoing(EVERY_SEND, c.chat))
     new = c.step(301)[before:]  # 4.5 hours after "no touch"
     assert [(r["action"], r["text"][:10]) for r in new] == [("greeting", "Hello sir!"), ("counter_at_target", "Our rates,")], new
@@ -754,10 +825,10 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
 def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_path):
     """DEC-062 (26 Oct): "display working fine", sent to "All pieces working?", didn't answer it, so the offer went
     to a person, but the trader heard nothing and sent the offer again. Now they hear it was noted, quoting their
-    reply."""
+    reply. Since DEC-078 a question goes to a person when it was passed over twice: this one went twice."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="working")])
-    c.talk._save(c.offer(), waiting="ask", field="working", asked=["working"],
+    c.talk._save(c.offer(), waiting="ask", field="working", asked=["working"], ask_times={"working": 2},
                  since=(c.start + timedelta(minutes=1)).isoformat())
     c.says("reply", 3, "display working fine")  # read as no offer: the question isn't answered
     out = c.step(5)

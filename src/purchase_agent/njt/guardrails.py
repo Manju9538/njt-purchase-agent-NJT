@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 
 from purchase_agent.njt import plain
 
-PRICE_ACTIONS = {"counter_at_target"}  # the only templates that may carry a price
+PRICE_ACTIONS = {"counter_at_target", "winning_reply", "accepted_reply"}  # the templates that may carry a price (DEC-078: the recap)
 _SHORTHAND = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|lakhs?|lacs?)\b")
 _RUPEES = re.compile(r"(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)")
 _GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d,])")

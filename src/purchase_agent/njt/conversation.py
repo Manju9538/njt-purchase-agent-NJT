@@ -165,6 +165,15 @@ def status_for(record: dict) -> str:
     return OPEN if record.get("outcome") in ("incomplete", "above_band") else CLOSED
 
 
+def _same_item(r: dict, other: dict) -> bool:
+    """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
+    other condition (a Grade A lot and an As Is lot of one model are two offers)."""
+    keys = ("brand", "model_raw", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb")
+    a, b = ([re.sub(r"\s+", "", str((x.get("extracted") or {}).get(k) or "")).lower() for k in keys] for x in (r, other))
+    graded = {x.get("condition") for x in (r, other)} - {None, "", "unknown"}
+    return bool(a[0] and a[1]) and a == b and len(graded) < 2
+
+
 def _active(o: dict) -> datetime:
     """When an offer was last talked about: its latest version from the trader, or our latest message about it."""
     return max(datetime.fromisoformat(t) for t in (o["record"].get("sent_at"), o["state"].get("since")) if t)
@@ -295,6 +304,15 @@ class Conversation:
                 out.append(r)
                 continue
             prev = self._link(r, m, pool) if pool and r.get("intent") in LINKED_INTENTS else None
+            if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
+                same = [o for o in pool if o["status"] == OPEN and _same_item(r, o["record"])]
+                prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
+            if isinstance(prev, list) and all(o["state"].get("waiting") in ("ask", "check") for o in prev) \
+                    and len({o["state"].get("reply_id") for o in prev}) == 1:
+                for n, o in enumerate(prev, start=1):  # one question asked them all: the answer is each one's (DEC-078)
+                    pool.remove(o)
+                    self._file(m, {**r, "record_id": f"{r['record_id']}-{n}"}, o, None, None, out, filed)
+                continue
             several = [o["thread_id"] for o in prev] if isinstance(prev, list) else None
             if several:  # it could be more than one offer: the trader is asked which first (DEC-073)
                 r, prev = {**r, "flags": _with_flag(r.get("flags"), "link_ambiguous")}, None
@@ -306,29 +324,7 @@ class Conversation:
                 reopened, which = self._reopen(r, m)
             which = several or ([which] if which else None)
             prev = prev or reopened
-            if prev and prev["status"] == WINNING_PENDING:  # Winning stays Winning: the answer only adds details
-                self._record(prev, **{k: r[k] for k in replies.CHECKS if r.get(k)})
-                self._save(prev)
-                out.append({**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "added_to_winning_offer",
-                             "reason": f"details for a Winning offer ({prev['thread_id']})"})
-                filed.append((r, {"waiting": "check"}))  # an answer about a Winning offer settles what it was asked
-                continue
-            if prev:
-                if self.carry:  # what the answer leaves out is kept from the offer, never erased (DEC-060)
-                    r = self.carry(m, r, prev["record"]) or r
-                if reopened:
-                    r = {**r, "flags": _with_flag(r.get("flags"), "reopened")}
-                self._save(prev, SUPERSEDED)
-            status = HUMAN if prev and prev["status"] == HUMAN else status_for(r)
-            thread = prev["thread_id"] if prev else r["record_id"]
-            offer = {"offer_id": r["record_id"], "chat_id": m.chat_id, "thread_id": thread, "status": "",
-                     "record": {**r, "thread_id": thread}, "state": dict(prev["state"]) if prev else new_state()}
-            if which:
-                offer["state"]["which"] = which  # asked first: that offer, or a new one (DEC-071)
-                offer["record"]["sheet_hidden"] = True  # no row until it is settled (DEC-077)
-            self._save(offer, status, **({} if status in ACTIVE else {"waiting": None}))  # an ended thread waits on nothing
-            out.append(offer["record"])
-            filed.append((offer["record"], offer["state"]))
+            self._file(m, r, prev, reopened, which, out, filed)
         asks = next((r["asks"] for r in records if r.get("asks")), [])  # questions for NJT: answered after the quiet window
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
@@ -361,6 +357,33 @@ class Conversation:
                 self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
                                    about=about)
         return out
+
+    def _file(self, m: Message, r: dict, prev: dict | None, reopened: dict | None, which: list | None,
+              out: list[dict], filed: list[tuple[dict, dict]]) -> None:
+        """One offer item filed: a new thread, or the next version of the offer it continues."""
+        if prev and prev["status"] == WINNING_PENDING:  # Winning stays Winning: the answer only adds details
+            self._record(prev, **{k: r[k] for k in replies.CHECKS if r.get(k)})
+            self._save(prev)
+            out.append({**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "added_to_winning_offer",
+                        "reason": f"details for a Winning offer ({prev['thread_id']})"})
+            filed.append((r, {"waiting": "check"}))  # an answer about a Winning offer settles what it was asked
+            return
+        if prev:
+            if self.carry:  # what the answer leaves out is kept from the offer, never erased (DEC-060)
+                r = self.carry(m, r, prev["record"]) or r
+            if reopened:
+                r = {**r, "flags": _with_flag(r.get("flags"), "reopened")}
+            self._save(prev, SUPERSEDED)
+        status = HUMAN if prev and prev["status"] == HUMAN else status_for(r)
+        thread = prev["thread_id"] if prev else r["record_id"]
+        offer = {"offer_id": r["record_id"], "chat_id": m.chat_id, "thread_id": thread, "status": "",
+                 "record": {**r, "thread_id": thread}, "state": dict(prev["state"]) if prev else new_state()}
+        if which:
+            offer["state"]["which"] = which  # asked first: that offer, or a new one (DEC-071)
+            offer["record"]["sheet_hidden"] = True  # no row until it is settled (DEC-077)
+        self._save(offer, status, **({} if status in ACTIVE else {"waiting": None}))  # an ended thread waits on nothing
+        out.append(offer["record"])
+        filed.append((offer["record"], offer["state"]))
 
     def _quiet_for(self, m: Message, filed: list[tuple[dict, dict]], out: list[dict], asks: list) -> int:
         """DEC-066: how long the trader must be quiet before the agent answers, decided from this message. Short
@@ -643,9 +666,13 @@ class Conversation:
                 continue
             for o in targets:
                 self._accept(o) if kind == "acceptance" else self._lose(o, "trader_declined")
-            action, texts = ("accepted_reply", replies.ACCEPTED) if kind == "acceptance" else ("declined_reply", replies.DECLINED)
-            self._out(chat, [], action, None, replies.pick(texts, self.lang(chat, now), self._seed(chat)), now,
-                      reply_to=msg.message_id)
+            if kind == "acceptance":  # the recap, at our counter's price (DEC-078)
+                threads = {o["thread_id"] for o in targets}
+                self._recap(chat, [o for o in self.store.offers(chat, ACTIVE) if o["thread_id"] in threads],
+                            "accepted_reply", msg.message_id, now)
+                continue
+            self._out(chat, [], "declined_reply", None, replies.pick(replies.DECLINED, self.lang(chat, now), self._seed(chat)),
+                      now, reply_to=msg.message_id)
 
     def _settle(self, o: dict, now: datetime) -> bool:
         """Resolve what an offer waited on. True while it still waits."""
@@ -665,13 +692,19 @@ class Conversation:
             if newer and len(parts & _missing(o["record"])) < len(parts):  # answered, or part of a joint question:
                 self._save(o, waiting=None)  # the rest is asked on its own (DEC-064)
                 return False
-            if answered or hours > d["ask_timeout_hours"]:  # a person follows up; the trader hears it was noted (DEC-062)
-                replied = self.store.inbound_since(o["chat_id"], st["since"])
-                if answered and replied and self._understood(o, st, replied):  # what did they mean? (DEC-076)
-                    return False
-                self._hand_over(o["chat_id"], o, f"asked for {plain.fields(st['field'])}: "
-                                + ("the reply didn't answer it" if answered else "no reply"), now,
+            replied = self.store.inbound_since(o["chat_id"], st["since"])
+            if replied and self._understood(o, st, replied):  # what did they mean? (DEC-076)
+                return False
+            asked_times = (st.get("ask_times") or {}).get(st["field"], 1)
+            if hours > d["ask_timeout_hours"] or (replied and asked_times >= d.get("max_asks", 2)):
+                # a person follows up; the trader hears it was noted (DEC-062)
+                why = "no reply" if not replied else "the reply didn't answer it" if asked_times < 2 else \
+                    f"asked {asked_times} times, the replies didn't answer it"
+                self._hand_over(o["chat_id"], o, f"asked for {plain.fields(st['field'])}: {why}", now,
                                 outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
+                return False
+            if replied:  # they wrote something else (more stock, a correction): asked again when quiet (DEC-078)
+                self._save(o, waiting=None, asked=[k for k in st["asked"] if k != st["field"]])
                 return False
             return True
         if st["waiting"] == "check":  # any reply settles a Grade A check; the answer is in the Offers Log
@@ -788,10 +821,20 @@ class Conversation:
         won = [o for o in free if o["status"] == WINNING_PENDING and not o["state"].get("thanked") and not _listed(o)]
         if not won:
             return
-        self._out(chat, [], "winning_reply", None, replies.pick(replies.ACCEPTED, self.lang(chat, now), self._seed(chat)),
-                  now, reply_to=won[-1]["record"]["message_id"])
-        for o in won:  # once, whatever came of it: a blocked reply goes when sending is allowed again
-            self._save(o, thanked=True)
+        self._recap(chat, won, "winning_reply", won[-1]["record"]["message_id"], now)
+
+    def _recap(self, chat: str, won: list[dict], action: str, reply_to: str, now: datetime) -> None:
+        """DEC-078: the offer restated as the agent has it (config, answers, quantity, price), subject to
+        confirmation, so a misread detail is caught before NJT acts. Once: a blocked one goes when sending is allowed."""
+        records = [o["record"] for o in won]
+        priced = [o for o in won if not self._lot(o)]  # a lot's line carries no price (DEC-026): not checked as one
+        self._out(chat, priced, action, None, replies.recap(records, self.s.guardrails["subject_to_confirmation_text"],
+                                                            self.lang(chat, now)),
+                  now, reply_to=reply_to, label_models=[replies.label(r) for r in records])
+        threads = {o["thread_id"] for o in won}
+        for o in self.store.offers(chat, ACTIVE):  # as saved now: the send may have moved them on
+            if o["thread_id"] in threads:
+                self._save(o, thanked=True)
 
     def _checks(self, chat: str, free: list[dict], now: datetime) -> bool:
         """DEC-027's checks for Grade A offers, right after the grade (DEC-064), one per message (DEC-069: in one
@@ -1163,6 +1206,9 @@ class Conversation:
             wait, field, prices = o["state"]["pending"] or (None, None, None)
             st = {"waiting": wait, "field": field, "since": now.isoformat(), "pending": None,
                   "asked": o["state"]["asked"] + ([field] if field else [])}
+            if wait == "ask" and field:  # how often each question went: asked twice unanswered, a person (DEC-078)
+                times = dict(o["state"].get("ask_times") or {})
+                st["ask_times"] = {**times, field: times.get(field, 0) + 1}
             if wait == "counter":
                 st.update(counters=o["state"]["counters"] + 1, last_counter=prices[0], walk_away=prices[1],
                           last_terms=o["record"].get("gst_terms") or "unknown")
