@@ -23,8 +23,6 @@ _THOUSAND = re.compile(rf"{_NUMBER}\s*k\b")
 _PLAIN = re.compile(_NUMBER)
 _HIDDEN = re.compile(r"\d[?x*]|[?x*]\d")  # digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051)
 _LETTER_O = re.compile(r"(?<=\d)o|o(?=\d)")  # "25,45O": a letter O typed for a zero
-_GPU_GB = re.compile(r"(\d+)\s*gb")
-_NO_GPU = re.compile(r"\b(integrated|no|without|nahi)\b")  # "integrated", "no graphics": no dedicated GPU
 
 
 @dataclass
@@ -93,12 +91,7 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         missing.append("gst_terms")
 
     # Null stays null: pricing asks for anything it needs that the trader didn't write (DEC-032).
-    gpu_gb = None
-    if item.gpu:
-        if _NO_GPU.search(item.gpu.lower()):
-            gpu_gb = 0
-        elif m := _GPU_GB.search(item.gpu.lower()):
-            gpu_gb = int(m[1])
+    gpu_gb = item.gpu_gb  # the model's reading of the graphics card, 0 = none (DEC-076)
     working = {"working": True, "not_working": False}.get(item.working)
     if item.references_previous:
         flags.append("references_previous")

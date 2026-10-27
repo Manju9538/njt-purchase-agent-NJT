@@ -62,6 +62,17 @@ def _num(v: str | None) -> float | None:
     return float(v) if v else None
 
 
+def _gold_gpu_gb(label: str | None) -> int | None:
+    """A labelled graphics card ("MX250 2GB", "no graphics") as GB, 0 = none: the labels are words (DEC-076)."""
+    text = (_blank(label) or "").lower()
+    if not text:
+        return None
+    if re.search(r"\b(integrated|no|none|without|nahi|not available)\b", text):
+        return 0
+    m = re.search(r"(\d+)\s*gb", text)
+    return int(m[1]) if m else None
+
+
 def gold_item(row: dict) -> ExtractedItem:
     """A gold_items.csv row as the extractor would have returned it: blank stays null."""
     tier = _blank(row["cpu_tier"])
@@ -81,6 +92,7 @@ def gold_item(row: dict) -> ExtractedItem:
         condition_norm=_blank(row["condition"]) or "unknown", battery_raw=_blank(row["battery"]),
         display_raw=_blank(row["display"]), paint_raw=_blank(row["paint"]),
         paint_check=None, screen_check=None, battery_check=None,  # not labelled: not scored (DEC-073)
+        gpu_gb=_gold_gpu_gb(row["gpu"]),
         qty=int(qty) if qty is not None else None, price_text=f"{price:.0f}" if price is not None else None,
         price_kind=_blank(row["price_kind"]) or "unknown", gst_terms=_blank(row["gst_terms"]) or "unknown",
         location=_blank(row["location"]), llm_confidence="high",

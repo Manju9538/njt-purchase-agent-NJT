@@ -20,9 +20,9 @@ from purchase_agent.core.llm import LLM, LLMResult, Usage
 from purchase_agent.core.message import Message
 from purchase_agent.njt.vocabulary import CpuTier
 
-PROMPT_VERSION = "extract_v13"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073)
+PROMPT_VERSION = "extract_v15"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073); v14: meanings, not words: graphics in GB, "taxpaid", never infer only what wasn't said (DEC-076); v15: v14 with "A+"/"A++" not a stated grade again (DEC-027)
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
-DOCUMENT_PROMPT_VERSION = "document_v5"  # v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
+DOCUMENT_PROMPT_VERSION = "document_v6"  # v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
 DOCUMENT_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{DOCUMENT_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 Intent = Literal["new_offer", "price_revision", "acceptance", "decline", "details_answer", "question", "other"]
@@ -52,6 +52,7 @@ class ExtractedItem(BaseModel):
     screen_in: float | None
     touch: bool | None
     gpu: str | None
+    gpu_gb: int | None  # DEC-076: the model's reading, 0 = none however worded; code no longer parses the words
     working: Literal["working", "not_working", "unknown"]
     condition_raw: str | None
     condition_norm: Literal["grade_a", "grade_b", "as_is", "unknown"]  # no "import" (DEC-036)
@@ -110,9 +111,11 @@ def _line(m: Message) -> str:
     return f"[{m.sent_at:%d/%m %H:%M}] {_ROLE.get(m.sender_role, 'UNKNOWN')}: {body}"
 
 
-def render(message: Message, context: list[Message]) -> str:
+def render(message: Message, context: list[Message], asked: str | None = None) -> str:
+    """The model's input: the chat so far, the question an offer still waits on (DEC-076), the message."""
     ctx = "\n".join(_line(m) for m in context) or "(none)"
-    return f"CONTEXT:\n{ctx}\n\nMESSAGE:\n{_line(message)}"
+    question = f"OPEN QUESTION:\n{asked}\n\n" if asked else ""
+    return f"CONTEXT:\n{ctx}\n\n{question}MESSAGE:\n{_line(message)}"
 
 
 # A line naming a processor: about one item each in a stock list. A message with more of them than
@@ -152,17 +155,18 @@ def _merged(results: list[LLMResult[MessageExtraction]]) -> LLMResult[MessageExt
                      None if None in calls else sum(calls))
 
 
-def extract(llm: LLM, message: Message, context: list[Message], item_lines_per_call: int) -> LLMResult[MessageExtraction]:
+def extract(llm: LLM, message: Message, context: list[Message], item_lines_per_call: int,
+            asked: str | None = None) -> LLMResult[MessageExtraction]:
     parts = _parts(message.text or "", item_lines_per_call)
     if len(parts) == 1:
-        return llm.parse(instructions=INSTRUCTIONS, input=render(message, context),
+        return llm.parse(instructions=INSTRUCTIONS, input=render(message, context, asked),
                          schema=MessageExtraction, prompt_version=PROMPT_VERSION)
     lines, n, results = message.text.splitlines(), len(parts), []
     for k, (start, end) in enumerate(parts, start=1):
         marked = [*lines[:start], f"<<< PART {k} OF {n} STARTS >>>", *lines[start:end],
                   f"<<< PART {k} OF {n} ENDS >>>", *lines[end:]]
         part = message.model_copy(update={"text": "\n".join(marked)})
-        results.append(llm.parse(instructions=INSTRUCTIONS, input=render(part, context) + _PART_NOTE.format(k=k, n=n),
+        results.append(llm.parse(instructions=INSTRUCTIONS, input=render(part, context, asked) + _PART_NOTE.format(k=k, n=n),
                                  schema=MessageExtraction, prompt_version=PROMPT_VERSION))
     return _merged(results)
 
@@ -185,6 +189,29 @@ REPLY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{REPLY_PROMPT_VERSIO
 class DraftReply(BaseModel):
     can_answer: bool  # false: the question needs a fact the prompt doesn't give; a person answers
     text: str | None
+
+
+class Meaning(BaseModel):
+    field: str
+    value: str | None  # one of the field's allowed values, as listed; null when the reply doesn't say
+
+
+class Interpretation(BaseModel):
+    answers: list[Meaning]
+    unclear: bool  # the reply answers none of the fields
+
+
+INTERPRET_PROMPT_VERSION = "interpret_v1"
+INTERPRET_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{INTERPRET_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+def interpret(llm: LLM, question: str, fields: dict[str, str], replies: list[str]) -> Interpretation:
+    """DEC-076: what a reply means for the fields the agent asked about, in their allowed values. One small call,
+    made only when the reply didn't settle the question; code checks every value before using it."""
+    spec = "\n".join(f"- {name}: {allowed}" for name, allowed in fields.items())
+    said = "\n".join(f"- {r}" for r in replies if r) or "(no text)"
+    return llm.parse(instructions=INTERPRET_INSTRUCTIONS, input=f"QUESTION:\n{question}\n\nFIELDS:\n{spec}\n\nREPLY:\n{said}",
+                     schema=Interpretation, prompt_version=INTERPRET_PROMPT_VERSION).parsed
 
 
 def draft_reply(llm: LLM, message: Message, context: list[Message]) -> LLMResult[DraftReply]:
