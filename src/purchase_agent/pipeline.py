@@ -173,10 +173,10 @@ class Pipeline:
         return Record(**{**self._base(m, suffix), "model": self.s.llm.model, "prompt_version": PROMPT_VERSION,
                          "status": "needs_human", "reason": f"{what} failed: {type(e).__name__}: {e}"[:300], **extra})
 
-    def process(self, m: Message, context: list[Message]) -> list[Record]:
+    def process(self, m: Message, context: list[Message], asked: str | None = None) -> list[Record]:
         """At least one record per inbound message, whatever fails (coverage invariant), each with
-        its outcome and tab."""
-        records = self._records(m, context)
+        its outcome and tab. asked: the question an offer in this chat waits on (DEC-076)."""
+        records = self._records(m, context, asked)
         usable_text = any(r.item_index is not None for r in records)  # the text (or caption) held an offer
         return [self.decided(r, usable_text) for r in records]
 
@@ -186,7 +186,7 @@ class Pipeline:
                    usable_text=usable_text, demand_match=r.demand_match)
         return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
 
-    def _records(self, m: Message, context: list[Message]) -> list[Record]:
+    def _records(self, m: Message, context: list[Message], asked: str | None = None) -> list[Record]:
         if m.deleted:
             return [Record(**self._base(m), status="deleted")]
         records, listed = [], None
@@ -198,7 +198,7 @@ class Pipeline:
                 return records
         list_items = any(r.item_index is not None for r in listed or [])
         try:
-            result = extract(self.llm, m, context, self.s.extraction.item_lines_per_call)
+            result = extract(self.llm, m, context, self.s.extraction.item_lines_per_call, asked)
         except Exception as e:  # API error, refusal, truncated output
             self.calls.append({"line": m.line_no, "source": "error"})
             return records + [self._failed(m, "", "extraction", e)]

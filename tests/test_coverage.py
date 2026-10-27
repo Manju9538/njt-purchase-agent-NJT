@@ -24,7 +24,7 @@ ITEM = dict(  # an invented offer line
     brand="Dell", model_raw="5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
     storage_gb=256, storage_type=None, storage2_gb=None, storage2_type=None, screen_in=14, touch=False, gpu=None, working="working",
     condition_raw=None, condition_norm="grade_a", battery_raw=None, display_raw=None, paint_raw=None,
-    paint_check=None, screen_check=None, battery_check=None, qty=10,
+    gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=10,
     price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high",
 )
 
@@ -55,7 +55,7 @@ def _messages():
 @pytest.mark.parametrize("failure", ["extraction fails", "no items extracted", "demand matching fails",
                                      "pricing fails"])
 def test_every_inbound_message_gets_a_record(monkeypatch, failure):
-    def fake_extract(llm, message, context, per_call):
+    def fake_extract(llm, message, context, per_call, asked=None):
         if failure == "extraction fails":
             raise RuntimeError("API down")
         items = [] if failure == "no items extracted" else [ExtractedItem(**ITEM)]
@@ -80,7 +80,7 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     whose download fails, a good item beside an unreadable one, a body that isn't JSON, and a message kept by
     a run that died before recording it. Echoes (on either URL), delivery reports and messages to another
     number on the account get none."""
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
     monkeypatch.setattr(jobs, "ROOT", tmp_path)  # stored files go to the test's folder
@@ -137,7 +137,7 @@ def test_parallel_reading_keeps_each_chat_apart(monkeypatch, tmp_path):
 
     lock, running, peak, seen = threading.Lock(), [0], [0], {}
 
-    def fake_extract(llm, message, context, per_call):
+    def fake_extract(llm, message, context, per_call, asked=None):
         with lock:
             running[0] += 1
             peak[0] = max(peak[0], running[0])
@@ -188,7 +188,7 @@ def test_an_answer_never_erases_the_offer(monkeypatch, tmp_path):
     readings = {"Dell Latitude 5480 i5 7th 8/256 14 inch 20 pcs 16k +gst": ("new_offer", offer),
                 "obviously per piece": ("details_answer", blank)}  # the offer out of view: only what the answer says
 
-    def fake_extract(llm, message, context, per_call):
+    def fake_extract(llm, message, context, per_call, asked=None):
         intent, item = readings[message.text]
         return SimpleNamespace(parsed=MessageExtraction(intent=intent, items=[ExtractedItem(**item)], asks=[]),
                                from_cache=True, model="stub", prompt_version="stub", usage=None)
@@ -236,7 +236,7 @@ def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path)
         def now(cls, tz=None):
             return cls.ticks.pop(0) if len(cls.ticks) > 1 else cls.ticks[0]
 
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
@@ -268,7 +268,7 @@ def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monke
 
     order = []
 
-    def read(llm, message, context, per_call):
+    def read(llm, message, context, per_call, asked=None):
         order.append("read")
         return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
                                from_cache=True, model="stub", prompt_version="stub", usage=None)
@@ -324,7 +324,7 @@ def test_no_reply_while_the_traders_next_message_is_being_read(monkeypatch, tmp_
     store.add_event("infobip", "inbound", json.dumps(first))
     later = [fake_infobip.inbound_body("cash", frm=chat, at=at + timedelta(seconds=4))]
 
-    def read(llm, message, context, per_call):
+    def read(llm, message, context, per_call, asked=None):
         while later:  # the trader's next message reaches the webhook while this one is read
             store.add_event("infobip", "inbound", json.dumps(later.pop()))
         return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
@@ -405,7 +405,7 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
                                from_cache=True, model="stub", usage=None)
 
     monkeypatch.setattr(pipeline, "extract_document", fake_extract_document)
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))  # the caption, read on its own
     base = get_settings()

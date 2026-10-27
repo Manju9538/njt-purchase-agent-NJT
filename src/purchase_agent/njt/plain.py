@@ -37,6 +37,7 @@ FLAGS = {
     "b2b_model_differs": "model differs from the B2B order", "llm_low_confidence": "read with low confidence",
     "price_is_mrp": "an MRP, not a price", "price_hidden": "price hidden",
     "reopened": "reopened: a new price for an offer that had ended",
+    "reply_interpreted": "the reply's meaning read on a second look",
 }
 FIELDS = {
     "price": "price", "device_type": "laptop or desktop", "brand": "brand", "cpu_tier": "processor",

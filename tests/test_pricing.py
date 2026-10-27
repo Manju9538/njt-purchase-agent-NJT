@@ -266,7 +266,7 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
                          model_raw="Latitude 5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
                          storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=None, touch=None, gpu=None, working="unknown",
                          condition_raw=None, condition_norm="unknown", battery_raw=None, display_raw=None, paint_raw=None,
-                         paint_check=None, screen_check=None, battery_check=None,
+                         gpu_gb=None, paint_check=None, screen_check=None, battery_check=None,
                          qty=10, price_text=None, price_kind="unknown", gst_terms="unknown", location=None,
                          llm_confidence="high")
     versions = dict(model="stub", prompt_version="stub", intent="new_offer")

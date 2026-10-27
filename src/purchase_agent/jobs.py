@@ -50,10 +50,10 @@ from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
 from purchase_agent.njt import plain, po_tracking, replies, sources
 from purchase_agent.njt.alerts import Alerts
-from purchase_agent.njt.conversation import EVERY_SEND, Conversation
+from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
                                        TRADER_TICKS, TRADERS, route)
-from purchase_agent.njt.extract import draft_reply
+from purchase_agent.njt.extract import draft_reply, interpret
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.pushes import Pushes
@@ -114,6 +114,7 @@ class Jobs:
         self.drive = drive  # media.store gdrive: stored files are copied to the media folder, and the sheet links those (S9)
         self.talk = Conversation(s, store, ch)
         self.talk.drafter = lambda m, context: draft_reply(self.pipe.llm, m, context)  # plain questions (DEC-046)
+        self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
         self.pushes = Pushes(s, store, ch, self.talk)
         self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
         self.alerts = Alerts(s, store, ch)
@@ -224,22 +225,32 @@ class Jobs:
                     continue
                 m, fetched = self._prepare(self.store.get_message(m.message_id) or m)
                 if fetched:  # a file still only at the provider: the loop tries again, then reads it
-                    todo.append((m, self.store.chat_messages(m.chat_id, m.sent_at, self.window)))
+                    todo.append((m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), self._asked(m.chat_id)))
         if not todo:
             return
         pipe = self.pipe  # built here, once, not in the threads
 
-        def read(m: Message, context: list[Message]) -> list[Record] | Exception:
+        def read(m: Message, context: list[Message], asked: str | None) -> list[Record] | Exception:
             try:
-                return pipe.process(m, context)
+                return pipe.process(m, context, asked)
             except Exception as e:  # the loop records it, as if read there
                 return e
 
         with ThreadPoolExecutor(max(1, min(self.s.extraction.parallel_reads, len(todo)))) as pool:
-            for (m, _), out in zip(todo, pool.map(lambda t: read(*t), todo)):
+            for (m, *_), out in zip(todo, pool.map(lambda t: read(*t), todo)):
                 self._read[m.message_id] = out  # one message too: read while the sheet is read (DEC-070)
         if len(todo) > 1:
             self.counts["messages read in parallel"] += len(todo)
+
+    def _asked(self, chat: str) -> str | None:
+        """DEC-076: the question the trader may be answering: the agent's sent message an offer still waits on."""
+        for o in reversed(self.store.offers(chat, ACTIVE)):
+            st = o["state"]
+            if st.get("waiting") in ("ask", "check") and st.get("reply_id"):
+                row = self.store.outgoing_by_id(st["reply_id"])
+                if row and row["status"] == "sent":
+                    return row["edited_text"] or row["text"]
+        return None
 
     def _busy(self) -> set[str]:
         """DEC-072: chats with a message that came in during this pass, not read yet: nothing is drafted or sent to
@@ -344,7 +355,7 @@ class Jobs:
             if isinstance(read, Exception):
                 raise read
             records = read if read is not None else self.pipe.process(
-                m, self.store.chat_messages(m.chat_id, m.sent_at, self.window))
+                m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), self._asked(m.chat_id))
         except Exception as e:  # last-resort guard, as in pipeline.py: the message still gets a record
             records = [self.pipe.decided(self.pipe._failed(m, "", "processing", e))]
         if not fetched:  # never link the provider's copy: it needs the API key, and expires (spec §11)

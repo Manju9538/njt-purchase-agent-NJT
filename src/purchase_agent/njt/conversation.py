@@ -51,6 +51,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import get_args
 
 import httpx
 
@@ -59,6 +60,8 @@ from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, plain, replies
+from purchase_agent.njt.extract import ExtractedItem
+from purchase_agent.njt.vocabulary import CpuTier
 from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
 
 OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSED = (
@@ -75,6 +78,21 @@ DOCUMENTS = {"pdf", "spreadsheet"}
 TEXT_LIST = "text_stock_list"  # pipeline.TEXT_LIST: a stock list pasted as text (DEC-061)
 LIST_ASKS = {"requirements", "quantity_needed"}  # answered with the requirement list (njt/pushes.py sends it)
 PERSON_ASKS = {"payment_pickup_po", "photos_inspection"}  # only a person answers: a holding reply, and Trader Questions
+# DEC-076: what each question asks for, as the record's field, and the values the "what did they mean?" check may give
+ANSWERS = {
+    "device_type": ("device_type", "laptop | desktop | aio"), "brand": ("brand", "the brand name"),
+    "cpu_tier": ("cpu_tier", " | ".join(get_args(CpuTier))), "cpu_gen": ("cpu_gen", "the generation, a number"),
+    "ram_gb": ("ram_gb", "GB, a number"), "ram_type": ("ram_type", "ddr3 | ddr4 | ddr5"),
+    "storage_gb": ("storage_gb", "GB, a number (1 TB = 1000)"), "storage_type": ("storage_type", "ssd | nvme | hdd"),
+    "condition": ("condition_norm", "grade_a | grade_b | as_is"), "working": ("working", "working | not_working"),
+    "screen_in": ("screen_in", "inches, a number"), "touch": ("touch", "touch | non_touch"),
+    "gpu_gb": ("gpu_gb", "GB of dedicated graphics, a number; 0 = none"), "price_kind": ("price_kind", "per_unit | lot"),
+    "gst_terms": ("gst_terms", "plus_gst | incl_gst | cash"), "qty": ("qty", "pieces, a whole number"),
+    "price": ("price_text", "the price as written"),
+}
+WHOLE = {"cpu_gen", "qty", "gpu_gb"}
+READING_KEYS = ("item_index", "raw_span", "references_previous", "llm_confidence")  # a reading's own (pipeline.READING_ONLY)
+NUMBERS = {"ram_gb", "storage_gb", "screen_in", *WHOLE}
 NEGOTIATION_ASKS = {"our_price", "best_price", "other"}  # with a new price during a negotiation, part of it (DEC-068)
 HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("offer_hold", replies.OFFER_HOLD),
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
@@ -151,20 +169,23 @@ def _brand(record: dict) -> str:
     return str((record.get("extracted") or {}).get("brand") or "").strip().lower()
 
 
-def _named(text: str, offers: list[dict]) -> dict | None:
-    """The one offer an answer names, by its model number or its brand ("T480 wala", "lenovo"); None if not one."""
-    words = set(re.findall(r"[a-z0-9]+", text.lower()))
-    scores = [(len(words & (_tokens(o["record"]) | ({_brand(o["record"])} - {""}))), o) for o in offers]
-    best = max((s for s, _ in scores), default=0)
-    hits = [o for s, o in scores if s == best]
-    return hits[0] if best and len(hits) == 1 else None
-
-
-def _side(text: str, words: dict) -> str | None:
-    """Which side of "the earlier offer, or a new one?" an answer takes: "earlier", "new", or None (neither, or both)."""
-    found = set(re.findall(r"[a-z]+", text.lower()))
-    sides = [side for side in ("earlier", "new") if found & {w.lower() for w in words.get(side) or []}]
-    return sides[0] if len(sides) == 1 else None
+def _meant(field: str, value: str | None):
+    """A "what did they mean?" value as the record holds that field, or None when it isn't one of the allowed ones."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if field in NUMBERS:
+        try:
+            n = float(text)
+        except ValueError:
+            return None
+        return None if n < 0 else int(n) if field in WHOLE else n
+    if field == "touch":
+        return {"touch": True, "non_touch": False}.get(text)
+    allowed = [a.strip() for a in ANSWERS[field][1].split("|")]
+    if len(allowed) > 1:
+        return text if text in allowed else None
+    return str(value).strip() or None  # a brand or a price, as written
 
 
 def new_state() -> dict:
@@ -181,6 +202,7 @@ class Conversation:
         self.busy: set[str] = set()  # chats whose newer message came in during this run, not read yet (DEC-072)
         self.changed: dict[str, dict] = {}  # records to save and write to the sheet, by record id
         self.drafter = None  # (message, context) → a DraftReply, or None: set by the jobs (an LLM call, DEC-046)
+        self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
         self.carry = None  # (message, record, the offer's record) → the record laid over the offer, or None (DEC-060)
         self.counts: dict[str, int] = {}
         ask_order = s.decide["ask_order"]
@@ -433,18 +455,64 @@ class Conversation:
                 self._record(o, reason="the trader didn't say whether the price was for their earlier offer or a new one")
                 self._save(o, CLOSED, waiting=None)
             return False
-        text = " ".join(x.text or "" for x in replied)
-        side = _side(text, self.s.conversation.get("which_offer_words") or {})
-        chosen = _named(text, options) if several else (options[0] if options and side == "earlier" else None)
+        row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
+        spec = "; ".join(f"{n}: the {replies.label(x['record'])}" for n, x in enumerate(options, start=1)) + "; new: a new offer"
+        result = self._meaning(row["edited_text"] or row["text"] if row else "Which offer is this price for?",
+                               {"offer": spec}, replied)
+        value = next((str(a.value).strip().lower() for a in (result.answers if result and not result.unclear else [])
+                      if a.field == "offer" and a.value), "")
+        chosen = options[int(value) - 1] if value.isdigit() and 1 <= int(value) <= len(options) else None
         if chosen:
             self._move(o, chosen)
             return False
-        if several and side != "new":
+        if several and value != "new":
             self._hand_over(o["chat_id"], o, "asked which offer the price was for: the reply didn't say", now,
                             quote=replied[-1].message_id)
             return False
         self._save(o, waiting=None)  # a new offer: asked for its details like any other
         return False
+
+    def _meaning(self, question: str, fields: dict[str, str], replied: list[Message]):
+        """DEC-076: one "what did they mean?" call; None without a model, or when the call failed."""
+        if not self.interpreter:
+            return None
+        try:
+            return self.interpreter(question, fields, [m.text or "" for m in replied])
+        except Exception:
+            self._count("what-did-they-mean check failed")
+            return None
+
+    def _understood(self, o: dict, st: dict, replied: list[Message]) -> bool:
+        """A reply that didn't settle the agent's question, read once more for what it means (DEC-076). True when that
+        answered it and the offer moved on; False: a person follows up, as before."""
+        fields = [f for f in st["field"].split("+") if f in ANSWERS and f in _missing(o["record"])]
+        row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
+        if not (fields and row and self.carry):
+            return False
+        result = self._meaning(row["edited_text"] or row["text"], {f: ANSWERS[f][1] for f in fields}, replied)
+        if not result or result.unclear:
+            return False
+        changes = {ANSWERS[a.field][0]: v for a in result.answers
+                   if a.field in fields and (v := _meant(a.field, a.value)) is not None}
+        return bool(changes) and self._apply(o, replied[-1], changes)
+
+    def _apply(self, o: dict, m: Message, changes: dict) -> bool:
+        """What the reply meant, laid over the offer as an answer would be, and priced again (DEC-076)."""
+        before = o["record"].get("extracted") or {}
+        reading = {k: None for k in ExtractedItem.model_fields} | {k: before[k] for k in READING_KEYS if k in before} | changes
+        r = {**o["record"], "record_id": f"{m.message_id}-meant", "message_id": m.message_id, "intent": "details_answer",
+             "extracted": reading}
+        new = self.carry(m, r, o["record"])
+        if not new:
+            return False
+        new = {**new, "thread_id": o["thread_id"], "flags": _with_flag(new.get("flags"), "reply_interpreted")}
+        self._save(o, SUPERSEDED)
+        version = {"offer_id": new["record_id"], "chat_id": o["chat_id"], "thread_id": o["thread_id"], "status": "",
+                   "record": new, "state": {**o["state"], "waiting": None}}
+        status = HUMAN if o["status"] == HUMAN else status_for(new)
+        self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
+        self._count("reply read for its meaning")
+        return True
 
     def _move(self, o: dict, target: dict) -> None:
         """The price the trader said is for another offer: laid over it as a revision would be (it opens again if it
@@ -587,6 +655,8 @@ class Conversation:
                 return False
             if answered or hours > d["ask_timeout_hours"]:  # a person follows up; the trader hears it was noted (DEC-062)
                 replied = self.store.inbound_since(o["chat_id"], st["since"])
+                if answered and replied and self._understood(o, st, replied):  # what did they mean? (DEC-076)
+                    return False
                 self._hand_over(o["chat_id"], o, f"asked for {plain.fields(st['field'])}: "
                                 + ("the reply didn't answer it" if answered else "no reply"), now,
                                 outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)

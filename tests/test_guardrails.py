@@ -227,9 +227,9 @@ def test_a_long_text_list_is_a_lot(monkeypatch, items, listed):
                 cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None, storage_gb=256, storage_type=None,
                 storage2_gb=None, storage2_type=None, screen_in=14, touch=False, gpu=None, working="working",
                 condition_raw=None, condition_norm="as_is", battery_raw=None, display_raw=None, paint_raw=None,
-                paint_check=None, screen_check=None, battery_check=None, qty=10,
+                gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=10,
                 price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high")
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(item_index=i, **item) for i in range(items)], asks=[]),
         from_cache=True, model="stub", prompt_version="stub", usage=None))
     stub = SimpleNamespace(sheet_hash="stub", price=lambda query: PriceResult(status="incomplete"))
@@ -494,6 +494,39 @@ def test_an_offer_njt_doesnt_need_hears_so(tmp_path):
 
 
 BARE = {"brand": None, "model_raw": None, "cpu_tier": None, "price_text": "14k", "price_kind": "unknown", "gst_terms": "unknown"}
+
+
+def reader(**words):
+    """A stand-in for the "what did they mean?" call (DEC-076): a word in the reply → (field, value)."""
+    from purchase_agent.njt.extract import Interpretation, Meaning
+
+    def read(question, fields, said):
+        text = " ".join(said).lower()
+        hits = [Meaning(field=f, value=v) for w, (f, v) in words.items() if w in text and f in fields]
+        return Interpretation(answers=hits, unclear=not hits)
+    return read
+
+
+@pytest.mark.parametrize("said, settled", [("graphics card not available", True), ("bhai rate batao pehle", False)])
+def test_a_reply_the_words_dont_settle_is_read_for_its_meaning(tmp_path, said, settled):
+    """DEC-076 (Vishal, 28 Oct): "graphics card not available" answered "Any graphics card?", but a word list in code
+    knew only "no", "integrated", "without" and "nahi", so the offer went to a person. A reply that doesn't settle the
+    agent's question is read once more for what it means, and the offer goes on; only a reply that means nothing for
+    the question goes to a person."""
+    c = Chat(tmp_path)
+    c.talk.interpreter = reader(**{"not available": ("gpu_gb", "0")})
+    c.talk.carry = lambda m, r, before: {**r, "missing": "", "outcome": "above_band"}  # priced again, as the jobs do
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 14 inch 20 pcs 19k cash as is", [item(outcome="incomplete", missing="gpu_gb")])
+    asked = c.step(1)[-1]
+    assert asked["text"] in {*replies.QUESTIONS["gpu_gb"]["en"], *replies.QUESTIONS["gpu_gb"]["hi"]}, asked
+    c.sent(1)
+    c.says("reply", 2, said, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    c.step(3)
+    escalated = c.store.offers(c.chat, ("escalated",))
+    assert bool(escalated) != settled, escalated
+    if settled:
+        now = c.offer()
+        assert now["record"]["extracted"]["gpu_gb"] == 0 and "reply_interpreted" in now["record"]["flags"], now["record"]
 HP = dict(item=OTHER["item"], target_inr=14000.0, extracted={"brand": "HP", "model_raw": "840 G5", "price_text": "18k",
                                                               "gst_terms": "cash", "price_kind": "per_unit"})
 
@@ -553,6 +586,7 @@ def test_a_new_price_for_an_old_offer_asks_which(tmp_path, answer, earlier):
     assert asked["action"] == "ask_missing" and "5490" in asked["text"] and (
         "earlier" in asked["text"] or "pehle" in asked["text"]), asked
     c.sent(later + 1)
+    c.talk.interpreter = reader(pehle=("offer", "1"), naya=("offer", "new"))  # the model reads the answer (DEC-076)
     c.says("which", later + 2, answer, [{"item_index": None, "intent": "details_answer", "outcome": "not_an_offer",
                                           "tab": "Offers Log"}])
     nxt = c.step(later + 3)
@@ -585,6 +619,7 @@ def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends)
     assert asked["action"] == "ask_missing" and "5490" in asked["text"] and "840" in asked["text"], asked
     assert asked["reply_to"] == "16k", asked
     c.sent(6)
+    c.talk.interpreter = reader(hp=("offer", "2"), naya=("offer", "new"))  # the model reads the answer (DEC-076)
     c.says("which", 7, answer, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
     c.step(8)
     hp = c.talk._latest(c.chat, hp_thread)
