@@ -129,13 +129,14 @@ DEMAND = Demand.from_rows([  # invented rows in the sheet's own spellings; the n
     (9, {"Item_group": "MONITOR", "Brand": "Zentek", "Processor": "22 INCH", "Source": "B2C"}),
     (10, {"Item_group": "Laptops", "Brand": "Acer", "Processor": "AMDRYZEN7", "Source": "B2C"}),
     (11, {"Item_group": "Laptops", "Brand": "Asus", "Processor": "MIXED PROCESSOR", "Source": "B2C"}),  # unmapped
+    (12, {"Item_group": "Laptops", "Brand": "Any", "Processor": "I5-11TH", "Source": "B2C"}),  # any brand (DEC-074)
 ], CFG)
 
 
 @pytest.mark.parametrize("offer, result, rows, flags", [
     ({"brand": "Dell", "cpu_tier": "i5", "cpu_gen": 8}, "match", ("3", "4"), ()),  # two pools, both recorded
     ({"brand": "hp", "cpu_tier": "i5", "cpu_gen": 8}, "match", ("3",), ()),
-    ({"brand": "Dell", "cpu_tier": "i5"}, "partial", ("3", "4", "7"), ()),  # generation not stated
+    ({"brand": "Dell", "cpu_tier": "i5"}, "partial", ("3", "4", "7", "12"), ()),  # generation not stated
     ({"brand": "Dell", "cpu_tier": "i5", "cpu_gen": 8, "device_type": "unknown"}, "partial", ("3", "4"), ()),
     ({"cpu_tier": "i5", "cpu_gen": 8}, "partial", ("3", "4", "11"), ()),  # brand not stated
     ({"brand": "Samsung", "cpu_tier": "i5", "cpu_gen": 8}, "none", (), ()),
@@ -163,6 +164,9 @@ DEMAND = Demand.from_rows([  # invented rows in the sheet's own spellings; the n
     ({"brand": "Lenovo", "cpu_tier": "ryzen_7"}, "partial", ("3",), ()),  # Pro not written
     ({"brand": "Acer", "cpu_tier": "ryzen_7"}, "match", ("10",), ()),
     ({"brand": "Acer", "cpu_tier": "ryzen_7_pro"}, "partial", ("10",), ()),  # a Pro on a plain row: can't tell
+    ({"brand": "Dell", "model": "5420", "cpu_tier": "i5", "cpu_gen": 11}, "match", ("12",), ()),  # "Any" is any brand
+    ({"brand": "Samsung", "cpu_tier": "i5", "cpu_gen": 11}, "match", ("12",), ()),  # a brand no other row names
+    ({"cpu_tier": "i5", "cpu_gen": 11}, "match", ("12",), ()),  # brand not stated: any brand fits
 ])
 def test_demand_match(offer, result, rows, flags):
     offer = {"device_type": "laptop", "brand": None, "model": None, "cpu_gen": None, **offer}

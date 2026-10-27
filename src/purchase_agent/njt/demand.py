@@ -61,6 +61,7 @@ def _split(cell) -> list[str]:
     return [p.strip() for p in _text(cell).split(",") if p.strip()]
 
 
+ANY_BRAND = frozenset({"any", "all", "any brand", "all brands"})  # DEC-074: To Purchase's "Any" in Brand is any brand
 SHOWN = ("Item_group", "Brand", "Model", "Processor", "qty", "Source", "Price Range")  # a row as records show it
 
 
@@ -196,7 +197,7 @@ class Demand:
         for r in self.active:
             checks = [
                 None if device is None else device == r.device,
-                None if brand_key is None else brand_key in r.brands,
+                True if r.brands & ANY_BRAND else None if brand_key is None else brand_key in r.brands,
                 _any_fits(r, cpu),
             ]
             if r.type == "b2b":
