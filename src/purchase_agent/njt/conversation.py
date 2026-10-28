@@ -828,6 +828,10 @@ class Conversation:
         for o in [o for o in free if o["status"] in ACTIVE and o["state"].get("which") and "which" not in o["state"]["asked"]]:
             which = o["state"]["which"]  # which offer the price is for, first (DEC-071, DEC-073)
             options = [x["record"] for t in (which if isinstance(which, list) else [which]) if (x := self._latest(chat, t))]
+            labels = [replies.label(x) for x in options]
+            if len(set(labels)) < len(labels):  # "the X or the X?" can't be answered: a person tells them apart (DEC-082)
+                self._hand_over(chat, o, f"the price could be for {len(labels)} offers that read the same ({labels[0]})", now)
+                continue
             if options and self._out(chat, [o], "ask_missing", ("ask", "which", None),
                                      replies.which_offer(options, self.lang(chat, now), self._seed(chat)), now,
                                      label_models=[replies.label(x) for x in options], reply_to=o["record"]["message_id"]):

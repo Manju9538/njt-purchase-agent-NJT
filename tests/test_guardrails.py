@@ -645,6 +645,24 @@ def test_a_reply_to_which_offer_opens_no_other_question(tmp_path):
     assert c.talk._latest(c.chat, "48-1")["record"]["message_id"] == "48", "the reply stuck to the waiting offer"
 
 
+def test_which_offer_is_never_asked_between_offers_that_read_the_same(tmp_path):
+    """Run 16 (Vishal, 28 Oct): "Is this for the Dell i7 11th 16/512 14" touch Grade A or the Dell i7 11th 16/512 14"
+    touch Grade A?" The trader can't answer that. When the offers a price could be for read the same, a person takes
+    it, with a holding reply (DEC-082)."""
+    c = Chat(tmp_path)
+    c.says("a", 0, "dell i7 11th 16/512 50k", [item(**I7)])
+    c.says("b", 0.2, "dell i7 11th 16/512 45k", [item(**dict(I7, their_price_inr=45000.0))])
+    for o in c.store.offers(c.chat, ("open",)):
+        c.talk._save(o, counters=1, last_counter=40000.0, last_terms="incl_gst", waiting="counter",
+                     since=(c.start + timedelta(minutes=0.5)).isoformat())
+    price = item("price_revision", their_price_inr=48000.0, **dict(I7, extracted={**I7["extracted"], "price_text": "48k"}))
+    c.says("48", 1, "dell 48k", [price])
+    out = c.step(2)
+    assert not [r for r in out if " or the " in r["text"]], [r["text"] for r in out]
+    assert c.talk._latest(c.chat, "48-1")["status"] == "escalated"
+    assert [r["action"] for r in out if r["action"].endswith("_hold")], out
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)

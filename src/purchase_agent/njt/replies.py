@@ -130,7 +130,7 @@ RECAP = {"en": ("Thanks sir. We have your offer as: {lines}, {confirmation}. Wil
 def _recap_line(r: dict) -> str:
     e = r.get("extracted") or {}
     parts = [label(r)]
-    if e.get("touch") is not None:
+    if e.get("touch") is not None and not re.search(r"(?<![a-z-])(non-)?touch\b", parts[0]):  # unless the label says it
         parts.append("touch" if e["touch"] else "non-touch")
     if e.get("gpu_gb") is not None:
         parts.append(f"{e['gpu_gb']} GB graphics" if e["gpu_gb"] else "no graphics card")

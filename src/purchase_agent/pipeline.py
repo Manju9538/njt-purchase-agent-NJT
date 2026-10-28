@@ -141,8 +141,8 @@ def _summary(i: ExtractedItem) -> str:
     parts = [p for p in (i.brand, i.model_raw) if p] + [cpu, f"{ram}/{storage}"]
     if i.screen_in:
         parts.append(f'{i.screen_in:g}"')
-    if i.touch:
-        parts.append("touch")
+    if i.touch is not None:  # both ways, so a touch and a non-touch offer never read the same (DEC-082)
+        parts.append("touch" if i.touch else "non-touch")
     if i.gpu:
         parts.append(f"gpu {i.gpu}")
     if i.working == "not_working":
