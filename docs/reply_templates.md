@@ -21,7 +21,7 @@ One per message; only screen size and touch share one (DEC-034). Asked in this o
 | price | What's your rate? / What's the price? | Rate kya hai? / Aapka rate kya hai? |
 | price, when they gave an MRP | That's the MRP. What's your rate? | Ye MRP hai. Aapka rate kya hai? |
 | price, when digits are hidden ("1x,xxx") | The price isn't clear. What's your rate? | Rate clear nahi hai. Kitna hai? |
-| laptop or desktop | Laptop or desktop? | Laptop hai ya desktop? |
+| laptop or desktop (not for a laptop line's model, "dell 5420", "840 G7", "T480": DEC-080) | Laptop or desktop? | Laptop hai ya desktop? |
 | brand | Which brand? | Kaunsa brand hai? |
 | processor | Which processor, i3, i5 or i7? | Processor kaunsa hai, i3, i5 ya i7? |
 | generation | Which generation? / Which gen? | Kaunsi generation hai? |
