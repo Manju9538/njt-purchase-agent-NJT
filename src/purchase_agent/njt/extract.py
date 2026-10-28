@@ -201,7 +201,7 @@ class Interpretation(BaseModel):
     unclear: bool  # the reply answers none of the fields
 
 
-INTERPRET_PROMPT_VERSION = "interpret_v1"
+INTERPRET_PROMPT_VERSION = "interpret_v2"  # v2 (DEC-079): a list of items answers nothing; never from what an item is
 INTERPRET_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{INTERPRET_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 
