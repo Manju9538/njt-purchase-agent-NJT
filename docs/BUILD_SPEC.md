@@ -4,6 +4,8 @@ Owner: Vishal. Kickoff: 6 Oct 2026; the contract timeline counts from this date.
 
 This spec replaces the earlier week-1 spec. It covers the whole build. Work milestone by milestone (§17).
 
+**Updated 28 Oct 2026:** Vishal accepted §6.2's offer just discussed (DEC-077), repeated items and shared answers (DEC-078); §9's not-needed reply (DEC-075), a person after two unanswered asks, and the recap for Winning offers (DEC-078); §10's `not_needed` on (DEC-075).
+
 **Updated 27 Oct 2026:** Vishal accepted §6.2's linking and asking which offer (DEC-071, DEC-073) and §9's closing reply for Winning offers (DEC-072).
 
 **Updated 24 Oct 2026** to match what is built: Vishal accepted the proposed spec changes. Decisions are numbered as in `DECISIONS.md`. In short:
@@ -168,7 +170,8 @@ It answers two questions: how many offers arrive as attachments rather than text
 
 `new_offer` / `price_revision` / `acceptance` / `decline` / `details_answer` / `question` / `other`.
 
-- Revisions, acceptances, declines and details answers link to an open offer through the WhatsApp reply context first; else the offer the message names (a model number, then the brand), then the offer NJT's latest message was about (a counter or a question), then an open offer before a Winning one (DEC-073).
+- Revisions, acceptances, declines and details answers link to an open offer through the WhatsApp reply context first; else the offer the message names (a model number, then the brand), then the offer NJT's latest message was about (a counter or a question), then the offer the trader was just talking about when every other was last discussed more than `conversation.recent_offer_minutes` ago (DEC-077), then an open offer before a Winning one (DEC-073).
+- The same item sent again while its offer is open (brand, model, processor, generation, RAM and storage as stated, and no other condition) is that offer. One answer to a question that named several offers answers each of them (DEC-078).
 - If that still leaves more than one offer, the agent asks the trader which ("Is this for the <A> or the <B>?"); a person only if the answer doesn't say (DEC-073).
 - A new price that names no item, with no open offer in the chat, reopens the trader's latest offer when it ended within `decide.reopen_within_hours`; ended longer ago, the agent asks whether the price is for it or a new offer (DEC-071).
 
@@ -247,11 +250,11 @@ Apply per offer item, in order. The first match wins. **Every record appears in 
 | 3 | Validation failed or `llm_confidence = low` | `needs_human` | Escalations | none |
 | 4 | Brand or config the sheet can't price ("Ask NJT") | `ask_njt` | Escalations | none |
 | 5 | Impossible config (validity rules) | `needs_human` + `impossible_config` | Escalations | none |
-| 6 | Demand data exists and the item clearly doesn't match | `not_in_demand` | Offers Log only | none (config can enable a polite reply) |
+| 6 | Demand data exists and the item clearly doesn't match | `not_in_demand` | Offers Log only | a polite "we don't need this right now", once, quoting it (DEC-075; NJT to reconfirm D4) |
 | 7 | Missing price, condition, GST terms (if `ask_gst_terms`) or a spec the price needs | `incomplete` | Offers Log | ask the missing details one question per message (a linked pair at most), in the configured order (DEC-034) |
-| 8 | A question the trader's reply doesn't answer, or no reply within `ask_timeout_hours` | `unclear_after_ask` | Escalations | none |
+| 8 | A question the trader passed over twice (after the first, it is asked again once they're quiet: `decide.max_asks`, DEC-078), or no reply within `ask_timeout_hours` | `unclear_after_ask` | Escalations | none |
 | 9 | Lot over `large_lot_qty` units or `large_lot_value_inr` | `large_lot` | Escalations (still priced, for the buyer) | none |
-| 10 | ratio ≤ 1.00 | `at_or_below_target` | Winning (pending confirmation) | a closing reply ("Thanks sir, will get back to you shortly"), once, after any Grade A checks; the buyer confirms (DEC-072) |
+| 10 | ratio ≤ 1.00 | `at_or_below_target` | Winning (pending confirmation) | a recap of the offer as the agent has it (item, answers, quantity, their price), subject to confirmation, once, after any Grade A checks; the buyer confirms (DEC-072, DEC-078) |
 | 11 | 1.00 < ratio ≤ 1 + tolerance | `near_target` | Winning (pending confirmation) | as row 10 |
 | 12 | ratio > 1 + tolerance | `above_band` | Offers Log | counter at target (§10) |
 
@@ -263,7 +266,7 @@ Notes on the rules:
 - **Plausible range:** a unit price outside `plausible_unit_price_inr` gets `needs_human` + `price_out_of_range`.
 
 After a counter:
-- The trader accepts, or revises to ≤ walk-away → Winning (pending confirmation).
+- The trader accepts, or revises to ≤ walk-away → Winning (pending confirmation). An acceptance hears the recap at our counter's price (DEC-078).
 - The trader revises above walk-away after our first counter → our rate once more ("our rate stays at…"); still pushing after the second → a person, with their prices, our counters, target and walk-away (DEC-063, replacing DEC-025's 5).
 - Rounds are used up, or the trader declines → Lost, with reason `price_above_band` or `trader_declined`.
 - No reply within `lost_after_hours` → Lost, reason `no_reply`.
@@ -281,7 +284,7 @@ After a counter:
 - **Reply templates** (`njt/replies.py`, wording in `docs/reply_templates.md`; drafted in B2, reviewed by Vishal before live sending). They are deterministic strings filled with structured fields:
   - `ask_missing`: one question per message (a linked pair at most), covering every item that lacks that detail
   - `counter_at_target`: per item, states NJT's price "subject to confirmation"
-  - `acknowledge` (optional) and `not_needed` (optional): off by default
+  - `acknowledge` (optional): off by default; `not_needed`: on since DEC-075, once per offer not in To Purchase
   - `escalation_hold`: "our team will get back to you", sent only if config enables it (on since DEC-046: for questions only a person can answer). Holding replies go by kind (a question, an offer or photo, a stock list), each quoting its message; one of the same kind within `conversation.hold_same_kind_minutes` covers the next (DEC-058)
   - `ask_best_price` (DEC-046): "please share your best price", after our counter, when the trader asks for more without a number
   - `llm_reply` (DEC-046): the one reply not from a fixed text: the LLM drafts a short answer to a plain question from a few given facts; no numbers, nothing that commits NJT, checked by code, approved by a buyer while set to `approve`
@@ -300,7 +303,7 @@ After a counter:
   - `counter_at_target: approve`, but a counter goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046, 19 Oct): pricing rules confirmed, not a lot, read with high confidence, nothing assumed beyond agreed rules, at most 1.30x target, at most ₹3 lakh, counters 1-2, the trader ticked `auto_counter`. Aim: 80% agent, 20% person.
   - `ask_best_price: auto`, `escalation_hold: auto`, `llm_reply: approve` (DEC-046)
   - `acknowledge: off`
-  - `not_needed: off`
+  - `not_needed: auto` (DEC-075; NJT to reconfirm D4)
   - There is no accept action at all.
 - **Counter offers:**
   - opening counter = target × `negotiation.opening_factor` (default 1.00)

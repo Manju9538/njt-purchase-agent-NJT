@@ -101,7 +101,7 @@ conversation:                         # B2: the per-chat state machine
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
   hold_same_kind_minutes: 10          # DEC-058 (Vishal, 25 Oct): holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
-  recent_offer_minutes: 30           # DEC-077 (Vishal, 28 Oct; 30 is Vero's default, Proposed): a reply goes to the offer the trader was just talking about when every other offer it could be for was last discussed longer ago than this (Winning offers stay for days)
+  recent_offer_minutes: 30           # DEC-077 (Vishal, 28 Oct; 30 accepted by Vishal 28 Oct): a reply goes to the offer the trader was just talking about when every other offer it could be for was last discussed longer ago than this (Winning offers stay for days)
   reply_language: auto                # DEC-056: auto (English, or Hinglish when the trader's newest message is), english or hinglish. The Traders tab's language column wins for a trader
 
 autonomy:                             # off | suggest | approve | auto
@@ -126,7 +126,7 @@ autonomy:                             # off | suggest | approve | auto
       - matched_pushed_requirement
       - details_carried_over          # DEC-060: an answer laid over its offer by code, nothing assumed
   acknowledge: auto                   # DEC-065 (Vishal, 26 Oct): a greeting on its own ("hi sir", "good morning") gets "Hello sir, please share your stock and rates."; thanks and ok get nothing
-  not_needed: auto                    # DEC-074 (Vishal, 28 Oct): an offer not in NJT's To Purchase hears "we don't need this right now", once, quoting it; its items named when the message had others NJT needs (spec §9 rule 6's polite reply)
+  not_needed: auto                    # DEC-075 (Vishal, 28 Oct; NJT to reconfirm D4): an offer not in NJT's To Purchase hears "we don't need this right now", once, quoting it; its items named when the message had others NJT needs (spec §9 rule 6's polite reply)
   escalation_hold: auto               # DEC-046: a question only a person can answer gets a holding reply ("Sure sir, will check and get back to you"); by kind, DEC-058 (conversation.hold_same_kind_minutes)
   offer_hold: auto                    # DEC-056: an offer or photo that goes to a person: "Noted sir, will check and get back to you"
   list_hold: auto                     # DEC-056, DEC-058: a stock list: "Got the list, thanks sir. Will check and get back to you" (the one list reply that goes on its own, Vishal 24 Oct)
