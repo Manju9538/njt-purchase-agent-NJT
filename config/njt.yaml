@@ -56,6 +56,7 @@ pricing:
   missing_cpu_gen: ask                # TBC (P14): "i5" with no generation → ask the trader (ask) or use the sheet's generic I3/I5/I7 row (use_generic_row)
   missing_screen: ask                 # DEC-032: screen not stated → ask the trader (ask), or price with no screen adjustment, flagged screen_not_stated (sheet_blank)
   brand_from_model: true              # DEC-045 (Vishal, 19 Oct): no brand written but a model family that names one ("Latitude 5490" → Dell): code fills it, flagged brand_from_model. false: asked
+  device_from_model: true             # DEC-080 (Vishal, 28 Oct): no device type written but a laptop-only line or its numbers ("Latitude 5490", "dell 5420", "840 G7", "T480"): code reads a laptop, flagged device_from_model; never with a stated screen of 19" or more. NJT's buyers never ask (P38). false: asked
   unknown_device_type: ask           # DEC-032: device type not stated → ask the trader (ask), or price as a laptop, flagged device_type_assumed (laptop)
   upgrade_policy: full_value          # TBC: or cap_at_requirement
   condition_attribute_pricing: none   # battery/display/paint recorded only (TBC)

@@ -195,6 +195,44 @@ def brand_from_model(model: str | None) -> str | None:
     return MODEL_FAMILIES[m[1]] if m else None
 
 
+# DEC-080: product lines that are only ever laptops (public product lines), and laptop model numbers as traders write
+# them without the line ("dell 5420" is a Latitude). NJT's buyers never ask (28 Oct: no device question after 15,956
+# offers in their chats that don't say). Lines with desktops too (Vostro, Precision, XPS, Yoga, Legion, LOQ) stay a
+# question; so do numbers Dell also gave desktops or all-in-ones, seen in NJT's chats or known, and Inspiron 54xx.
+_LAPTOP_LINES = re.compile(r"(?<![a-z])(?:latitude|lati|elitebook|probook|zbook|thinkpad|thinkbook|ideapad|vivobook|zenbook"
+                           r"|expertbook|travelmate|chromebook|macbook)")
+_DESKTOP_WORDS = re.compile(r"desk|tower|sff|tiny|mini|optiplex|thinkcentre|eliteone|all ?in ?one|\baio\b|\b(?:22|23|24|27)\b")
+_DELL_LAPTOP = re.compile(r"(?:insp(?:iron)?(?:1[3-7])?)?e?(\d[2-5]\d\d)")  # Latitude, Inspiron: the second digit is the screen class
+_DELL_SHARED = {"3420", "3430", "3431", "3440", "3450", "3460", "3470", "3471",  # Precision, Vostro, Inspiron desktops too
+                "3280", "5400", "5410", "5490", "7400", "7410"}  # all-in-ones too, written as desktops in NJT's chats
+_HP_LAPTOP = re.compile(r"(?:x360)?(\d{3,4})g\d{1,2}")
+_HP_LAPTOP_NUMBERS = {"820", "830", "840", "850", "860", "1030", "1040", "1050", "430", "440", "450", "455", "460", "470",
+                      "630", "640", "645", "650", "655", "240", "245", "250", "255", "340", "348"}  # not 400/600/800 (desktops)
+_LENOVO_LAPTOP = re.compile(r"(?:[txl]\d{2,3}[a-z]?|e(?:1[4-6]|4[01]|[45]\d0)[a-z]?|p(?:1[4-7]|[57][1-3])[a-z]?"  # ThinkPad
+                            r"|x1(?:carbon|yoga|nano|extreme)?)(?:gen\d+)?"  # not M (ThinkCentre), P330-P920 (ThinkStation), E73
+                            r"|v1[457](?:g\d)?|slim[357]")  # V14/V15/V17 (not V50s, V530), IdeaPad Slim
+
+
+def device_from_model(brand: str | None, model: str | None) -> str | None:
+    """"laptop" for a model of a laptop-only line, written with its line or as traders write it without ("Latitude
+    5490", "5420" from Dell, "840 G7" from HP, "T480" from Lenovo); None when it can't be told (asked)."""
+    text = clean(model or "")
+    if not text or _DESKTOP_WORDS.search(text):
+        return None
+    if _LAPTOP_LINES.search(text):
+        return "laptop"
+    shape = "".join(w for w in re.findall(r"[a-z0-9]+", text) if not _part_number(w))  # "V14 (82YTA00TIN)" is "v14"
+    maker = clean(canonical_brand(brand) or "")
+    m = _DELL_LAPTOP.fullmatch(shape)
+    if maker == "dell" and m and m[1] not in _DELL_SHARED and not (shape.startswith("insp") and m[1][1] == "4"):
+        return "laptop"  # not Inspiron 24 54xx: all-in-ones
+    if maker == "hp" and (m := _HP_LAPTOP.fullmatch(shape)) and m[1] in _HP_LAPTOP_NUMBERS:
+        return "laptop"
+    if maker == "lenovo" and _LENOVO_LAPTOP.fullmatch(shape):
+        return "laptop"
+    return None
+
+
 # --- Demand rows (To Purchase) ----------------------------------------------------------------------
 # NJT's demand sheet spells processors its own way ("I5 - 8TH", "CORE I5 - 8TH GEN", "AMDRYZEN7-3000SERIES",
 # "AMDRYZEN7PRO"); offers arrive as extraction's tiers. Both become a Cpu so they can be compared.

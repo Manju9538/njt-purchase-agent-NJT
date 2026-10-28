@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from purchase_agent.config import PricingConfig
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.pricing import PriceQuery
-from purchase_agent.njt.vocabulary import brand_from_model, canonical_brand
+from purchase_agent.njt.vocabulary import brand_from_model, canonical_brand, device_from_model
 
 BINARY_TB = {1024.0: 1000.0, 2048.0: 2000.0, 4096.0: 4000.0}  # "1024 GB" is 1 TB, which the sheet calls 1000
 
@@ -101,8 +101,13 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
     brand = canonical_brand(item.brand)  # "Dell Inc." (asset lists) is Dell
     if not brand and cfg.brand_from_model and (brand := brand_from_model(item.model_raw)):
         flags.append("brand_from_model")  # "Latitude 5490" with no brand written: Dell (code, not the LLM)
+    device_type = item.device_type
+    big_screen = (item.screen_in or 0) >= 19  # an all-in-one's: never read as a laptop
+    if device_type in (None, "unknown") and cfg.device_from_model and not big_screen and device_from_model(brand, item.model_raw):
+        device_type = "laptop"  # "dell 5420" is a Latitude: NJT's buyers never ask (code, not the LLM; DEC-080)
+        flags.append("device_from_model")
     query = PriceQuery(
-        device_type=item.device_type, brand=brand, model=item.model_raw, cpu_vendor=item.cpu_vendor,
+        device_type=device_type, brand=brand, model=item.model_raw, cpu_vendor=item.cpu_vendor,
         cpu_tier=item.cpu_tier, cpu_gen=item.cpu_gen, ram_gb=item.ram_gb, ram_type=item.ram_type,
         storage_gb=BINARY_TB.get(item.storage_gb, item.storage_gb), storage_type=item.storage_type,
         storage2_gb=BINARY_TB.get(item.storage2_gb, item.storage2_gb), storage2_type=item.storage2_type,

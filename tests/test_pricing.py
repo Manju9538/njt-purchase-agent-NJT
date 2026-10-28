@@ -22,7 +22,7 @@ from purchase_agent.njt.pricing_legacy import PriceQuery as LegacyQuery
 from purchase_agent.njt.pricing_legacy import PriceSheet, SheetRow
 from purchase_agent.njt.sources import pricing_paths
 from purchase_agent.njt.vocabulary import (
-    RYZEN_TIERS, clean, gpu_key, processor_key, ram_key, screen_key, storage_key,
+    RYZEN_TIERS, clean, device_from_model, gpu_key, processor_key, ram_key, screen_key, storage_key,
 )
 
 CFG = get_settings().pricing
@@ -208,6 +208,26 @@ def test_offer_rules(engine, fields, status, ram, storage, note):
         assert all(  # P17: the quote includes GST; a cash price counts at × 1.09 against it (DEC-054)
             math.isclose(t.cash_target_inr, t.quote_inr / CFG.cash_gst_factor) for t in result.targets.values())
     assert note is None or note in result.flags + result.missing_fields, (result.flags, result.missing_fields)
+
+
+@pytest.mark.parametrize("brand, model, device", [
+    ("Dell", "5420", "laptop"), ("Dell", "Latitude 7490", "laptop"), ("Dell", "E5470", "laptop"), (None, "latitude 5490", "laptop"),
+    ("HP", "840 G7", "laptop"), ("HP", "EliteBook 830 G6", "laptop"), ("HP", "ProBook 440 G8", "laptop"),
+    ("HP", "ZBook 15 G5", "laptop"), ("Lenovo", "T480", "laptop"), ("Lenovo", "E14", "laptop"), ("Lenovo", "T14s Gen 2", "laptop"),
+    ("Lenovo", "ThinkPad X1 Carbon", "laptop"), ("Dell", "lati 5410", "laptop"), ("Dell", "Inspiron 3520", "laptop"),
+    ("HP", "250 G8", "laptop"), ("Lenovo", "V14 (82YTA00TIN)", "laptop"),
+    ("Dell", "OptiPlex 7070", None), ("Dell", "7070", None), ("Dell", "Precision 3640", None), ("Dell", "3420", None),
+    ("Dell", "5420 tower", None), ("Dell", "5400", None), ("Dell", "Inspiron 24 5410", None), ("Lenovo", "V530", None), ("Lenovo", "P360", None),
+    ("Lenovo", "E73", None), ("Dell", "Inspiron 5415", None),
+    ("HP", "800 G3", None), ("HP", "EliteDesk 800 G4", None), ("HP", "EliteOne 800 G3", None),
+    ("Lenovo", "M720q", None), ("Lenovo", "ThinkCentre M920", None), ("Dell", None, None), (None, "5420", None),
+])
+def test_laptop_lines_are_laptops(brand, model, device):
+    """DEC-080 (Vishal, 28 Oct): NJT's buyers never ask a trader "laptop or desktop?" (none in their chats, after
+    15,956 offers that don't say): they know a Latitude, EliteBook or ThinkPad is a laptop, written with its line or
+    as traders write it without ("dell 5420", "840 G7", "T480"). Desktop lines, and numbers Dell also gives desktops,
+    stay a question: a desktop priced as a laptop would be priced wrong."""
+    assert device_from_model(brand, model) == device
 
 
 @pytest.mark.parametrize("terms, price, comparable", [

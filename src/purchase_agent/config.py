@@ -101,6 +101,7 @@ class PricingConfig(BaseModel):
     missing_screen: Literal["sheet_blank", "ask"] = "ask"
     unknown_device_type: Literal["laptop", "ask"] = "ask"
     brand_from_model: bool = True
+    device_from_model: bool = True
     upgrade_policy: Literal["full_value", "cap_at_requirement"] = "full_value"
     condition_attribute_pricing: Literal["none"] = "none"
     plausible_unit_price_inr: tuple[int, int] = (3000, 150000)
