@@ -35,7 +35,7 @@ One per message; only screen size and touch share one (DEC-034). Asked in this o
 | screen and touch | Screen size? And touch or non-touch? | Screen size kya hai? Touch hai ya non-touch? |
 | graphics | Any graphics card? If yes, how many GB? | Graphics card hai? Hai to kitne GB? |
 | per piece or lot | Is that rate per piece or for the whole lot? | Ye rate per piece hai ya poore lot ka? |
-| GST | Is that + GST, incl. GST or cash? / Rate + GST, incl. GST or cash? | Rate + GST hai, GST ke saath, ya cash? |
+| GST | GST included, GST extra, or cash? (Vishal, 28 Oct: "+ GST, incl. GST or cash" read as two names for one thing) | GST include hai, GST extra hai, ya cash? |
 
 Several items lacking the same detail share one question:
 
