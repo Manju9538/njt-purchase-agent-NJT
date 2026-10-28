@@ -74,6 +74,8 @@ UNSENT = ("waiting", "failed", "blocked", "suggested")  # not sent yet: approved
 STUCK = ("sending", "unconfirmed")  # a send whose result isn't known: never resent automatically
 UNDELIVERED = {"undeliverable", "rejected", "expired"}  # Infobip's delivery groups for a message that didn't arrive
 LINKED_INTENTS = {"details_answer", "price_revision"}
+# The agent's messages a trader answers: the latest of them decides what a reply naming no item is about (DEC-081)
+ANSWERABLE = {"ask_missing", "grade_a_check", "counter_at_target", "ask_best_price", "llm_reply", "requirement_list"}
 DOCUMENTS = {"pdf", "spreadsheet"}
 TEXT_LIST = "text_stock_list"  # pipeline.TEXT_LIST: a stock list pasted as text (DEC-061)
 LIST_ASKS = {"requirements", "quantity_needed"}  # answered with the requirement list (njt/pushes.py sends it)
@@ -186,6 +188,12 @@ def _fit(r: dict, other: dict) -> int:
     differs, else how many they share."""
     pairs = [(a, b) for a, b in zip(_stated(r, SPECS), _stated(other, SPECS)) if a and b]
     return -1 if any(a != b for a, b in pairs) else len(pairs)
+
+
+def _names_any(text: str | None, pool: list[dict]) -> bool:
+    """The message itself names one of these offers' items: a model number or a brand ("27 with gst" names none)."""
+    words = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    return any(words & _tokens(o["record"]) or (_brand(o["record"]) and _brand(o["record"]) in words) for o in pool)
 
 
 def _names_item(r: dict) -> bool:
@@ -451,6 +459,10 @@ class Conversation:
                 if len(hit) == 1:
                     return hit[0]
                 pool = hit
+        if not _names_any(m.text, pool) and (countered := self._under_counter(m, pool)):
+            pool = countered  # "27 with gst" after our counter or "your best price?": the countered offer (DEC-081)
+            if len(pool) == 1:
+                return pool[0]
         if words := _tokens(r):
             scores = {o["offer_id"]: len(words & _tokens(o["record"])) for o in pool}
             best = max(scores.values())
@@ -473,6 +485,15 @@ class Conversation:
         if len(pool) > 1:
             pool = [o for o in pool if o["status"] == OPEN] or pool
         return pool[0] if len(pool) == 1 else pool
+
+    def _under_counter(self, m: Message, pool: list[dict]) -> list[dict]:
+        """The offers under our counter, when the agent's latest message the trader could be answering was that counter
+        or our ask for their best price (DEC-081); else none."""
+        said = [r for r in self.store.outgoing(("sent",), m.chat_id)
+                if r["action"] in ANSWERABLE and datetime.fromisoformat(r["created_at"]) < m.sent_at]
+        if not said or said[-1]["action"] not in ("counter_at_target", "ask_best_price"):
+            return []
+        return [o for o in pool if o["state"].get("waiting") == "counter"]
 
     def _reopen(self, r: dict, m: Message) -> tuple[dict | None, str | None]:
         """DEC-071 (Vishal, 26 Oct): a new price naming no item, with no open offer in the chat, is for the trader's

@@ -618,6 +618,28 @@ def test_an_answer_keeps_its_quantity_on_a_winning_offer(tmp_path):
     assert recap and "1 pcs" in recap[0]["text"], recap
 
 
+def test_a_price_after_our_counter_naming_no_item_is_for_the_countered_offer(tmp_path):
+    """Run 15 (Vishal, 28 Oct): after our counter on the Dell and "What's the best you can do?", "27 with gst" was read
+    as the HP's price (the recap had just said "HP ... at 27k"), so the Dell heard nothing. A reply that names none of
+    the chat's items, after our counter or our ask for their best price, is for the countered offer (DEC-081)."""
+    c = Chat(tmp_path)
+    won = dict(HP, outcome="near_target", tab="Winning", ratio=1.03, their_price_inr=14500.0)
+    c.says("offers", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash\nHP 840 G5 i5 8th 8/256 20 pcs 14.5k cash",
+           [item(), item(item_index=2, **won)])
+    c.step(1)
+    counter = next(r for r in c.store.outgoing(EVERY_SEND, c.chat) if r["action"] == "counter_at_target")
+    c.talk._sent(counter, counter["text"], "wamid.counter", c.start + timedelta(minutes=2))  # a buyer approved it
+    c.step(2)
+    c.sent(2)
+    c.says("low", 3, "no that is too low", [{"item_index": None, "intent": "other", "outcome": "not_an_offer",
+                                             "tab": "Offers Log"}], asks=("best_price",))
+    assert [r["action"] for r in c.step(4)][-1] == "ask_best_price"
+    c.sent(4)
+    c.says("27", 5, "27 with gst", [item("price_revision", **dict(won, their_price_inr=27000.0))])  # read as the HP's
+    filed = [o for o in c.store.offers(c.chat, ("open", "winning_pending_confirmation")) if o["record"]["message_id"] == "27"]
+    assert [o["thread_id"] for o in filed] == ["offers-1"], [o["thread_id"] for o in filed]
+
+
 def test_a_winning_offer_hears_its_recap(tmp_path):
     """DEC-078 (Vishal, 28 Oct): a Winning offer's closing reply restates the offer as the agent has it, the trader's
     answers, config, quantity and price, subject to confirmation, so a misread detail is caught before NJT acts."""

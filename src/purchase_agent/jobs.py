@@ -243,14 +243,22 @@ class Jobs:
             self.counts["messages read in parallel"] += len(todo)
 
     def _asked(self, chat: str) -> str | None:
-        """DEC-076: the question the trader may be answering: the agent's sent message an offer still waits on."""
-        for o in reversed(self.store.offers(chat, ACTIVE)):
+        """DEC-076: the question the trader may be answering: the agent's sent message an offer still waits on. With
+        none open, our counter, naming the item it is for (DEC-081: a bare "27 with gst" answers it)."""
+        offers = self.store.offers(chat, ACTIVE)
+        for o in reversed(offers):
             st = o["state"]
             if st.get("waiting") in ("ask", "check") and st.get("reply_id"):
                 row = self.store.outgoing_by_id(st["reply_id"])
                 if row and row["status"] == "sent":
                     return row["edited_text"] or row["text"]
-        return None
+        countered = [o for o in offers if o["state"].get("waiting") == "counter" and o["state"].get("reply_id")]
+        row = self.store.outgoing_by_id(countered[-1]["state"]["reply_id"]) if countered else None
+        if not row or row["status"] != "sent":
+            return None
+        items = "; ".join(dict.fromkeys(replies.label(o["record"]) for o in countered
+                                        if o["state"]["reply_id"] == row["reply_id"]))
+        return f"{row['edited_text'] or row['text']} (NJT's counter, for: {items})"
 
     def _busy(self) -> set[str]:
         """DEC-072: chats with a message that came in during this pass, not read yet: nothing is drafted or sent to
