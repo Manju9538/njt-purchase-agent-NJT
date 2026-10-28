@@ -20,7 +20,7 @@ from purchase_agent.core.llm import LLM, LLMResult, Usage
 from purchase_agent.core.message import Message
 from purchase_agent.njt.vocabulary import CpuTier
 
-PROMPT_VERSION = "extract_v15"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073); v14: meanings, not words: graphics in GB, "taxpaid", never infer only what wasn't said (DEC-076); v15: v14 with "A+"/"A++" not a stated grade again (DEC-027)
+PROMPT_VERSION = "extract_v16"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073); v14: meanings, not words: graphics in GB, "taxpaid", never infer only what wasn't said (DEC-076); v15: v14 with "A+"/"A++" not a stated grade again (DEC-027); v16: values under a name that fits two items stay null (DEC-081)
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
 DOCUMENT_PROMPT_VERSION = "document_v6"  # v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
 DOCUMENT_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{DOCUMENT_PROMPT_VERSION}.md").read_text(encoding="utf-8")
@@ -201,7 +201,7 @@ class Interpretation(BaseModel):
     unclear: bool  # the reply answers none of the fields
 
 
-INTERPRET_PROMPT_VERSION = "interpret_v2"  # v2 (DEC-079): a list of items answers nothing; never from what an item is
+INTERPRET_PROMPT_VERSION = "interpret_v3"  # v2 (DEC-079): a list of items answers nothing; never from what an item is; v3 (DEC-081): for one named item
 INTERPRET_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{INTERPRET_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 

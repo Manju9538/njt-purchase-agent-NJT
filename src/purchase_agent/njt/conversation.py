@@ -571,7 +571,8 @@ class Conversation:
         row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
         if not (fields and row and self.carry):
             return False
-        result = self._meaning(row["edited_text"] or row["text"], {f: ANSWERS[f][1] for f in fields}, replied)
+        question = f"{row['edited_text'] or row['text']}\nANSWER FOR: {replies.label(o['record'])}"  # one item of the list (DEC-081)
+        result = self._meaning(question, {f: ANSWERS[f][1] for f in fields}, replied)
         if not result or result.unclear:
             return False
         changes = {ANSWERS[a.field][0]: v for a in result.answers
