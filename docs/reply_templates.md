@@ -114,7 +114,7 @@ Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi ya
 
 ## Holding and closing replies (DEC-056)
 
-Nothing in them commits NJT. Only the recap carries a price: the trader's own, or our counter they accepted, always "subject to confirmation" and never above the walk-away (DEC-078). Each quotes the trader's message. Holding replies go by kind (a question, an offer or photo, a stock list), so a "Noted" never stops a "Got the list"; one of the same kind within 10 minutes covers the next, so five photos in a row get one "Noted", quoting the last (`conversation.hold_same_kind_minutes`, DEC-058).
+Nothing in them commits NJT. Only the recap carries a price: the trader's own, or our counter they accepted, always "subject to confirmation" and never above the walk-away (DEC-078). Each quotes the trader's message. Holding replies go by kind (a question, an offer or photo, a stock list), so a "Noted" never stops a "Got the list"; one of the same kind within 10 minutes covers the next, so five photos in a row get one "Noted", quoting the last (`conversation.hold_same_kind_minutes`, DEC-058), but only when nothing else went in between (DEC-082).
 
 | When | English | Hinglish | Autonomy |
 |---|---|---|---|
