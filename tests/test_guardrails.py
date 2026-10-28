@@ -663,6 +663,23 @@ def test_which_offer_is_never_asked_between_offers_that_read_the_same(tmp_path):
     assert [r["action"] for r in out if r["action"].endswith("_hold")], out
 
 
+def test_a_holding_reply_covers_the_next_only_in_a_burst(tmp_path):
+    """Run 16 (Vishal, 28 Oct): the Acer went to a person with "Noted sir, will check and get back to you"; three
+    minutes and several questions later the Lenovo went to a person too, and the trader heard nothing: the Acer's
+    "Noted" covered it. A holding reply covers the next of its kind only when the agent sent nothing in between
+    (five photos in a row still get one "Noted") (DEC-082)."""
+    c = Chat(tmp_path)
+    ask_njt = dict(outcome="ask_njt", tab="Escalations", reason="no sheet entry for this processor")
+    c.says("acer", 0, "acer t4 8/256 10 pcs", [item(**ask_njt)])
+    assert [r["action"] for r in c.step(1)].count("offer_hold") == 1
+    c.sent(1)
+    c.says("hp", 2, "hp 840 g5 8/256 10 pcs", [asking("price", **HP)])
+    assert c.step(3)[-1]["action"] == "ask_missing"
+    c.sent(3)
+    c.says("rate", 4, "50k per piece", [item("details_answer", **dict(HP, **ask_njt))])
+    assert [r["action"] for r in c.step(5)].count("offer_hold") == 2, "the HP heard nothing"
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)

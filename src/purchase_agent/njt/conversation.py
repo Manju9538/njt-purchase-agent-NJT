@@ -1039,8 +1039,8 @@ class Conversation:
 
     def _hold(self, chat: str, now: datetime, reply_to: str | None, kind: str) -> bool:
         """A holding reply of this kind quoting the trader's message (DEC-058). Kinds never hold each other back; one
-        of the same kind within conversation.hold_same_kind_minutes covers this one (five photos in a row: one
-        "noted")."""
+        of the same kind within conversation.hold_same_kind_minutes, with nothing sent since, covers this one (five
+        photos in a row: one "noted"; DEC-082)."""
         action, texts = HOLDS[kind]
         if kind == "not_needed":  # the offers of that message NJT doesn't need, named unless they were all of it
             items = [o for o in self.store.offers(chat, (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED))
@@ -1059,9 +1059,11 @@ class Conversation:
                                                       for r in self.store.outgoing(EVERY_SEND, chat)):
                 texts = replies.HELLO  # mid-conversation: just "Hello sir!"
         within = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
-        if any(r["action"] == action and now - datetime.fromisoformat(r["created_at"]) < within
-               for r in self.store.outgoing(EVERY_SEND, chat)):
-            return False
+        sent = self.store.outgoing(EVERY_SEND, chat)
+        last = next((r for r in reversed(sent) if r["action"] == action
+                     and now - datetime.fromisoformat(r["created_at"]) < within), None)
+        if last and not [r for r in sent if datetime.fromisoformat(r["created_at"]) > datetime.fromisoformat(last["created_at"])]:
+            return False  # a burst: nothing went since that one, so it covers this one too (DEC-082)
         text = replies.pick(texts, self.lang(chat, now), self._seed(chat))
         return bool(self._out(chat, [], action, None, text, now, reply_to=None if kind == "greeting" else reply_to))
 
