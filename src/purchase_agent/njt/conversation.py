@@ -381,7 +381,10 @@ class Conversation:
               out: list[dict], filed: list[tuple[dict, dict]]) -> None:
         """One offer item filed: a new thread, or the next version of the offer it continues."""
         if prev and prev["status"] == WINNING_PENDING:  # Winning stays Winning: the answer only adds details
-            self._record(prev, **{k: r[k] for k in replies.CHECKS if r.get(k)})
+            added = {k: r[k] for k in replies.CHECKS if r.get(k)}
+            if r.get("qty") and not prev["record"].get("qty"):  # "only 1" to "How many pcs?" (DEC-081)
+                added["qty"] = r["qty"]
+            self._record(prev, **added)
             self._save(prev)
             out.append({**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "added_to_winning_offer",
                         "reason": f"details for a Winning offer ({prev['thread_id']})"})
@@ -663,8 +666,23 @@ class Conversation:
             for o in self.store.offers(chat, ACTIVE):
                 if self._settle(o, now) and o["state"]["waiting"] in ("ask", "check", "draft"):
                     holding = True  # one question at a time; a counter doesn't hold new offers back
+            free = [o for o in self.store.offers(chat, ACTIVE) if not o["state"]["waiting"]]
             if not holding:
-                self._next(chat, [o for o in self.store.offers(chat, ACTIVE) if not o["state"]["waiting"]], now)
+                self._next(chat, free, now)
+            elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
+                self._thank(chat, [o for o in free if not self._unchecked(o)], now)
+
+    def _with_a_buyer(self, chat: str) -> bool:
+        """Every message the chat waits on is a draft for a buyer (approve or suggest): no question to the trader."""
+        waits = [o for o in self.store.offers(chat, ACTIVE) if o["state"]["waiting"] in ("ask", "check", "draft")]
+        rows = [self.store.outgoing_by_id(o["state"]["reply_id"]) if o["state"]["waiting"] == "draft" else None for o in waits]
+        return bool(waits) and all(row and row["mode"] in ("approve", "suggest") for row in rows)
+
+    def _unchecked(self, o: dict) -> bool:
+        """A Grade A offer with a check not asked yet (DEC-027): its recap follows its checks."""
+        asked = {f for key in o["state"]["asked"] for f in key.split("+")}
+        return o["record"].get("condition") == "grade_a" and any(
+            not o["record"].get(f) and f not in asked for f in self.checks)
 
     def _answers_to_counters(self, chat: str, now: datetime) -> None:
         """Acceptances and declines, tied to the counter they answer (spec §6.2)."""

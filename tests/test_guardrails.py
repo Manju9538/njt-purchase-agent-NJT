@@ -590,6 +590,34 @@ def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     assert c.store.offers(c.chat, ("escalated",)), "asked a third time"
 
 
+def test_the_recap_goes_while_a_counter_waits_for_a_buyer(tmp_path):
+    """Run 15 (Vishal, 28 Oct): three offers won while the Dell's counter waited for a buyer's approval, and their
+    recap waited too, until the counter was approved. The recap is the one message that doesn't wait for a buyer
+    (DEC-081): it goes once its offers have won, whatever the buyer decides on another offer's counter."""
+    c = Chat(tmp_path)
+    won = dict(HP, outcome="near_target", tab="Winning", ratio=1.03, their_price_inr=14500.0)
+    c.says("offers", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash\nHP 840 G5 i5 8th 8/256 20 pcs 14.5k cash",
+           [item(), item(item_index=2, **won)])
+    c.step(1)
+    out = c.step(2)  # the next pass: the counter still waits for the buyer
+    assert [(r["mode"], r["status"]) for r in out if r["action"] == "counter_at_target"] == [("approve", "waiting")], out
+    assert [r for r in out if r["action"] == "winning_reply"], "the recap waited for the counter's approval"
+
+
+def test_an_answer_keeps_its_quantity_on_a_winning_offer(tmp_path):
+    """Run 15: "only 1", answering "How many pcs?", was dropped for offers already Winning (only the Grade A answers
+    were kept), so their recap had no quantity."""
+    c = Chat(tmp_path)
+    won = dict(HP, outcome="near_target", tab="Winning", ratio=1.03, their_price_inr=14500.0)
+    c.says("offer", 0, "HP 840 G5 i5 8th 8/256 14.5k cash", [item(qty=None, **won)])
+    asked = c.step(1)[-1]
+    assert asked["text"] in replies.QUESTIONS["qty"]["en"], asked
+    c.sent(1)
+    c.says("qty", 2, "only 1", [item("details_answer", qty=1, **won)])
+    recap = [r for r in c.step(3) if r["action"] == "winning_reply"]
+    assert recap and "1 pcs" in recap[0]["text"], recap
+
+
 def test_a_winning_offer_hears_its_recap(tmp_path):
     """DEC-078 (Vishal, 28 Oct): a Winning offer's closing reply restates the offer as the agent has it, the trader's
     answers, config, quantity and price, subject to confirmation, so a misread detail is caught before NJT acts."""
