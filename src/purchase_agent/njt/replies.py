@@ -91,8 +91,16 @@ CONDITIONS = {"grade_a": "Grade A", "as_is": "As Is"}  # in the item's name: a G
 COUNTER_ONE = {"en": ["Our rate for this is {price}, {confirmation}.", "We can offer {price} for this, {confirmation}."],
                "hi": ["Is pe humara rate {price} hai, {confirmation}."]}
 COUNTER_AGAIN = {"en": ["Our rate stays at {price}, {confirmation}."], "hi": ["Humara rate {price} hi hai, {confirmation}."]}
+# DEC-083: the ladder's steps up, the last one our best; still never a commitment
+COUNTER_UP = {"en": ["We can go up to {price} for this, {confirmation}."], "hi": ["Hum {price} tak ja sakte hain, {confirmation}."]}
+COUNTER_BEST = {"en": ["Our best for this is {price}, {confirmation}."], "hi": ["Is pe humara best rate {price} hai, {confirmation}."]}
+COUNTERS = {"first": COUNTER_ONE, "up": COUNTER_UP, "best": COUNTER_BEST, "hold": COUNTER_AGAIN, "revised": COUNTER_UP}
 SAME_RATE = {"en": "{now} (same as {before})", "hi": "{now} ({before} ke barabar)"}  # the rate in the trader's new GST terms
-COUNTER_MANY = {"en": ["Our rates, {confirmation}:"], "hi": ["Humare rates, {confirmation}:"]}
+COUNTER_MANY = {"first": {"en": ["Our rates, {confirmation}:"], "hi": ["Humare rates, {confirmation}:"]},
+                "up": {"en": ["We can go up to these rates, {confirmation}:"], "hi": ["Hum in rates tak ja sakte hain, {confirmation}:"]},
+                "best": {"en": ["Our best rates, {confirmation}:"], "hi": ["Humare best rates, {confirmation}:"]},
+                "hold": {"en": ["Our rates stay, {confirmation}:"], "hi": ["Humare rates wahi hain, {confirmation}:"]},
+                "revised": {"en": ["Our rates now, {confirmation}:"], "hi": ["Humare rates ab, {confirmation}:"]}}
 BEST_PRICE = {"en": ["What's your best price?", "What's the best you can do?"],  # DEC-046: never a price
               "hi": ["Aapka best rate kya hai?", "Best rate kya hoga?"]}
 # Holding and closing replies (DEC-056): "sir" / "ji" here only, never in questions; nothing that commits NJT
@@ -235,24 +243,26 @@ def shorthand(price: float) -> str:
     return f"{p / 1000:g}k" if p % 100 == 0 else f"{p:,}"
 
 
-def counter_prices(record: dict, gst_divisors: dict[str, float], opening_factor: float, tolerance_pct: float,
+def counter_prices(record: dict, gst_divisors: dict[str, float], factor: float, tolerance_pct: float,
                    walk_away_factor: float | None) -> tuple[float, float] | None:
-    """(counter, walk-away) per piece in the trader's GST terms, from the cash target the ratio compares with.
-    The counter is rounded down to 100, so it never exceeds the walk-away. None without a target."""
+    """(counter, walk-away) per piece in the trader's GST terms, from the cash target the ratio compares with: the
+    counter at target × factor (the ladder's step, DEC-083), rounded down to 100, so it never exceeds the walk-away.
+    None without a target."""
     target = record.get("target_inr")
     if not target:
         return None
     divisor = gst_divisors.get(record.get("gst_terms") or "unknown", 1.0)
     walk_away = target * (walk_away_factor or 1 + tolerance_pct / 100) * divisor
-    counter = math.floor(min(target * opening_factor * divisor, walk_away) / 100) * 100
+    counter = math.floor(min(target * factor * divisor, walk_away) / 100) * 100
     return counter, walk_away
 
 
-def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int = 0, again: bool = False) -> str:
+def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int = 0, move: str = "first") -> str:
     """NJT's price: one item in a sentence (the message quotes the trader's offer), several one line each, named.
     Each line is (record, price) or (record, price, was): was is our earlier counter (price, GST terms) when the
     trader has since changed their GST terms, so the repeat says it is the same rate (26 Oct).
-    again: our earlier counter stands (every counter is at target, so the price is the same)."""
+    move (DEC-083): first, up (a step up the ladder), best (its last step), hold (our earlier counter stands: the
+    trader didn't come down), revised (several items moving differently)."""
     words = GST_WORDS.get(lang, GST_WORDS["en"])
 
     def price(record: dict, value: float, was: tuple | None = None) -> str:
@@ -262,10 +272,9 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
         before = f"{shorthand(was[0])}/pc{words.get(was[1] or '', '')}"
         return SAME_RATE.get(lang, SAME_RATE["en"]).format(now=now, before=before)
     if len(lines) == 1:
-        return pick(COUNTER_AGAIN if again else COUNTER_ONE, lang, seed).format(price=price(*lines[0]),
-                                                                               confirmation=confirmation)
+        return pick(COUNTERS.get(move, COUNTER_ONE), lang, seed).format(price=price(*lines[0]), confirmation=confirmation)
     body = "\n".join(f"{label(line[0])}: {price(*line)}" for line in lines)
-    return pick(COUNTER_MANY, lang, seed).format(confirmation=confirmation) + "\n" + body
+    return pick(COUNTER_MANY.get(move, COUNTER_MANY["first"]), lang, seed).format(confirmation=confirmation) + "\n" + body
 
 
 # --- pushes (B3, spec §12): the templates' wording lives in Meta (docs/WHATSAPP_TEMPLATES.md); these previews are

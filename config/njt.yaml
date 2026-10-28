@@ -89,8 +89,8 @@ decide:
   reopen_within_hours: 24            # DEC-071 (Vishal, 26 Oct: "reopen if it is fairly recent"; 24 is Vero's default, Proposed): a new price naming no item, with no open offer, reopens the trader's latest offer if it was last discussed within this many hours; an older one: the agent asks whether the price is for it or a new offer
 
 negotiation:                          # TBC: all placeholders until NJT gives limits
-  opening_factor: 1.00                # every counter = target × this, in the trader's GST terms, rounded down to 100 (Proposed: the spec sets only the first)
-  max_agent_messages: 2               # DEC-063 (Vishal, 26 Oct: 5 → 2): counters per offer ("our rate", then "our rate stays"); a trader still pushing after that goes to a person with the negotiation (Escalations). Asks don't count (DEC-034)
+  ladder: [0.95, 1.00, 1.05]          # DEC-083 (Vishal, 28 Oct: "as NJT said, 1st below target, then target and then above target"): counter n = target × ladder[n-1], in the trader's GST terms, rounded down to 100, never above the walk-away; a step up only after the trader came down, else our rate stays. 0.95 and 1.05 (the walk-away) are Vero's defaults, to review with NJT (N1, N3)
+  max_agent_messages: 3               # DEC-083 (Vishal, 28 Oct: 2 → 3, one per step): counters per offer; a trader still pushing after that goes to a person with the negotiation (Escalations, DEC-063) Asks don't count (DEC-034)
   walk_away_factor: null              # null → 1 + tolerance_pct/100
 
 conversation:                         # B2: the per-chat state machine

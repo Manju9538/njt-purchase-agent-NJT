@@ -108,21 +108,64 @@ def test_every_fixed_reply_passes_the_guardrails():
                 assert not problems(msg(text, "ask_missing", walk=None), ctx()), (lang, text)
     for lang in ("en", "hi"):
         for seed in (0, 1):
-            for again in (False, True):
-                one = replies.counter([(RECORD, 16000)], CONFIRM, lang, seed, again)
-                two = replies.counter([(RECORD, 16000), (OTHER, 14000)], CONFIRM, lang, seed, again)
+            for move in ("first", "up", "best", "hold", "revised"):
+                one = replies.counter([(RECORD, 16000)], CONFIRM, lang, seed, move)
+                two = replies.counter([(RECORD, 16000), (OTHER, 14000)], CONFIRM, lang, seed, move)
                 assert not problems(msg(one), ctx()) and not problems(msg(two, walk_aways=TWO), ctx()), (lang, one, two)
 
 
 def test_counter_never_above_walk_away():
-    """The counter is rounded down, so it never exceeds the walk-away, whatever the target and GST terms."""
+    """The counter is rounded down, so it never exceeds the walk-away, whatever the target, GST terms and step of the
+    ladder (DEC-083)."""
     s = get_settings()
     for target in (9_999.0, 16_049.0, 23_456.0, 31_000.0):
         for gst in ("cash", "plus_gst", "incl_gst", "unknown"):
-            counter, walk = replies.counter_prices({"target_inr": target, "gst_terms": gst},
-                                                   s.pricing.gst_compare_divisors, s.negotiation["opening_factor"],
-                                                   s.pricing.tolerance_pct, s.negotiation["walk_away_factor"])
-            assert counter <= walk and counter % 100 == 0, (target, gst)
+            for factor in s.negotiation["ladder"]:
+                counter, walk = replies.counter_prices({"target_inr": target, "gst_terms": gst},
+                                                       s.pricing.gst_compare_divisors, factor,
+                                                       s.pricing.tolerance_pct, s.negotiation["walk_away_factor"])
+                assert counter <= walk and counter % 100 == 0, (target, gst, factor)
+
+
+def _counter(c, minute):
+    """The agent's counter at this pass, approved by a buyer and sent."""
+    row = [r for r in c.step(minute) if r["action"] == "counter_at_target"][-1]
+    c.talk._sent(row, row["text"], f"wamid.{minute}", c.start + timedelta(minutes=minute))
+    return row["text"]
+
+
+def _revised(price, text):
+    return item("price_revision", their_price_inr=price, ratio=price / 16000,
+                extracted={**item()["extracted"], "price_text": text})
+
+
+def test_counters_climb_below_target_to_target_to_above_as_the_trader_comes_down(tmp_path):
+    """DEC-083 (Vishal, 28 Oct: "as NJT said, 1st below target, then target and then above target"): the first
+    counter is below target, the second at target, the third above it at the walk-away, each one only after the
+    trader came down; still above the walk-away after the third, a person. Target 16k: 15.2k, 16k, 16.8k."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = _counter(c, 1)
+    c.says("r1", 2, "18k", [_revised(18000.0, "18k")])
+    second = _counter(c, 3)
+    c.says("r2", 4, "17.5k", [_revised(17500.0, "17.5k")])
+    third = _counter(c, 5)
+    assert ("15.2k" in first, "16k" in second, "16.8k" in third) == (True, True, True), (first, second, third)
+    assert "up to" in second and "best" in third.lower(), (second, third)
+    c.says("r3", 6, "17k", [_revised(17000.0, "17k")])
+    c.step(7)
+    assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "needs_negotiation"
+
+
+def test_a_trader_who_doesnt_come_down_hears_our_rate_again(tmp_path):
+    """DEC-083: a counter steps up only after the trader came down since our last one; the same price again hears
+    our rate again ("our rate stays"), so waiting never earns the next step."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = _counter(c, 1)
+    c.says("same", 2, "19k only", [_revised(19000.0, "19k")])
+    again = _counter(c, 3)
+    assert "15.2k" in first and "15.2k" in again and "stays" in again, (first, again)
 
 
 def test_a_stock_list_item_never_takes_a_revision(tmp_path):
@@ -332,15 +375,15 @@ def test_messages_quote_what_they_are_about(tmp_path):
 
 
 @pytest.mark.parametrize("counters, asks, handed_over", [
-    (2, (), True),  # a new price after our two counters: a person negotiates
-    (2, ("our_price",), True),  # "can you do better?" after our two counters
-    (1, ("our_price",), False),  # after one counter: our rate goes once more
+    (3, (), True),  # a new price after our three counters: a person negotiates
+    (3, ("our_price",), True),  # "can you do better?" after our three counters
+    (1, ("our_price",), False),  # after one counter, no new price from them: our rate goes once more
 ])
-def test_two_counters_then_a_person(tmp_path, counters, asks, handed_over):
-    """DEC-063 (Vishal, 26 Oct): at most two counters at target ("our rate", then "our rate stays"). A trader who
-    still pushes after that, with a new price or a question about ours, goes to a person (Escalations) with the
-    negotiation so far, and hears "will check and get back"; a price question during it is part of that hand-over,
-    not a separate Needs Reply row. The counter repeated in other GST terms says it is the same rate."""
+def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
+    """DEC-063, DEC-083 (Vishal, 28 Oct): at most three counters on the ladder. A trader who still pushes after that,
+    with a new price or a question about ours, goes to a person (Escalations) with the negotiation so far, and hears
+    "will check and get back"; a price question during it is part of that hand-over, not a separate Needs Reply row.
+    A question without a new price doesn't move our rate: it stays."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = c.offer()
@@ -936,7 +979,7 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
     c.says("a", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     c.says("b", 1, "HP 840 G5 i5 8th 8/256 10 pcs 17k cash", [item(**HP)])
     for o in c.store.offers(c.chat, ("open",)):
-        c.talk._save(o, counters=2, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+        c.talk._save(o, counters=3, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
                      since=(c.start + timedelta(minutes=2)).isoformat())
     m = Message(message_id="ask", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader", sender_role="trader",
                 direction="inbound", sent_at=c.start + timedelta(minutes=5), text="best you can do on this?", msg_type="text",
@@ -1080,11 +1123,11 @@ def test_a_counter_repeated_in_other_gst_terms_says_it_is_the_same_rate():
     read as a new number. The repeat names both, and still passes the guardrails."""
     plus = {**RECORD, "gst_terms": "plus_gst"}
     incl = {**RECORD, "gst_terms": "incl_gst"}
-    text = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, "en", 0, again=True)
+    text = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, "en", 0, "hold")
     assert "17.4k/pc incl. GST" in text and "16k/pc + GST" in text and "same" in text, text
-    assert "same" not in replies.counter([(plus, 16000, (16000, "plus_gst"))], CONFIRM, "en", 0, again=True)
+    assert "same" not in replies.counter([(plus, 16000, (16000, "plus_gst"))], CONFIRM, "en", 0, "hold")
     for lang in ("en", "hi"):
-        again = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, lang, 0, again=True)
+        again = replies.counter([(incl, 17400, (16000, "plus_gst"))], CONFIRM, lang, 0, "hold")
         assert not problems(msg(again, walk=17500 * 1.09), ctx()), again
 
 

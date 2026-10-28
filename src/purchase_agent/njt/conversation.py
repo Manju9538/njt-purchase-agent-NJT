@@ -879,24 +879,29 @@ class Conversation:
                                          replies.ask("qty", [o["record"] for o in lacking], self.lang(chat, now),
                                                      self._seed(chat)), now, reply_to=self._quote(lacking, "detail")):
                     return
-        cap = self.s.negotiation["max_agent_messages"]  # 2. counters at target
+        cap = self.s.negotiation["max_agent_messages"]  # 2. counters on the ladder (DEC-083)
         for o in [o for o in open_ if o["record"].get("outcome") == "above_band" and self._lot(o) and not _listed(o)]:
             self._hand_over(chat, o, "above our price, with one price for the whole batch: a lot, so the agent sends no "
                                      "price; a buyer counters", now)  # a list's items stay with its buyer
         above = [o for o in open_ if o["record"].get("outcome") == "above_band" and o["status"] == OPEN and not self._lot(o)]
         for o in [o for o in above if o["state"]["counters"] >= cap]:  # still pushing after our last counter (DEC-063)
             self._hand_over(chat, o, self._negotiation(o), now, outcome="needs_negotiation", hold="question")
-        lines = [(o, p) for o in above if o["state"]["counters"] < cap and (p := self._prices(o))]
+        steps = {o["offer_id"]: self._step(o) for o in above if o["state"]["counters"] < cap}
+        lines = [(o, p) for o in above if o["offer_id"] in steps and (p := self._prices(o, steps[o["offer_id"]][0]))]
+        moves = {steps[o["offer_id"]][1] for o, _ in lines}
+        move = next(iter(moves)) if len(moves) == 1 else "revised"
         how, why = mode(self.s, "counter_at_target"), None
         if lines and how in ("approve", "auto"):  # DEC-046: on its own only when every gate holds, whatever the mode
             gates = list(dict.fromkeys(w for o, _ in lines for w in guardrails.counter_gates(
                 o["record"], o["state"]["counters"], self.traders.get(chat), self.s)))
             how, why = ("approve", f"{APPROVAL} because " + "; ".join(gates)) if gates else ("auto", None)
         if lines and self._out(chat, [o for o, _ in lines], "counter_at_target", None,
-                               replies.counter([(o["record"], p[0], self._was(o)) for o, p in lines],
+                               replies.counter([(o["record"], p[0], self._was(o) if steps[o["offer_id"]][1] == "hold"
+                                                 else None) for o, p in lines],
                                                self.s.guardrails["subject_to_confirmation_text"], self.lang(chat, now),
-                                               self._seed(chat), again=any(o["state"]["counters"] for o, _ in lines)),
-                               now, pending={o["offer_id"]: ("counter", None, p) for o, p in lines}, how=how, detail=why,
+                                               self._seed(chat), move),
+                               now, pending={o["offer_id"]: ("counter", None, (*p, steps[o["offer_id"]][0], self._comparable(o)))
+                                             for o, p in lines}, how=how, detail=why,
                                reply_to=self._quote([o for o, _ in lines], "price")):
             return
         if not checked and self._checks(chat, free, now):  # 3. a Grade A offer that came complete: its checks still go
@@ -1168,10 +1173,28 @@ class Conversation:
         return (f"Still above our price after our {st['counters']} counters (we offered {ours}). Their prices: "
                 f"{', then '.join(asked) or '?'}.{limits} Their last message: \"{last[:100]}\".")
 
-    def _prices(self, o: dict) -> tuple[float, float] | None:
+    def _prices(self, o: dict, step: int = 0) -> tuple[float, float] | None:
+        """(counter, walk-away) per piece in the trader's terms at this step of the ladder (DEC-083)."""
         n, p = self.s.negotiation, self.s.pricing
-        return replies.counter_prices(o["record"], p.gst_compare_divisors, n["opening_factor"], p.tolerance_pct,
-                                      n["walk_away_factor"])
+        ladder = n["ladder"]
+        return replies.counter_prices(o["record"], p.gst_compare_divisors, ladder[min(step, len(ladder) - 1)],
+                                      p.tolerance_pct, n["walk_away_factor"])
+
+    def _comparable(self, o: dict) -> float:
+        """The trader's price as NJT compares it (DEC-054): per piece, in the cash target's terms."""
+        r = o["record"]
+        return (r.get("their_price_inr") or 0) / self.s.pricing.gst_compare_divisors.get(r.get("gst_terms") or "unknown", 1.0)
+
+    def _step(self, o: dict) -> tuple[int, str]:
+        """DEC-083: the ladder's step for this offer's next counter, and how it moves: first; up (the trader came down
+        since our last counter); best (up to the last step); hold (they didn't, or we're at the top: our rate stays)."""
+        st, top = o["state"], len(self.s.negotiation["ladder"]) - 1
+        if not st["counters"]:
+            return 0, "first"
+        last, before = st.get("step") or 0, st.get("their_at_counter")
+        if before is None or self._comparable(o) >= before - 0.5 or last >= top:  # unknown (a counter from before
+            return last, "hold"  # the ladder): our rate stays, never a step the trader didn't earn
+        return last + 1, "best" if last + 1 == top else "up"
 
     # --- outgoing --------------------------------------------------------------------------------------
 
@@ -1300,9 +1323,10 @@ class Conversation:
             if wait == "ask" and field:  # how often each question went: asked twice unanswered, a person (DEC-078)
                 times = dict(o["state"].get("ask_times") or {})
                 st["ask_times"] = {**times, field: times.get(field, 0) + 1}
-            if wait == "counter":
+            if wait == "counter":  # the ladder's step and the trader's price it answered (DEC-083)
                 st.update(counters=o["state"]["counters"] + 1, last_counter=prices[0], walk_away=prices[1],
-                          last_terms=o["record"].get("gst_terms") or "unknown")
+                          last_terms=o["record"].get("gst_terms") or "unknown",
+                          step=prices[2] if len(prices) > 2 else None, their_at_counter=prices[3] if len(prices) > 3 else None)
                 self._record(o, last_counter_inr=prices[0], offer_status="countered")
             elif wait == "ask":
                 self._record(o, offer_status="awaiting_trader")
