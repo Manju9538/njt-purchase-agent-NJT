@@ -179,6 +179,11 @@ def _stated(record: dict, keys: tuple[str, ...]) -> list[str]:
             for v in values]
 
 
+def _unsettled(o: dict) -> bool:
+    """An offer waiting on "which offer is this for?" (DEC-071, DEC-073): hidden until the trader says (DEC-077)."""
+    return bool(o["state"].get("which")) and bool(o["record"].get("sheet_hidden"))
+
+
 def _same_item(r: dict, other: dict) -> bool:
     """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
     other condition (a Grade A lot and an As Is lot of one model are two offers)."""
@@ -323,6 +328,8 @@ class Conversation:
         # A stock list's items never take an answer or revision: a buyer handles the list (DEC-026, DEC-043)
         pool = [o for o in self.store.offers(m.chat_id, LINKABLE) if o["record"]["message_id"] != m.message_id
                 and not _listed(o)]
+        asking = [o for o in pool if _unsettled(o)]  # waiting on "which offer is this for?": it takes no answers (DEC-082)
+        pool = [o for o in pool if o not in asking]
         out, filed = [], []  # filed: each offer item as saved, with what its thread waited on (DEC-066)
         open_before = bool(pool)
         one_item = sum(r.get("item_index") is not None for r in records) == 1  # several: each meant for its own item
@@ -353,6 +360,10 @@ class Conversation:
             else:
                 reopened, which = self._reopen(r, m)
             which = several or ([which] if which else None)
+            if which and asking:  # the reply to our "which offer?" is read by _which: no second such question (DEC-082)
+                out.append({**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "answer_to_which_offer",
+                            "reason": f"part of the answer to which offer {asking[0]['thread_id']} is for"})
+                continue
             prev = prev or reopened
             self._file(m, r, prev, reopened, which, out, filed)
         asks = next((r["asks"] for r in records if r.get("asks")), [])  # questions for NJT: answered after the quiet window

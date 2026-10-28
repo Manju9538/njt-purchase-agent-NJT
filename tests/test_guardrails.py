@@ -628,6 +628,23 @@ def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
     assert not [o for o in offers if o["state"].get("which")], "asked which offer"
 
 
+def test_a_reply_to_which_offer_opens_no_other_question(tmp_path):
+    """Run 16 (Vishal, 28 Oct): replies to "which offer is this for?" were read as answers with items again: they
+    stuck to the hidden offer waiting on that question, opened another such question, and the next one offered the
+    same Dell twice. An offer waiting on "which offer?" takes no answers, and a reply opens no second such question
+    while one waits (DEC-082)."""
+    c = Chat(tmp_path)
+    c.says("a", 0, "dell i7 11th 16/512 50k grade a", [item(**dict(I7, condition="grade_a"))])
+    c.says("b", 0.2, "dell i7 11th 16/512 45k as is", [item(**dict(I7, their_price_inr=45000.0))])
+    price = item("price_revision", their_price_inr=48000.0, **dict(I7, extracted={**I7["extracted"], "price_text": "48k"}))
+    c.says("48", 1, "dell 48k", [price])
+    waiting = lambda: [o["thread_id"] for o in c.store.offers(c.chat, ("open",)) if o["state"].get("which")]  # noqa: E731
+    assert waiting() == ["48-1"], waiting()
+    c.says("same", 2, "dell wala, same for both", [dict(price, intent="details_answer")])
+    assert waiting() == ["48-1"], waiting()
+    assert c.talk._latest(c.chat, "48-1")["record"]["message_id"] == "48", "the reply stuck to the waiting offer"
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)
