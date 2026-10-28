@@ -608,6 +608,28 @@ def test_offers_told_apart_by_touch_take_their_own_answers(tmp_path):
     assert not [o for o in offers if o["state"].get("which")], "asked which offer"
 
 
+def test_an_offer_split_off_in_an_answer_keeps_the_offers_details(tmp_path):
+    """Run 17 (Vishal, 28 Oct): "14inch, both touch and non touch" split the Dell into a touch and a non-touch offer,
+    but the model gave the non-touch one only part of the offer, so the agent asked its brand and RAM again. An offer
+    split off in the same answer as the offer it comes from keeps what the answer leaves out (DEC-083)."""
+    c = Chat(tmp_path)
+    keep = ("record_id", "message_id", "intent", "missing", "outcome")
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}, "extracted": {
+        **before["extracted"], **{k: v for k, v in r["extracted"].items() if v is not None}}}
+    c.says("offer", 0, "20 pieces dell i7 11th 16/512 50k", [asking("screen_in, touch", **I7)])
+    c.step(1)
+    c.sent(1)
+    partial = {**I7["extracted"], "brand": None, "ram_gb": None, "storage_gb": None, "touch": False, "screen_in": 14.0}
+    c.says("both", 2, "14inch, both touch and non touch", [
+        item("details_answer", item=I7["item"] + ' 14" touch', outcome="incomplete", missing="", condition="as_is",
+             flags="references_previous", extracted={**I7["extracted"], "touch": True, "screen_in": 14.0}),
+        item("details_answer", item_index=2, item='? i7-11 ?/? 14" non-touch', qty=None, outcome="incomplete",
+             missing="brand, ram_gb, storage_gb", condition="as_is", flags="references_previous", extracted=partial)])
+    split = next(o for o in c.store.offers(c.chat, ("open",)) if o["record"]["extracted"].get("touch") is False)
+    e = split["record"]["extracted"]
+    assert (e["brand"], e["ram_gb"], e["storage_gb"], split["record"]["qty"]) == ("Dell", 16, 512, 20), (e, split["record"]["qty"])
+
+
 def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
     """DEC-082: whether a reply names an item is read from the trader's words, not from the fields the model copied
     from the offer: "14 inch, both", read as one item, answers every offer the question named."""

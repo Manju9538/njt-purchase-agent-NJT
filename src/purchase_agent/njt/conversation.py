@@ -333,6 +333,7 @@ class Conversation:
         out, filed = [], []  # filed: each offer item as saved, with what its thread waited on (DEC-066)
         open_before = bool(pool)
         one_item = sum(r.get("item_index") is not None for r in records) == 1  # several: each meant for its own item
+        continued: list[dict] = []  # the offers this message's items continue, as they were before it
         for r in records:
             if r.get("item_index") is None:
                 out.append(r)
@@ -355,6 +356,13 @@ class Conversation:
                 r, prev = {**r, "flags": _with_flag(r.get("flags"), "link_ambiguous")}, None
             if prev:
                 pool.remove(prev)  # this message's other items can't link to it again
+                continued.append(prev)
+            elif not several and len(continued) == 1 and self.carry and r.get("intent") in LINKED_INTENTS \
+                    and "references_previous" in _flags(r):
+                # "both touch and non touch": a variant split off the offer its sibling continued keeps that offer's
+                # details where the answer is silent, whatever the model copied (DEC-083)
+                r = self.carry(m, r, continued[0]["record"]) or r
+                r = {**r, "flags": _with_flag(r.get("flags"), "split_from_offer")}
             if prev or several or open_before or r.get("outcome") == "needs_human":
                 reopened, which = None, None
             else:
