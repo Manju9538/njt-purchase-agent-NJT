@@ -165,13 +165,32 @@ def status_for(record: dict) -> str:
     return OPEN if record.get("outcome") in ("incomplete", "above_band") else CLOSED
 
 
+SPECS = ("cpu_tier", "cpu_gen", "ram_gb", "storage_gb")
+
+
+def _stated(record: dict, keys: tuple[str, ...]) -> list[str]:
+    """The item's values for these keys as written, compared without case or spaces; "" when not stated."""
+    return [re.sub(r"\s+", "", str((record.get("extracted") or {}).get(k) or "")).lower() for k in keys]
+
+
 def _same_item(r: dict, other: dict) -> bool:
     """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
     other condition (a Grade A lot and an As Is lot of one model are two offers)."""
-    keys = ("brand", "model_raw", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb")
-    a, b = ([re.sub(r"\s+", "", str((x.get("extracted") or {}).get(k) or "")).lower() for k in keys] for x in (r, other))
+    a, b = (_stated(x, ("brand", "model_raw", *SPECS)) for x in (r, other))
     graded = {x.get("condition") for x in (r, other)} - {None, "", "unknown"}
     return bool(a[0] and a[1]) and a == b and len(graded) < 2
+
+
+def _fit(r: dict, other: dict) -> int:
+    """How well an offer fits a reply's processor, generation, RAM and storage (DEC-079): -1 when a value both state
+    differs, else how many they share."""
+    pairs = [(a, b) for a, b in zip(_stated(r, SPECS), _stated(other, SPECS)) if a and b]
+    return -1 if any(a != b for a, b in pairs) else len(pairs)
+
+
+def _names_item(r: dict) -> bool:
+    """The reply names an item (a brand, a model): it is about that item, never every offer asked (DEC-079)."""
+    return bool(_tokens(r) or _stated(r, ("brand", "model_raw")) != ["", ""])
 
 
 def _active(o: dict) -> datetime:
@@ -307,9 +326,9 @@ class Conversation:
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
                 same = [o for o in pool if o["status"] == OPEN and _same_item(r, o["record"])]
                 prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
-            if isinstance(prev, list) and all(o["state"].get("waiting") in ("ask", "check") for o in prev) \
-                    and len({o["state"].get("reply_id") for o in prev}) == 1:
-                for n, o in enumerate(prev, start=1):  # one question asked them all: the answer is each one's (DEC-078)
+            if isinstance(prev, list) and not _names_item(r) and len({o["state"].get("reply_id") for o in prev}) == 1 \
+                    and all(o["state"].get("waiting") in ("ask", "check") for o in prev):
+                for n, o in enumerate(prev, start=1):  # one question asked them all, answered naming no item: each one's (DEC-078)
                     pool.remove(o)
                     self._file(m, {**r, "record_id": f"{r['record_id']}-{n}"}, o, None, None, out, filed)
                 continue
@@ -416,8 +435,8 @@ class Conversation:
 
     def _link(self, r: dict, m: Message, pool: list[dict]) -> dict | list[dict] | None:
         """The offer an answer or revision continues (spec §6.2; DEC-073): the one it quotes; else told apart by what
-        it names (a model number, else the brand), then the one our latest message was about (a counter or a
-        question), then the one the trader was just talking about when every other is older than
+        it names (a model number, else the brand; one model by processor, generation, RAM and storage: DEC-079), then
+        the one our latest message was about (a counter or a question), then the one the trader was just talking about when every other is older than
         conversation.recent_offer_minutes (DEC-077), then an open offer before a Winning one. None: a new offer (it
         names another model). Several left: those offers; the trader is asked which."""
         if m.reply_to:  # quoting our ask or counter, or one of the trader's own offer messages
@@ -437,6 +456,10 @@ class Conversation:
                 return None  # another model: a new offer
         if (brand := _brand(r)) and len(pool) > 1:
             pool = [o for o in pool if _brand(o["record"]) == brand] or pool
+        if len(pool) > 1 and any(_stated(r, SPECS)):  # one model: told apart by processor, generation, RAM, storage (DEC-079)
+            fits = {o["offer_id"]: _fit(r, o["record"]) for o in pool}
+            if (best := max(fits.values())) >= 0:
+                pool = [o for o in pool if fits[o["offer_id"]] == best]
         waiting = [o for o in pool if o["state"].get("waiting") and o["state"].get("since")]
         if len(pool) > 1 and waiting:  # what the trader answers: our latest message, a counter or a question
             last = max(o["state"]["since"] for o in waiting)

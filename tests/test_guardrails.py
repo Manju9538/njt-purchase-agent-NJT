@@ -547,6 +547,36 @@ def test_a_trader_who_sends_more_stock_instead_of_answering(tmp_path):
     assert nxt["text"].startswith(replies.QUESTIONS["screen_in+touch"]["en"][0]) and "840" in nxt["text"], nxt["text"]
 
 
+def test_prices_for_a_list_go_each_to_its_own_item(tmp_path):
+    """Run 14 (Vishal, 28 Oct): two HP 840 G7s told apart only by generation were one offer to the linker, which read
+    model numbers alone, and "26k" for the 12th-gen went to both, so the 10th-gen offer became a copy and its own
+    "25.5k" started a new offer. A reply that names an item goes to that item only, told apart by processor,
+    generation, RAM and storage where the model is the same; only a reply naming no item is every asked offer's."""
+    c = Chat(tmp_path)
+    c.talk.interpreter = reader()  # the list answers nothing
+    gen12 = {"item": 'HP 840 G7 i7-12 16/512', "extracted": {**G7["extracted"], "cpu_gen": 12}}
+    unpriced = lambda x: {**x, "extracted": {**x["extracted"], "price_text": None}}  # noqa: E731
+    c.says("one", 0, "dell 5420 i5 11th 16/512 29500 incl gst", [asking("device_type", **DELL)])
+    c.step(1)
+    c.sent(1)
+    c.says("list", 2, "hp 840 g7 i7 12th 16/512\ndell 5420 i5 11th 16/512\nlenovo e14 i5 10th 16/512\nhp 840 g7 i7 10th 16/512",
+           [asking("price", item_index=n, **unpriced(x)) for n, x in enumerate((gen12, DELL, E14, G7), start=1)])
+    c.step(3)
+    c.sent(3)
+    keep = ("record_id", "message_id", "intent", "missing")  # as the jobs do: the answer joins the offer's details
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep},
+                                         "extracted": {**before["extracted"], "price_text": r["extracted"]["price_text"]}}
+    priced = [(gen12, "26k"), (DELL, "25k"), (E14, "20k"), (G7, "25.5k")]
+    c.says("prices", 4, "26k\n25k\n20k\n25.5k",
+           [item("details_answer", item_index=n, item=x["item"], outcome="incomplete", missing="device_type", condition="as_is",
+                 extracted={**x["extracted"], "price_text": p}) for n, (x, p) in enumerate(priced, start=1)])
+    offers = c.store.offers(c.chat, ("open",))
+    got = sorted((o["record"]["extracted"]["model_raw"], o["record"]["extracted"]["cpu_gen"], o["record"]["extracted"]["price_text"])
+                 for o in offers)
+    assert got == sorted([("840 G7", 12, "26k"), ("5420", 11, "25k"), ("E14", 10, "20k"), ("840 G7", 10, "25.5k")]), got
+    assert not [o for o in offers if o["state"].get("which")], "asked which offer"
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)
