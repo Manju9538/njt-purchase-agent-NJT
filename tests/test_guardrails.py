@@ -577,6 +577,57 @@ def test_prices_for_a_list_go_each_to_its_own_item(tmp_path):
     assert not [o for o in offers if o["state"].get("which")], "asked which offer"
 
 
+I7 = {"item": "Dell i7-11 16/512", "extracted": {"brand": "Dell", "model_raw": None, "cpu_tier": "i7", "cpu_gen": 11,
+      "ram_gb": 16, "storage_gb": 512, "price_text": "50k", "gst_terms": "incl_gst", "price_kind": "per_unit"}}
+
+
+def test_offers_told_apart_by_touch_take_their_own_answers(tmp_path):
+    """Run 16 (Vishal, 28 Oct): "both touch and non touch" made the Dell two offers, as it should; "14 inch, both"
+    then came back as two items, touch and non-touch, but offers were told apart only by processor, generation, RAM
+    and storage, so the agent asked "which offer?" and opened hidden threads that later answers stuck to. Offers are
+    told apart by touch and screen size too (DEC-082)."""
+    c = Chat(tmp_path)
+    keep = ("record_id", "message_id", "intent", "missing", "outcome")  # as the jobs do: the answer joins the offer
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}, "extracted": {
+        **before["extracted"], **{k: v for k, v in r["extracted"].items() if v is not None}}}
+    c.says("offer", 0, "20 pieces of dell i7 11th 16/512 50k", [asking("screen_in, touch", **I7)])
+    c.step(1)
+    c.sent(1)
+
+    def answer(n, touch, **more):
+        return item("details_answer", item_index=n, item=I7["item"] + (" touch" if touch else ""), outcome="incomplete",
+                    missing="" if more else "screen_in", condition="as_is", extracted={**I7["extracted"], "touch": touch, **more})
+    c.says("both", 2, "multiple sizes, both touch and non touch", [answer(1, True), answer(2, False)])
+    asked = c.step(3)[-1]
+    assert asked["action"] == "ask_missing" and len(c.store.offers(c.chat, ("open",))) == 2, asked
+    c.sent(3)
+    c.says("14", 4, "14 inch, both", [answer(1, True, screen_in=14.0), answer(2, False, screen_in=14.0)])
+    offers = c.store.offers(c.chat, ("open", "winning_pending_confirmation"))
+    got = sorted(((o["record"]["extracted"]["touch"], o["record"]["extracted"].get("screen_in")) for o in offers), key=repr)
+    assert got == [(False, 14.0), (True, 14.0)], got
+    assert not [o for o in offers if o["state"].get("which")], "asked which offer"
+
+
+def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
+    """DEC-082: whether a reply names an item is read from the trader's words, not from the fields the model copied
+    from the offer: "14 inch, both", read as one item, answers every offer the question named."""
+    c = Chat(tmp_path)
+    keep = ("record_id", "message_id", "intent", "missing", "outcome")
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}, "extracted": {
+        **before["extracted"], **{k: v for k, v in r["extracted"].items() if v is not None}}}
+    cheaper = {**I7, "their_price_inr": 45000.0, "extracted": {**I7["extracted"], "price_text": "45k"}}
+    c.says("a", 0, "dell i7 11th 16/512 50k", [asking("screen_in", **I7)])
+    c.says("b", 0.2, "dell i7 11th 16/512 45k too", [asking("screen_in", **cheaper)])
+    asked = c.step(1)[-1]
+    assert asked["action"] == "ask_missing" and len(asked["offer_ids"]) == 2, asked
+    c.sent(1)
+    c.says("14", 2, "14 inch, both", [item("details_answer", item=I7["item"], outcome="incomplete", missing="",
+                                           extracted={**I7["extracted"], "screen_in": 14.0})])
+    offers = c.store.offers(c.chat, ("open", "winning_pending_confirmation"))
+    assert [o["record"]["extracted"].get("screen_in") for o in offers] == [14.0, 14.0], offers
+    assert not [o for o in offers if o["state"].get("which")], "asked which offer"
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)

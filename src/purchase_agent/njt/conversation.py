@@ -168,11 +168,15 @@ def status_for(record: dict) -> str:
 
 
 SPECS = ("cpu_tier", "cpu_gen", "ram_gb", "storage_gb")
+TELLS = (*SPECS, "touch", "screen_in")  # what tells offers of one model apart (DEC-079, DEC-082: a touch and a non-touch)
 
 
 def _stated(record: dict, keys: tuple[str, ...]) -> list[str]:
-    """The item's values for these keys as written, compared without case or spaces; "" when not stated."""
-    return [re.sub(r"\s+", "", str((record.get("extracted") or {}).get(k) or "")).lower() for k in keys]
+    """The item's values for these keys as written, compared without case or spaces; "" when not stated (False and 0
+    are stated: non-touch, no graphics card)."""
+    values = [(record.get("extracted") or {}).get(k) for k in keys]
+    return ["" if v is None else re.sub(r"\s+", "", str(int(v) if isinstance(v, float) and v.is_integer() else v)).lower()
+            for v in values]
 
 
 def _same_item(r: dict, other: dict) -> bool:
@@ -184,9 +188,9 @@ def _same_item(r: dict, other: dict) -> bool:
 
 
 def _fit(r: dict, other: dict) -> int:
-    """How well an offer fits a reply's processor, generation, RAM and storage (DEC-079): -1 when a value both state
-    differs, else how many they share."""
-    pairs = [(a, b) for a, b in zip(_stated(r, SPECS), _stated(other, SPECS)) if a and b]
+    """How well an offer fits a reply's processor, generation, RAM, storage, touch and screen size (DEC-079, DEC-082):
+    -1 when a value both state differs, else how many they share."""
+    pairs = [(a, b) for a, b in zip(_stated(r, TELLS), _stated(other, TELLS)) if a and b]
     return -1 if any(a != b for a, b in pairs) else len(pairs)
 
 
@@ -194,11 +198,6 @@ def _names_any(text: str | None, pool: list[dict]) -> bool:
     """The message itself names one of these offers' items: a model number or a brand ("27 with gst" names none)."""
     words = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
     return any(words & _tokens(o["record"]) or (_brand(o["record"]) and _brand(o["record"]) in words) for o in pool)
-
-
-def _names_item(r: dict) -> bool:
-    """The reply names an item (a brand, a model): it is about that item, never every offer asked (DEC-079)."""
-    return bool(_tokens(r) or _stated(r, ("brand", "model_raw")) != ["", ""])
 
 
 def _active(o: dict) -> datetime:
@@ -326,6 +325,7 @@ class Conversation:
                 and not _listed(o)]
         out, filed = [], []  # filed: each offer item as saved, with what its thread waited on (DEC-066)
         open_before = bool(pool)
+        one_item = sum(r.get("item_index") is not None for r in records) == 1  # several: each meant for its own item
         for r in records:
             if r.get("item_index") is None:
                 out.append(r)
@@ -334,9 +334,12 @@ class Conversation:
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
                 same = [o for o in pool if o["status"] == OPEN and _same_item(r, o["record"])]
                 prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
-            if isinstance(prev, list) and not _names_item(r) and len({o["state"].get("reply_id") for o in prev}) == 1 \
+            if isinstance(prev, list) and one_item and not _names_any(m.text, prev) \
+                    and len({o["state"].get("reply_id") for o in prev}) == 1 \
                     and all(o["state"].get("waiting") in ("ask", "check") for o in prev):
-                for n, o in enumerate(prev, start=1):  # one question asked them all, answered naming no item: each one's (DEC-078)
+                # one question asked them all, answered naming none in the trader's words ("14 inch, both"): each
+                # one's answer (DEC-078, DEC-079, DEC-082)
+                for n, o in enumerate(prev, start=1):
                     pool.remove(o)
                     self._file(m, {**r, "record_id": f"{r['record_id']}-{n}"}, o, None, None, out, filed)
                 continue
@@ -471,7 +474,7 @@ class Conversation:
                 return None  # another model: a new offer
         if (brand := _brand(r)) and len(pool) > 1:
             pool = [o for o in pool if _brand(o["record"]) == brand] or pool
-        if len(pool) > 1 and any(_stated(r, SPECS)):  # one model: told apart by processor, generation, RAM, storage (DEC-079)
+        if len(pool) > 1 and any(_stated(r, TELLS)):  # one model: told apart by its specs, touch, screen (DEC-079, DEC-082)
             fits = {o["offer_id"]: _fit(r, o["record"]) for o in pool}
             if (best := max(fits.values())) >= 0:
                 pool = [o for o in pool if fits[o["offer_id"]] == best]
