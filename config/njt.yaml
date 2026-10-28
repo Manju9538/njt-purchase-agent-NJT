@@ -11,6 +11,7 @@ llm:
   temperature: null                   # send only if set AND the model accepts it (not documented for gpt-6.1-sol)
   prompt_cache: explicit              # explicit: cache breakpoint after the static prefix (instructions + schema), reused by every call | implicit: OpenAI picks the breakpoint | off
   max_output_tokens: 16000            # includes reasoning tokens. 16,000 fits about 80 items; 4,000 cut two 29-item holdout messages off (DEC-052)
+  store: true                         # Vishal, 28 Oct 2026: "enable the logs in openai". Each request and response is kept by OpenAI for at least 30 days and shows in its dashboard's Logs, for whoever the organization lets see logs (Settings > Organization > Data controls > Visibility). NJT's chats then sit with OpenAI too: decide for the pilot (S18). false: nothing kept (as before)
   pdf_detail: high                    # Responses API detail for PDF page images (auto | low | high)
   # Standard tier, USD per 1M tokens, from developers.openai.com/api/docs/pricing (checked 20 Oct 2026).
   # Each call is costed at the prices of the model it called; a model missing here logs no cost.

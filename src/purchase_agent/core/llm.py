@@ -10,8 +10,8 @@ With llm.prompt_cache = explicit, only that breakpoint is written to OpenAI's ca
 
 Model, reasoning effort and prices come from config; the API key from .env. The local disk cache
 key is hash(model + effort + prompt_version + instructions + input + schema), so changing any of
-them re-asks. The usage log holds counts and cost only, never message text. Responses are not
-stored on OpenAI's side (store=False).
+them re-asks. The usage log holds counts and cost only, never message text. Responses are stored
+on OpenAI's side only when llm.store is on (its dashboard's Logs; kept at least 30 days).
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ class LLM:
                      **({"detail": c.pdf_detail} if mime == "application/pdf" else {})}
                     for name, data, mime in files or []]
         kwargs: dict = dict(
-            model=model, text_format=schema, max_output_tokens=max_output_tokens or c.max_output_tokens, store=False,
+            model=model, text_format=schema, max_output_tokens=max_output_tokens or c.max_output_tokens, store=c.store,
             input=[
                 {"role": "developer", "content": [static]},
                 {"role": "user", "content": [*attached, {"type": "input_text", "text": input}]},

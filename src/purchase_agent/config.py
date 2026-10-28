@@ -47,6 +47,7 @@ class LLMConfig(BaseModel):
     prompt_cache: Literal["explicit", "implicit", "off"] = "explicit"
     max_output_tokens: int = 4000
     pdf_detail: Literal["auto", "low", "high"] = "high"
+    store: bool = False  # keep requests and responses on OpenAI (its dashboard's Logs)
     prices: dict[str, ModelPrices] = {}  # by model name; a call's cost uses the prices of the model it called
     usd_to_inr: float | None = None
 
