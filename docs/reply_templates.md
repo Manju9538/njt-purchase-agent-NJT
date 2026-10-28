@@ -63,16 +63,18 @@ Asked of Grade A offers right after the grade is known, one per message, each qu
 | screen | Any scratches or marks on the screen? | Screen pe koi scratch ya mark hai? |
 | battery | Battery backup 2 hours or more (health 75%+)? | Battery backup 2 hours ya zyada hai (health 75%+)? |
 
-## Counter at target (`counter_at_target`: auto when every gate holds, else approve)
+## Counters (`counter_at_target`: auto when every gate holds, else approve)
 
-NJT's target per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Approve Replies, where the draft says why in plain words, and may edit it; an edited text passes the same checks. It quotes the message where the trader stated the price it answers. At most 2 counters per offer; a trader still pushing after the second goes to a person with the negotiation so far, and hears "Sure sir, will check and get back to you." (DEC-063).
+Three counters on a ladder (DEC-083): the first 5% below NJT's target, the second at target, the third 5% above it, at the walk-away (`negotiation.ladder`), each a step up only after the trader came down since our last one; otherwise our rate stays. Each per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Approve Replies, where the draft says why in plain words, and may edit it; an edited text passes the same checks. It quotes the message where the trader stated the price it answers. At most 2 counters per offer; a trader still pushing after the second goes to a person with the negotiation so far, and hears "Sure sir, will check and get back to you." (DEC-063).
 
 | | English | Hinglish |
 |---|---|---|
-| one item (quoting their offer) | Our rate for this is 12.2k/pc + GST, subject to confirmation. / We can offer 12.2k/pc + GST for this, subject to confirmation. | Is pe humara rate 12.2k/pc + GST hai, subject to confirmation. |
-| again, after a revision (every counter is at target) | Our rate stays at 12.2k/pc + GST, subject to confirmation. | Humara rate 12.2k/pc + GST hi hai, subject to confirmation. |
+| one item, the first counter (quoting their offer) | Our rate for this is 11.5k/pc + GST, subject to confirmation. / We can offer 11.5k/pc + GST for this, subject to confirmation. | Is pe humara rate 11.5k/pc + GST hai, subject to confirmation. |
+| the second, after they came down | We can go up to 12.2k/pc + GST for this, subject to confirmation. | Hum 12.2k/pc + GST tak ja sakte hain, subject to confirmation. |
+| the third, after they came down again | Our best for this is 12.8k/pc + GST, subject to confirmation. | Is pe humara best rate 12.8k/pc + GST hai, subject to confirmation. |
+| they didn't come down | Our rate stays at 11.5k/pc + GST, subject to confirmation. | Humara rate 11.5k/pc + GST hi hai, subject to confirmation. |
 | again, the trader now quoting other GST terms (DEC-063) | Our rate stays at 13.3k/pc incl. GST (same as 12.2k/pc + GST), subject to confirmation. | Humara rate 13.3k/pc GST ke saath (12.2k/pc + GST ke barabar) hi hai, subject to confirmation. |
-| several items | Our rates, subject to confirmation:<br>Dell Latitude 5490 i5 8th 8/256 14": 12.2k/pc + GST<br>HP EliteBook 840 G6 i5 8th 8/256 14": 13.4k/pc + GST | Humare rates, subject to confirmation:<br>… |
+| several items | Our rates, subject to confirmation:<br>Dell Latitude 5490 i5 8th 8/256 14": 11.5k/pc + GST<br>HP EliteBook 840 G6 i5 8th 8/256 14": 12.7k/pc + GST. Later steps: "We can go up to these rates", "Our best rates", "Our rates stay", or "Our rates now" when the items moved differently | Humare rates, subject to confirmation:<br>… |
 
 "Subject to confirmation" stays in English in both: Hard rule 3 requires it, and traders use the phrase. Never for a lot (DEC-026, DEC-061): stock lists (a file, or more than 15 items pasted as text) and one price for the whole batch get questions only; a lot seller's normal offers are countered, each approved by a buyer.
 
