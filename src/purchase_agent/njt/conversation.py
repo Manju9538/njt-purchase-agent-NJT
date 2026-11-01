@@ -118,13 +118,23 @@ def _keep(row: dict, new: str) -> str:
     return " | ".join(filter(None, [kept, new]))
 
 
+MINOR = {*replies.CHECKS, "qty"}  # DEC-084: details that never hold an offer back (DEC-027's checks, DEC-056's quantity)
+
+
+def _lacking(r: dict, key: str) -> set[str]:
+    """What a question asked that the record still lacks: a minor detail, its own field; any other, the parts the
+    pricing still misses."""
+    return {p for p in key.split("+") if (not r.get(p) if p in MINOR else p in _missing(r))}
+
+
 def _readiness(r: dict, st: dict) -> str:
     """Whether the trader seems done with an offer item (DEC-066, DEC-068): "done" for an answer that settles all the
     agent asked (a whole question, any reply to a Grade A check, a new price after our counter) or an offer with
     model, price and quantity; "half" for an answer to part of a joint question; "more" otherwise."""
-    if r.get("intent") in LINKED_INTENTS and st.get("waiting") == "ask":
-        parts = set(st["field"].split("+"))
-        left = parts & _missing(r)
+    if r.get("intent") in LINKED_INTENTS and st.get("waiting") == "ask":  # every question of the round (DEC-084)
+        keys = [k for k in (st.get("field") or "").split(",") if k and k != "which"]
+        parts = {p for k in keys for p in k.split("+")}
+        left = {p for k in keys for p in _lacking(r, k)}
         return "done" if not left else "half" if len(left) < len(parts) else "more"
     if r.get("intent") in LINKED_INTENTS and st.get("waiting") in ("check", "counter"):
         return "done"
@@ -586,10 +596,10 @@ class Conversation:
             self._count("what-did-they-mean check failed")
             return None
 
-    def _understood(self, o: dict, st: dict, replied: list[Message]) -> bool:
-        """A reply that didn't settle the agent's question, read once more for what it means (DEC-076). True when that
-        answered it and the offer moved on; False: a person follows up, as before."""
-        fields = [f for f in st["field"].split("+") if f in ANSWERS and f in _missing(o["record"])]
+    def _understood(self, o: dict, st: dict, replied: list[Message], keys: list[str]) -> bool:
+        """A reply that didn't settle the agent's questions, read once more for what it means (DEC-076), for every
+        question still open (DEC-084). True when that settled something and the offer moved on."""
+        fields = [p for k in keys for p in sorted(_lacking(o["record"], k)) if p in ANSWERS]
         row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
         if not (fields and row and self.carry):
             return False
@@ -773,25 +783,7 @@ class Conversation:
         if st["waiting"] == "ask" and st["field"] == "which":
             return self._which(o, hours, now)
         if st["waiting"] == "ask":
-            parts = set(st["field"].split("+"))
-            if newer and len(parts & _missing(o["record"])) < len(parts):  # answered, or part of a joint question:
-                self._save(o, waiting=None)  # the rest is asked on its own (DEC-064)
-                return False
-            replied = self.store.inbound_since(o["chat_id"], st["since"])
-            if replied and self._understood(o, st, replied):  # what did they mean? (DEC-076)
-                return False
-            asked_times = (st.get("ask_times") or {}).get(st["field"], 1)
-            if hours > d["ask_timeout_hours"] or (replied and asked_times >= d.get("max_asks", 2)):
-                # a person follows up; the trader hears it was noted (DEC-062)
-                why = "no reply" if not replied else "the reply didn't answer it" if asked_times < 2 else \
-                    f"asked {asked_times} times, the replies didn't answer it"
-                self._hand_over(o["chat_id"], o, f"asked for {plain.fields(st['field'])}: {why}", now,
-                                outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
-                return False
-            if replied:  # they wrote something else (more stock, a correction): asked again when quiet (DEC-078)
-                self._save(o, waiting=None, asked=[k for k in st["asked"] if k != st["field"]])
-                return False
-            return True
+            return self._answered(o, st, hours, now)
         if st["waiting"] == "check":  # any reply settles a Grade A check; the answer is in the Offers Log
             if answered or hours > d["ask_timeout_hours"]:
                 self._save(o, waiting=None)
@@ -804,6 +796,37 @@ class Conversation:
             self._lose(o, "no_reply")
             return False
         return True
+
+    def _answered(self, o: dict, st: dict, hours: float, now: datetime) -> bool:
+        """DEC-084: once the trader has replied to our questions, each one is checked: settled by what they wrote, read
+        for its meaning (DEC-076), or still open; what is still open is asked again in the next message, with whatever
+        else the offer now needs (DEC-078). A question asked decide.max_asks times, or any once the asking is stuck
+        (decide.max_ask_rounds messages, decide.max_idle_replies replies in a row that settled nothing, or no reply
+        within ask_timeout_hours), stops: a detail the price needs goes to a person (DEC-062); a minor one is noted as
+        not answered and the offer goes on. True while it still waits."""
+        d = self.s.decide
+        keys = [k for k in st["field"].split(",") if k]
+        replied = self.store.inbound_since(o["chat_id"], st["since"])
+        if not replied and hours <= d["ask_timeout_hours"]:
+            return True
+        left = [k for k in keys if _lacking(o["record"], k)]
+        if left and replied and self._understood(o, st, replied, left):  # what did they mean? (DEC-076)
+            o = self._latest(o["chat_id"], o["thread_id"]) or o
+            left = [k for k in keys if _lacking(o["record"], k)]
+        idle = 0 if len(left) < len(keys) else (st.get("idle") or 0) + 1
+        times = st.get("ask_times") or {}
+        stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
+        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2)]
+        if needed := [k for k in ended if not set(k.split("+")) <= MINOR]:  # the trader hears it was noted (DEC-062)
+            why = "no reply" if not replied else f"asked {max(times.get(k, 1) for k in needed)} times, not answered"
+            self._hand_over(o["chat_id"], o, f"asked for {plain.fields(','.join(needed))}: {why}", now,
+                            outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
+            return False
+        if minor := [k for k in ended if k not in needed]:  # noted as not answered: the offer goes on
+            words = " / ".join(plain.fields(k) for k in minor)
+            self._record(o, flags=_with_flag(o["record"].get("flags"), f"details_not_answered: {words}"))
+        self._save(o, waiting=None, idle=idle, asked=[k for k in o["state"]["asked"] if k not in left or k in minor])
+        return False
 
     def _escalate(self, o: dict, outcome: str, reason: str) -> None:
         self._record(o, outcome=outcome, tab=ESCALATIONS, reason=reason)
@@ -844,26 +867,24 @@ class Conversation:
                                      replies.which_offer(options, self.lang(chat, now), self._seed(chat)), now,
                                      label_models=[replies.label(x) for x in options], reply_to=o["record"]["message_id"]):
                 return
-        checked = False
-        for field in self.order:  # 1. a missing detail, deal-breakers first; for Grade A, the checks after the grade
-            if field in self.checks:
-                if not checked and self._checks(chat, free, now):
-                    return
-                checked = True
+        # 1. every question the offers need, in one message (DEC-084): deal-breakers first, DEC-027's checks once the
+        # grade is known, the quantity; a stock list's items in a message of their own, after: theirs is a suggestion
+        active = [o for o in free if o["status"] in ACTIVE]
+        needs = {o["offer_id"]: self._needed(o) for o in active}
+        for listed in (False, True):
+            lacking = [o for o in active if needs[o["offer_id"]] and _listed(o) == listed]
+            if not lacking:
                 continue
-            groups: dict[tuple[str, bool], list[dict]] = {}
-            for o in open_:
-                key = self._ask_key(field, _missing(o["record"]))
-                if key and key not in o["state"]["asked"]:
-                    groups.setdefault((key, _listed(o)), []).append(o)
-            # a stock list's items get their own question, after the chat's other offers: theirs is only a suggestion
-            for (key, _), lacking in sorted(groups.items(), key=lambda g: g[0][1]):
-                if self._out(chat, lacking, "ask_missing", ("ask", key, None),
-                             replies.ask(key, [o["record"] for o in lacking], self.lang(chat, now), self._seed(chat)), now,
-                             reply_to=self._quote(lacking, "detail")):
-                    return
-            if groups:
-                break  # this ask couldn't go: don't skip to later questions
+            keys = sorted(dict.fromkeys(k for o in lacking for k in needs[o["offer_id"]]), key=self._rank)
+            questions = [(k, [o["record"] for o in lacking if k in needs[o["offer_id"]]]) for k in keys]
+            checks = all(k in self.checks for k in keys)
+            if self._out(chat, lacking, "grade_a_check" if checks else "ask_missing", None,
+                         replies.ask_many(questions, self.lang(chat, now), self._seed(chat),
+                                          again=any(o["state"].get("rounds") for o in lacking)), now,
+                         pending={o["offer_id"]: ("ask", ",".join(needs[o["offer_id"]]), None) for o in lacking},
+                         reply_to=self._quote(lacking, "check" if checks else "detail")):
+                return
+            break  # this ask couldn't go: nothing goes ahead of it
         asks_off = mode(self.s, "ask_missing") == "off"
         for o in [o for o in open_ if o["record"].get("outcome") == "incomplete"]:
             missing = _missing(o["record"])
@@ -871,14 +892,6 @@ class Conversation:
             if asks_off or not left:  # a question still to ask, for this offer or another, waits for its turn
                 why = "the agent's questions are switched off" if asks_off else "the agent has no question left for it"
                 self._hand_over(chat, o, f"missing {plain.fields(o['record'].get('missing'))}: {why}", now)
-        if self.s.decide.get("ask_quantity"):  # DEC-056: before a counter; any reply settles it (a check, not an ask)
-            for listed in (False, True):
-                lacking = [o for o in free if o["status"] in ACTIVE and not o["record"].get("qty")
-                           and "qty" not in o["state"]["asked"] and _listed(o) == listed]
-                if lacking and self._out(chat, lacking, "ask_missing", ("check", "qty", None),
-                                         replies.ask("qty", [o["record"] for o in lacking], self.lang(chat, now),
-                                                     self._seed(chat)), now, reply_to=self._quote(lacking, "detail")):
-                    return
         cap = self.s.negotiation["max_agent_messages"]  # 2. counters on the ladder (DEC-083)
         for o in [o for o in open_ if o["record"].get("outcome") == "above_band" and self._lot(o) and not _listed(o)]:
             self._hand_over(chat, o, "above our price, with one price for the whole batch: a lot, so the agent sends no "
@@ -904,9 +917,7 @@ class Conversation:
                                              for o, p in lines}, how=how, detail=why,
                                reply_to=self._quote([o for o, _ in lines], "price")):
             return
-        if not checked and self._checks(chat, free, now):  # 3. a Grade A offer that came complete: its checks still go
-            return
-        self._thank(chat, free, now)  # 4. nothing else to say: a Winning offer hears back
+        self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
 
     def _thank(self, chat: str, free: list[dict], now: datetime) -> None:
         """DEC-072 (Vishal, 26 Oct): an offer that reached Winning on the trader's own price, revised or new, hears what
@@ -929,21 +940,6 @@ class Conversation:
         for o in self.store.offers(chat, ACTIVE):  # as saved now: the send may have moved them on
             if o["thread_id"] in threads:
                 self._save(o, thanked=True)
-
-    def _checks(self, chat: str, free: list[dict], now: datetime) -> bool:
-        """DEC-027's checks for Grade A offers, right after the grade (DEC-064), one per message (DEC-069: in one
-        message, an answer to one settled all three), quoting where the trader said Grade A; a stock list's items last.
-        Any reply settles the check it answers. True when one was made."""
-        for listed in (False, True):
-            for field in self.checks:
-                lacking = [o for o in free if o["status"] in ACTIVE and o["record"].get("condition") == "grade_a"
-                           and _listed(o) == listed and not o["record"].get(field)
-                           and field not in {f for key in o["state"]["asked"] for f in key.split("+")}]
-                if lacking and self._out(chat, lacking, "grade_a_check", ("check", field, None),
-                                         replies.ask(field, [o["record"] for o in lacking], self.lang(chat, now),
-                                                     self._seed(chat)), now, reply_to=self._quote(lacking, "check")):
-                    return True
-        return False
 
     # --- what the trader asked (DEC-046) -----------------------------------------------------------------
 
@@ -1092,6 +1088,30 @@ class Conversation:
     def _seed(self, chat: str) -> int:
         """Which phrasing comes next: the chat's messages so far, so two in a row differ."""
         return len(self.store.outgoing(EVERY_SEND, chat))
+
+    def _needed(self, o: dict) -> list[str]:
+        """DEC-084: the questions this offer still needs, in the configured order: its missing details (an open offer),
+        DEC-027's checks once it is Grade A, and the quantity (DEC-056); none already asked and still awaited, or given
+        up."""
+        r, asked = o["record"], o["state"]["asked"]
+        done = {p for k in asked for p in k.split("+")}
+        missing = _missing(r) if o["status"] == OPEN else set()
+        keys: list[str] = []
+        for field in self.order:
+            if field in self.checks:
+                key = field if r.get("condition") == "grade_a" and not r.get(field) and field not in done else None
+            else:
+                key = self._ask_key(field, missing)
+                key = key if key not in asked else None
+            if key and key not in keys:
+                keys.append(key)
+        if self.s.decide.get("ask_quantity") and not r.get("qty") and "qty" not in asked:
+            keys.append("qty")
+        return keys
+
+    def _rank(self, key: str) -> int:
+        first = key.split("+")[0]
+        return self.order.index(first) if first in self.order else len(self.order)
 
     def _ask_key(self, field: str, missing: set[str]) -> str | None:
         """The question that covers this field: its pair when every part is missing, else the field alone."""
@@ -1318,11 +1338,13 @@ class Conversation:
             if o["state"]["reply_id"] != row["reply_id"]:
                 continue
             wait, field, prices = o["state"]["pending"] or (None, None, None)
+            keys = [k for k in (field or "").split(",") if k]
             st = {"waiting": wait, "field": field, "since": now.isoformat(), "pending": None,
-                  "asked": o["state"]["asked"] + ([field] if field else [])}
-            if wait == "ask" and field:  # how often each question went: asked twice unanswered, a person (DEC-078)
+                  "asked": o["state"]["asked"] + [k for k in keys if k not in o["state"]["asked"]]}
+            if wait == "ask" and keys:  # how often each question went, and how many rounds (DEC-078, DEC-084)
                 times = dict(o["state"].get("ask_times") or {})
-                st["ask_times"] = {**times, field: times.get(field, 0) + 1}
+                st["ask_times"] = {**times, **{k: times.get(k, 0) + 1 for k in keys}}
+                st["rounds"] = (o["state"].get("rounds") or 0) + (keys != ["which"])
             if wait == "counter":  # the ladder's step and the trader's price it answered (DEC-083)
                 st.update(counters=o["state"]["counters"] + 1, last_counter=prices[0], walk_away=prices[1],
                           last_terms=o["record"].get("gst_terms") or "unknown",

@@ -78,7 +78,7 @@ QUESTIONS = {
 PRICE_MRP = {"en": ["That's the MRP. What's your rate?"], "hi": ["Ye MRP hai. Aapka rate kya hai?"]}
 PRICE_HIDDEN = {"en": ["The price isn't clear. What's your rate?"], "hi": ["Rate clear nahi hai. Kitna hai?"]}
 TWO_DRIVES = {"en": ["Which drive is the SSD and which the HDD?"], "hi": ["Kaunsi drive SSD hai aur kaunsi HDD?"]}
-CHECKS = {  # DEC-027: asked of Grade A offers right after the grade (DEC-064), one per message (DEC-069)
+CHECKS = {  # DEC-027: asked of Grade A offers once the grade is known, with the other questions (DEC-084)
     "paint": {"en": ["Any paint or body scratches?"], "hi": ["Body pe paint ya scratches hain?"]},
     "display": {"en": ["Any scratches or marks on the screen?"], "hi": ["Screen pe koi scratch ya mark hai?"]},
     "battery": {"en": ["Battery backup 2 hours or more (health 75%+)?"], "hi": ["Battery backup 2 hours ya zyada hai (health 75%+)?"]},
@@ -207,7 +207,14 @@ def _all_flagged(records: list[dict], flag: str) -> bool:
     return bool(records) and all(flag in (r.get("flags") or "") for r in records)
 
 
-def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
+# DEC-084: every missing detail in one numbered message; a follow-up lists only what is still missing
+ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:"},
+            "hi": {"first": "Kuch details chahiye:", "again": "Ye bhi bata dijiye:"}}
+ONLY_FOR = {"en": " (for the {items})", "hi": " ({items} ke liye)"}
+
+
+def question(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
+    """The question for one detail, naming no items."""
     options = CHECKS.get(field) or QUESTIONS[field]
     if field == "price" and _all_flagged(records, "price_is_mrp"):
         options = PRICE_MRP
@@ -215,7 +222,29 @@ def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str
         options = PRICE_HIDDEN
     elif field == "storage_type" and records and all(_two_drives(r) for r in records):
         options = TWO_DRIVES
-    return about(pick(options, lang, seed), records, lang)
+    return pick(options, lang, seed)
+
+
+def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
+    return about(question(field, records, lang, seed), records, lang)
+
+
+def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: int = 0, again: bool = False) -> str:
+    """DEC-084: every question in one message, numbered, in the order given (deal-breakers first). One question alone
+    reads as before. Several items are named once at the top; a question that isn't for all of them names its own."""
+    if len(questions) == 1:
+        return ask(questions[0][0], questions[0][1], lang, seed)
+    records = [r for _, recs in questions for r in recs]
+    labels = list(dict.fromkeys(label(r) for r in records))
+    words = ASK_MANY.get(lang, ASK_MANY["en"])
+    lines = []
+    for n, (field, recs) in enumerate(questions, start=1):
+        text = question(field, recs, lang, seed)
+        names = list(dict.fromkeys(label(r) for r in recs))
+        if len(labels) > 1 and len(names) < len(labels) and len(names) <= LIST_NAMED:
+            text += ONLY_FOR.get(lang, ONLY_FOR["en"]).format(items=", ".join(names))
+        lines.append(f"{n}. {text}")
+    return about(words["again" if again else "first"], records, lang) + "\n" + "\n".join(lines)
 
 
 def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:

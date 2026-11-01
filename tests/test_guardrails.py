@@ -9,7 +9,7 @@ import pytest
 from purchase_agent.config import get_settings
 from purchase_agent.njt import replies
 from purchase_agent.njt.conversation import EVERY_SEND
-from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, problems
+from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, prices, problems
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
 TRADER = "+919811111111"  # invented
@@ -106,6 +106,14 @@ def test_every_fixed_reply_passes_the_guardrails():
             for text in [variants] if isinstance(variants, str) else variants:
                 text = text.format(lines="- Dell/HP i5 8th 60 pcs")
                 assert not problems(msg(text, "ask_missing", walk=None), ctx()), (lang, text)
+    many = ["price", "condition+working", "paint", "display", "battery", "screen_in+touch", "gpu_gb", "gst_terms", "qty"]
+    for lang in ("en", "hi"):  # DEC-084: a numbered list of questions carries no price, whatever its numbers
+        for again in (False, True):
+            one = replies.ask_many([(k, [RECORD]) for k in many], lang, 0, again)
+            two = replies.ask_many([(k, [RECORD, OTHER] if n % 2 else [OTHER]) for n, k in enumerate(many)], lang, 0, again)
+            assert not problems(msg(one, "ask_missing", walk=None), ctx()), (lang, one)
+            assert not problems(msg(two, "ask_missing", walk=None), ctx(label_numbers=label_numbers([LABEL, LABEL2]))), two
+    assert prices("3. Rate 17.5k\n4. 18500", set()) == [17500.0, 18500.0]  # a list number hides no price after it
     for lang in ("en", "hi"):
         for seed in (0, 1):
             for move in ("first", "up", "best", "hold", "revised"):
@@ -441,7 +449,7 @@ def test_a_question_that_went_leaves_the_offer_waiting_for_the_answer(tmp_path, 
            [item(outcome="incomplete", missing="device_type, touch", condition="as_is")])
     assert c.step(1)[-1]["status"] == "sent"
     st = c.offer()["state"]
-    assert (st["waiting"], st["field"], st["asked"]) == ("ask", "device_type", ["device_type"]), st
+    assert (st["waiting"], st["field"], st["asked"]) == ("ask", "device_type,touch", ["device_type", "touch"]), st
     c.says("laptop", 2, "laptop", [item("details_answer", outcome="incomplete", missing="touch", condition="as_is")])
     nxt = c.step(3)[-1]
     assert nxt["text"] == "Touch or non-touch?" and nxt["status"] == "sent", nxt
@@ -745,6 +753,76 @@ def test_a_holding_reply_covers_the_next_only_in_a_burst(tmp_path):
     assert [r["action"] for r in c.step(5)].count("offer_hold") == 2, "the HP heard nothing"
 
 
+def _asks_for(key, text):
+    options = replies.QUESTIONS.get(key, replies.CHECKS.get(key, {}))
+    return any(q in text for lang in ("en", "hi") for q in options.get(lang, []))
+
+
+def test_every_missing_detail_goes_in_one_message(tmp_path):
+    """DEC-084 (Vishal, 1 Nov; NJT at the demo, 28 Oct: one question at a time is irritating, and every message
+    costs): the agent asks every missing detail in one numbered message, deal-breakers first."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", condition=None, their_price_inr=None,
+                                                             missing="price, condition, working, screen_in, touch, gst_terms")])
+    out = c.step(1)
+    asks = [r for r in out if r["action"] == "ask_missing"]
+    assert len(asks) == 1, out
+    text = asks[0]["text"]
+    assert all(_asks_for(k, text) for k in ("price", "condition+working", "screen_in+touch", "gst_terms")), text
+    assert text.index("1.") < text.index("2.") < text.index("3.") < text.index("4."), text
+
+
+def test_the_next_message_asks_only_what_the_reply_left_out(tmp_path):
+    """DEC-084: after the trader answers, each question is checked against what the reply settled; the next message
+    lists only what is still missing, with what the answers now call for (the Grade A checks after "grade a")."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", condition=None, their_price_inr=None,
+                                                             missing="price, condition, working, screen_in, touch, gst_terms")])
+    c.step(1)
+    c.sent(1)
+    c.says("reply", 2, "18k, grade a, all working", [item("details_answer", outcome="incomplete", condition="grade_a",
+                                                           missing="screen_in, touch, gst_terms")])
+    nxt = c.step(3)[-1]
+    text = nxt["text"]
+    assert _asks_for("screen_in+touch", text) and _asks_for("gst_terms", text), text
+    assert not _asks_for("price", text) and not _asks_for("condition+working", text), text
+    assert all(_asks_for(k, text) for k in ("paint", "display", "battery")), text  # the Grade A checks, now due
+    assert not c.store.offers(c.chat, ("escalated",))
+
+
+def test_several_offers_hear_one_message_naming_who_each_question_is_for(tmp_path):
+    """DEC-084: offers missing different details get one message; a question that isn't for all of them says who."""
+    c = Chat(tmp_path)
+    c.says("a", 0, "dell 5490 i5 8th 8/256 20 pcs 19k", [item(outcome="incomplete", missing="gst_terms")])
+    c.says("b", 0.2, "hp 840 g5 i5 8th 8/256 10 pcs 18k", [item(item_index=1, outcome="incomplete",
+                                                                 missing="screen_in, touch, gst_terms", **HP)])
+    asks = [r for r in c.step(1) if r["action"] == "ask_missing"]
+    assert len(asks) == 1 and len(asks[0]["offer_ids"]) == 2, asks
+    lines = asks[0]["text"].splitlines()
+    screen = next(line for line in lines if _asks_for("screen_in+touch", line))
+    gst = next(line for line in lines if _asks_for("gst_terms", line))
+    assert replies.label(HP) in screen and replies.label(RECORD) not in screen, screen
+    assert replies.label(HP) not in gst, gst  # for both: no names
+
+
+def test_minor_details_never_hold_an_offer_back(tmp_path):
+    """DEC-084: the Grade A checks and the quantity are asked like the rest, but left unanswered after two asks they
+    are noted as not answered and the offer goes on (here: its recap); only a detail the price needs goes to a person."""
+    c = Chat(tmp_path)
+    won = dict(HP, outcome="near_target", tab="Winning", ratio=1.03, their_price_inr=14500.0, condition="grade_a")
+    c.says("offer", 0, "hp 840 g5 i5 8th 8/256 20 pcs 14.5k cash grade a", [item(**won)])
+    other = [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}]
+    for minute in (1, 3):
+        asked = c.step(minute)[-1]
+        assert all(_asks_for(k, asked["text"]) for k in ("paint", "display", "battery")), asked["text"]
+        c.sent(minute)
+        c.says(f"x{minute}", minute + 1, "aur bhi maal hai", other)
+    out = c.step(5)
+    assert not c.store.offers(c.chat, ("escalated",)), "went to a person over the Grade A checks"
+    assert [r for r in out if r["action"] == "winning_reply"], out
+    assert "details_not_answered" in c.offer()["record"]["flags"], c.offer()["record"]["flags"]
+
+
 def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
     """DEC-078: a question the trader passes over is asked once more; passed over again, a person follows up."""
     c = Chat(tmp_path)
@@ -993,31 +1071,27 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
     assert c.store.asks(c.chat, ("with_offer",))[0]["about"] == "b-1"
 
 
-def test_condition_questions_go_together_and_the_grade_a_checks_follow_the_grade(tmp_path):
-    """DEC-064, DEC-069 (Vishal, 26 Oct): grade and working are asked in one message; the three Grade A checks come
-    right after the grade is known, before the other details (touch), each in its own message, so an answer to one
-    never settles the others; other questions stay one at a time.
-    A reply that answers part of a joint question isn't "unclear": the rest is asked on its own."""
+def test_grade_and_working_go_together_and_the_grade_a_checks_join_once_the_grade_is_known(tmp_path):
+    """DEC-064, DEC-084 (Vishal, 1 Nov): grade and working stay one question, asked with every other missing detail;
+    the three Grade A checks join the next message once the grade is known. A reply that answers part of it isn't
+    "unclear": the next message asks the rest, and an answer to one check never settles the others."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash",
            [item(outcome="incomplete", missing="condition, working, touch", condition=None)])
     first = c.step(2)[-1]
-    assert first["action"] == "ask_missing" and "Grade A" in first["text"] and "working" in first["text"], first["text"]
-    c.talk._save(c.offer(), waiting="ask", field="condition+working", asked=["condition+working"],
-                 since=(c.start + timedelta(minutes=2)).isoformat())  # as if it went
+    assert _asks_for("condition+working", first["text"]) and _asks_for("touch", first["text"]), first["text"]
+    c.sent(2)
     c.says("grade", 3, "A grade", [item("details_answer", outcome="incomplete", missing="working, touch", condition="grade_a")])
     rest = c.step(5)[-1]
     assert c.offer()["status"] == "open", c.offer()["record"].get("reason")  # half an answer: not escalated
-    assert rest["text"].startswith("All pieces working"), rest["text"]  # the other half, on its own
-    c.says("working", 6, "yes all working", [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a")])
-    assert c.step(8)[-1]["text"] == "Any paint or body scratches?"  # DEC-069: one check per message
-    c.says("paint", 9, "no scratches", [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a",
-                                             paint="no scratches")])
-    assert c.step(11)[-1]["text"] == "Any scratches or marks on the screen?"  # not skipped by the paint answer
-    c.says("rest", 12, "screen clean, battery 3 hrs",
-           [item("details_answer", outcome="incomplete", missing="touch", condition="grade_a",
-                 paint="no scratches", display="screen clean", battery="battery 3 hrs")])
-    assert c.step(14)[-1]["text"].startswith("Touch or non-touch"), c.store.outgoing(("blocked", "waiting"), c.chat)[-1]
+    assert all(_asks_for(k, rest["text"]) for k in ("working", "paint", "display", "battery", "touch")), rest["text"]
+    assert not _asks_for("condition+working", rest["text"]), rest["text"]  # the grade is answered
+    c.sent(5)
+    c.says("some", 6, "yes all working, no scratches, non touch",
+           [item("details_answer", outcome="above_band", missing="", condition="grade_a", paint="no scratches")])
+    last = c.step(8)[-1]["text"]
+    assert all(_asks_for(k, last) for k in ("display", "battery")), last  # not settled by the paint answer
+    assert not any(_asks_for(k, last) for k in ("paint", "working", "touch")), last
 
 
 @pytest.mark.parametrize("name, says, still, ready", [
@@ -1055,7 +1129,8 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
     c = Chat(tmp_path, greetings=True, start=datetime(2026, 10, 26, 9, 0, tzinfo=ist))
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
            [item(outcome="incomplete", missing="device_type, touch", condition="as_is")])
-    assert [r["text"] for r in c.step(1)] == ["Good morning sir!", "Laptop or desktop?"]
+    greeting, asked = [r["text"] for r in c.step(1)]
+    assert greeting == "Good morning sir!" and _asks_for("device_type", asked) and _asks_for("touch", asked), asked
     c.sent(1)
     c.says("laptop", 2, "laptop", [item("details_answer", outcome="incomplete", missing="touch", condition="as_is")])
     assert c.step(3)[-1]["text"] == "Touch or non-touch?"  # the same conversation: no greeting

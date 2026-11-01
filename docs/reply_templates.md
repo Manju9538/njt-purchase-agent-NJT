@@ -14,7 +14,17 @@ Rewritten 23 Oct after Vishal's review (DEC-056). NJT's review of the Hinglish w
 
 ## Questions (`ask_missing`, autonomy: auto)
 
-One per message; only screen size and touch share one (DEC-034). Asked in this order, deal-breakers first (`decide.ask_order`), each once. A reply that doesn't answer (more stock, a correction) leaves the question open: once the chat is quiet it is asked again, for every offer still missing that detail, new ones too; passed over twice, a person follows up (`decide.max_asks`, DEC-078). One answer to a question that named several offers answers each of them.
+All in one message (DEC-084): every detail an offer misses, numbered, in this order, deal-breakers first (`decide.ask_order`), with the Grade A checks once the grade is known and the quantity. Grade and working, and screen size and touch, stay one question each. One question alone is sent as it is.
+
+| | English | Hinglish |
+|---|---|---|
+| the first message | A few details please:<br>1. What's your rate?<br>2. Grade A or as-is? And are all pieces working?<br>3. Screen size? And touch or non-touch?<br>4. GST included, GST extra, or cash? | Kuch details chahiye:<br>1. Rate kya hai?<br>… |
+| several offers | the offers listed once at the top; a question that isn't for all of them ends "(for the HP 840 G5 i5 8th 8/256)" | "(… ke liye)" |
+| after the reply: what is still open, and what the answers now call for | Still need:<br>1. Any paint or body scratches?<br>2. … | Ye bhi bata dijiye:<br>1. … |
+
+Each question is checked against the reply. A question asked twice without an answer, or any once the asking is stuck (3 messages, or 2 replies in a row that answer nothing), stops: a detail the price needs goes to a person with "Noted sir…"; a Grade A check or the quantity is noted as not answered and the offer goes on.
+
+Earlier (until 1 Nov): one per message; only screen size and touch share one (DEC-034). Asked in this order, deal-breakers first (`decide.ask_order`), each once. A reply that doesn't answer (more stock, a correction) leaves the question open: once the chat is quiet it is asked again, for every offer still missing that detail, new ones too; passed over twice, a person follows up (`decide.max_asks`, DEC-078). One answer to a question that named several offers answers each of them.
 
 | Missing | English | Hinglish |
 |---|---|---|

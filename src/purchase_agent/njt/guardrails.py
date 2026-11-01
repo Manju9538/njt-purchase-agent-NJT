@@ -86,10 +86,14 @@ def label_numbers(labels: list[str]) -> set[str]:
     return {n for name in labels for n in re.findall(r"\d+(?:\.\d+)?", name)}
 
 
+_LIST_NUMBER = re.compile(r"(?m)^[ ]*\d{1,2}[.)](?=[ ]|$)")  # "3. Screen size?": a question's number (DEC-084)
+
+
 def prices(text: str, numbers: set[str]) -> list[float]:
     """Every amount in the text that reads as a price: 17.5k, 1.2 lakh, Rs 17,500, 17,500, 17500 or 17500/-,
-    and the trade shorthand 17.5 or 17 (thousands). Numbers in the items' names are not prices."""
-    low = text.lower()
+    and the trade shorthand 17.5 or 17 (thousands). Numbers in the items' names, and a list's numbers at the start
+    of a line, are not prices."""
+    low = _LIST_NUMBER.sub(" ", text.lower())
     found = [float(n) * (1000 if unit == "k" else 100000) for n, unit in _SHORTHAND.findall(low)]
     found += [float(n.replace(",", "")) for n in _RUPEES.findall(low)]
     found += [float(n.replace(",", "")) for n in _GROUPED.findall(low)]
