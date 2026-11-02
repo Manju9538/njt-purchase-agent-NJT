@@ -2,8 +2,8 @@
 
     uv run python -m purchase_agent.serve [--no-sheet] [--log data/logs/serve.log]
 
-The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; a tunnel (Tailscale
-Funnel, or Cloudflare's quick tunnel for a test) gives Infobip the public HTTPS address. The jobs run one pass at a
+The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; a tunnel (Cloudflare
+Tunnel, or its quick tunnel for a test; Tailscale Funnel until 2 Nov, DEC-087) gives Infobip the public HTTPS address. The jobs run one pass at a
 time, exactly as `jobs --once`: at once when the webhook keeps a trader's or a buyer's message (the message is read
 while its quiet window runs), again just after that window ends (the reply goes then), and every
 serve.jobs_every_seconds regardless (the sheet's approvals and kill switch) (DEC-059). While a draft made within the

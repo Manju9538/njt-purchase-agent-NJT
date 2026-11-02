@@ -7,7 +7,7 @@ For whoever at NJT will run the agent on NJT's own machine. Written 27 Oct 2026 
 - **One process on one machine.** `uv run python -m purchase_agent.serve` runs two things together:
   - the webhook, which receives WhatsApp messages and delivery reports from Infobip;
   - the jobs, which read each message, price it, reply, and write the Google Sheet.
-- **A tunnel** (Tailscale Funnel) gives Infobip a public HTTPS address for the machine's port 8000. Nothing else on the machine is exposed.
+- **A tunnel** (Cloudflare Tunnel) gives Infobip a public HTTPS address for the machine's port 8000. Nothing else on the machine is exposed. Cloudflare's network handles the HTTPS, so webhook contents pass through Cloudflare in the clear (S20). Tailscale Funnel, used until 2 Nov, dropped some of Infobip's first tries: those messages came 1-9 minutes late (DEC-087).
 - **Outside services:**
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the folder for photos and PDFs;
@@ -25,7 +25,7 @@ For whoever at NJT will run the agent on NJT's own machine. Written 27 Oct 2026 
 | Infobip API key that may send WhatsApp messages and manage subscriptions (`subscriptions:manage`) | NJT's Infobip account | `.env`: `INFOBIP_API_KEY` |
 | A Google service account and its JSON key | Google Cloud console: create a project, a service account, then a key (JSON). Enable the Google Sheets API and the Google Drive API | the JSON file stays outside the code folder; its path goes in `.env`: `GOOGLE_SA_JSON` |
 | A webhook password: a long random string you make up | you | `.env`: `WEBHOOK_SECRET` |
-| A Tailscale account | tailscale.com | the machine joins it (section 5) |
+| A Cloudflare account, with a domain added to it (Cloudflare: "Before you publish an application through your tunnel, you must add a website to Cloudflare") | dash.cloudflare.com | the tunnel and its public address (section 5) |
 
 Share these with the service account's email (it ends in `iam.gserviceaccount.com`):
 
@@ -75,8 +75,9 @@ Each setting's comment in the file says what it does and which decision set it (
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
 2. **Start the agent:** `uv run python -m purchase_agent.serve --log data/logs/serve.log`, from the code folder (the log's path is relative to it). The terminal and the log both show `logging to <full path>`, `serving: provider infobip …`, then `warmed up in … s`, and a line every few seconds. Run only one copy: a second one can't take the port and stops at once. To follow the log from another window: `Get-Content data\logs\serve.log -Wait -Tail 20` (PowerShell).
-3. **The tunnel.** Install Tailscale, sign in, then run `tailscale funnel --bg 8000`. The first run asks you to allow HTTPS and Funnel for your tailnet. `tailscale funnel status` shows the public address, `https://<machine>.<tailnet>.ts.net`. With `--bg`, Funnel keeps running and resumes after a restart.
-4. **Infobip's webhooks:** `uv run python -m purchase_agent.webhook.subscriptions set --url https://<machine>.<tailnet>.ts.net`, then check them with `uv run python -m purchase_agent.webhook.subscriptions list`. Only the agent's own subscriptions (ids starting `purchase-agent`) are created or changed. Nothing else on the Infobip account is touched.
+3. **The tunnel.** In the Cloudflare dashboard, open Networking > Tunnels and create a tunnel (type Cloudflared). Choose Windows, copy the install command the dashboard shows, and run it in a terminal opened as administrator: it installs `cloudflared` as a Windows service, which starts with the machine. Then publish an application on the tunnel: a hostname such as `agent` on your domain, service type HTTP, URL `127.0.0.1:8000`. The public address is `https://agent.<your domain>`; the dashboard shows the tunnel as Healthy when it is connected.
+   - *For a quick test without an account:* install `cloudflared` (`winget install --id Cloudflare.cloudflared`) and run `cloudflared tunnel --url http://127.0.0.1:8000`. It prints a temporary `https://….trycloudflare.com` address. That address changes on every run and stops with the window, so it is for testing only (Cloudflare: "Quick Tunnels are for testing and development").
+4. **Infobip's webhooks:** `uv run python -m purchase_agent.webhook.subscriptions set --url https://agent.<your domain> --kinds inbound,echo,delivery,seen`, then check them with `uv run python -m purchase_agent.webhook.subscriptions list`. Only the agent's own subscriptions (ids starting `purchase-agent`) are created or changed. Nothing else on the Infobip account is touched.
 5. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
    - the Offers Log has a row;
@@ -123,9 +124,9 @@ The database keeps every message, offer and draft across updates.
 
 | What you see | Look at |
 |---|---|
-| No reply to a trader | Is the agent running (section 7)? Does `tailscale funnel status` show the address? Do Infobip's webhooks point at it (`subscriptions list`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
+| No reply to a trader | Is the agent running (section 7)? Is the tunnel up (the Cloudflare dashboard shows it Healthy; `sc query cloudflared` on the machine)? Do Infobip's webhooks point at its address (`subscriptions list`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
 | `webhook …: refused, wrong or missing password` | `WEBHOOK_SECRET` changed: run `subscriptions set --url …` again |
-| `webhook …: … s after Infobip had it` | Infobip delivered late or retried; nothing is lost. Repeated, it means the tunnel or the machine was unreachable |
+| `webhook …: … s after Infobip had it` | Infobip delivered late or retried; nothing is lost. A minute or more means Infobip's first try failed and it retried (after about 1, then 3, then 8 minutes): the tunnel or the machine was unreachable. Repeated, check the tunnel |
 | `sheet: couldn't read it (APIError 429)` or `couldn't write it (… 429)` | Google's limit of 60 sheet reads a minute; it recovers by itself within a minute |
 | `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to Vero |
 | A trader's offer went to Escalations | The Escalations row's reason and suggested next step say why |
