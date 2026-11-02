@@ -17,6 +17,7 @@ message text (Hard rule 5).
 from __future__ import annotations
 
 import argparse
+import io
 import sqlite3
 import sys
 import threading
@@ -35,12 +36,22 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-class _Both:
+class _Both(io.TextIOBase):
     """What is printed goes to the terminal and to the log file (2 Nov: with the file alone, a running agent looked
-    like one that hadn't started). Without a terminal (a scheduled task), the file alone."""
+    like one that hadn't started). Without a terminal (a scheduled task), the file alone. A full text stream, as
+    uvicorn's logging asks it whether it is a terminal; it says no, so no colour codes reach the file."""
+
+    encoding = "utf-8"
 
     def __init__(self, *streams) -> None:
+        super().__init__()
         self.streams = [s for s in streams if s is not None]
+
+    def writable(self) -> bool:
+        return True
+
+    def isatty(self) -> bool:
+        return False
 
     def write(self, text: str) -> int:
         for stream in self.streams:
