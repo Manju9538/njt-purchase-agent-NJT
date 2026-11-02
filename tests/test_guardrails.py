@@ -176,6 +176,63 @@ def test_a_trader_who_doesnt_come_down_hears_our_rate_again(tmp_path):
     assert "15.2k" in first and "15.2k" in again and "stays" in again, (first, again)
 
 
+def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
+    """DEC-086 (Vishal, 2 Nov): "what can you offer me" got "Our rate stays at…", which used one of the three
+    counters, so the step above target never went. A hold uses no step: the three counters are the three prices.
+    After our best, a trader still pushing goes to a person, whose note gives the real target and every price we
+    offered (it showed our first counter as "our target")."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = _counter(c, 1)
+    c.says("ask", 2, "what can you offer me", [], asks=("our_price",))
+    hold = _counter(c, 3)
+    c.says("r1", 4, "18k", [_revised(18000.0, "18k")])
+    up = _counter(c, 5)
+    c.says("r2", 6, "17.5k", [_revised(17500.0, "17.5k")])
+    best = _counter(c, 7)
+    assert ("15.2k" in first, "stays" in hold and "15.2k" in hold, "16k" in up, "16.8k" in best) == (True,) * 4, \
+        (first, hold, up, best)
+    c.says("r3", 8, "17k", [_revised(17000.0, "17k")])
+    c.step(9)
+    assert c.offer()["status"] == "escalated"
+    reason = c.offer()["record"]["reason"]
+    assert "Our target is 16k" in reason and "15.2k" in reason and "16.8k" in reason, reason
+
+
+def test_two_holds_in_a_row_go_to_a_person(tmp_path):
+    """DEC-086: holds don't use steps, so a trader who never comes down would hear our rate forever: two holds in a
+    row, and the next push goes to a person."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    _counter(c, 1)
+    for n in (2, 4):
+        c.says(f"same{n}", n, "19k only", [_revised(19000.0, "19k")])
+        assert "stays" in _counter(c, n + 1)
+    c.says("again", 6, "19k final", [_revised(19000.0, "19k")])
+    c.step(7)
+    assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "needs_negotiation"
+
+
+def test_a_counter_quotes_the_price_it_answers_or_the_question_about_ours(tmp_path):
+    """DEC-086 (Vishal, 2 Nov): the counter quoted the trader's answers ("Grade A / 14inch / no / per piece / cash /
+    10"), not the offer with their price: it quoted where the price or the GST terms last changed. It quotes where
+    the price was stated (the offer, or a new price); a counter answering their question about ours ("what can you
+    offer me") quotes that question."""
+    c = Chat(tmp_path)
+    unknown = {**item()["extracted"], "gst_terms": "unknown"}
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k", [item(outcome="incomplete", missing="gst_terms",
+                                                                  gst_terms="unknown", extracted=unknown)])
+    c.step(1)
+    c.sent(1)
+    c.says("gst", 2, "cash", [item("details_answer")])  # complete now, above the band: the GST terms came here
+    row = [r for r in c.step(3) if r["action"] == "counter_at_target"][-1]
+    assert row["reply_to"] == "offer", row["reply_to"]
+    c.talk._sent(row, row["text"], "wamid.first", c.start + timedelta(minutes=4))
+    c.says("ask", 5, "what can you offer me", [], asks=("our_price",))
+    row = [r for r in c.step(6) if r["action"] == "counter_at_target"][-1]
+    assert "stays" in row["text"] and row["reply_to"] == "ask", (row["text"], row["reply_to"])
+
+
 def test_a_stock_list_item_never_takes_a_revision(tmp_path):
     """DEC-026: a trader's text after a stock list starts its own offer, so the list's item keeps its lot status and
     no price can go out for it (a revision linked to it would have lost that)."""
@@ -395,7 +452,7 @@ def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = c.offer()
-    c.talk._save(first, counters=counters, last_counter=16000.0, last_terms="cash", waiting="counter",
+    c.talk._save(first, counters=counters, last_counter=16000.0, last_terms="cash", waiting="counter", step=counters - 1,
                  since=(c.start + timedelta(minutes=1)).isoformat())
     revised = [item("price_revision", their_price_inr=18500.0, gst_terms="incl_gst", ratio=1.04 * 1.09,
                     extracted={"price_text": "18.5k", "gst_terms": "incl_gst", "price_kind": "per_unit"})]
@@ -1057,7 +1114,7 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
     c.says("a", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     c.says("b", 1, "HP 840 G5 i5 8th 8/256 10 pcs 17k cash", [item(**HP)])
     for o in c.store.offers(c.chat, ("open",)):
-        c.talk._save(o, counters=3, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
+        c.talk._save(o, counters=3, step=2, last_counter=o["record"]["target_inr"], last_terms="cash", waiting="counter",
                      since=(c.start + timedelta(minutes=2)).isoformat())
     m = Message(message_id="ask", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader", sender_role="trader",
                 direction="inbound", sent_at=c.start + timedelta(minutes=5), text="best you can do on this?", msg_type="text",
