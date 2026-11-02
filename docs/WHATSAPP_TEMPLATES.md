@@ -1,6 +1,6 @@
 # WhatsApp message templates (ready for NJT to approve, 24 Oct)
 
-Business-initiated messages need Meta-approved templates. That covers pushes, follow-ups, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are created on the pilot number in NJT's Infobip account and approved by Meta, so the wording needs NJT's OK first (questions.md S7).
+Business-initiated messages need Meta-approved templates. That covers pushes, follow-ups, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are created on the pilot number in NJT's Infobip account and approved by Meta, so the wording needs NJT's OK first.
 
 Rewritten 24 Oct in the same short, plain tone as the agent's replies (DEC-056): the way NJT's buyers write on WhatsApp.
 

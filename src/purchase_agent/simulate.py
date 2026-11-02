@@ -332,7 +332,7 @@ def documents_scenario(store, send_file, run) -> None:
                                                          and own[profile].get("tab") == "Escalations",
         "Excel list: rows read, with their row numbers": bool(sheet_items) and all(r.get("row") for r in sheet_items),
         "no counter for a list (DEC-026)": not any(d["action"] == "counter_at_target" for d in drafts),
-        "a list's replies are suggestions; only its holding reply goes (Vishal, 24 Oct)":
+        "a list's replies are suggestions; only its holding reply goes":
             all(d["action"] == "list_hold" for d in sent)
             and all(d["mode"] == "suggest" for d in drafts if d["action"] != "list_hold"),
     }

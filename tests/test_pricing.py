@@ -223,7 +223,7 @@ def test_offer_rules(engine, fields, status, ram, storage, note):
     ("Lenovo", "M720q", None), ("Lenovo", "ThinkCentre M920", None), ("Dell", None, None), (None, "5420", None),
 ])
 def test_laptop_lines_are_laptops(brand, model, device):
-    """DEC-080 (Vishal, 28 Oct): NJT's buyers never ask a trader "laptop or desktop?" (none in their chats, after
+    """DEC-080 (28 Oct): NJT's buyers never ask a trader "laptop or desktop?" (none in their chats, after
     15,956 offers that don't say): they know a Latitude, EliteBook or ThinkPad is a laptop, written with its line or
     as traders write it without ("dell 5420", "840 G7", "T480"). Desktop lines, and numbers Dell also gives desktops,
     stay a question: a desktop priced as a laptop would be priced wrong."""
@@ -270,7 +270,7 @@ def test_13th_gen_untyped_ram_needs_ddr5(engine):
 
 
 def test_a_list_row_assumes_what_it_leaves_out(engine):
-    """Vishal, 19 Oct (N8 open with NJT): a stock list's row that doesn't state graphics, touch, working or screen
+    """19 Oct (TBC with NJT): a stock list's row that doesn't state graphics, touch, working or screen
     is priced assuming none, no touch, working and no screen adjustment, flagged, for the buyer only: both grade
     targets shown, nothing compared, none of those asked. The same text offer is still asked (DEC-032)."""
     from datetime import datetime, timezone

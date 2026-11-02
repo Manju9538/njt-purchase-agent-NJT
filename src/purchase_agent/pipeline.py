@@ -357,7 +357,7 @@ class Pipeline:
         grades: dict = {}
         reference = False
         if listed and (fill := self._list_assumptions(q)):
-            # A stock list's row: what the list leaves out is assumed, never asked (Vishal, 19 Oct; N8 with NJT).
+            # A stock list's row: what the list leaves out is assumed, never asked (TBC with NJT).
             # The targets that gives are for the buyer only: never compared with the trader's price, never sent.
             missing = [f for f in missing if f not in ASSUMABLE]
             if priced.status == "incomplete":
@@ -465,7 +465,7 @@ def main() -> None:
     ap.add_argument("--show", type=int, default=10, help="records to print (default 10; the CSV has all)")
     ap.add_argument("--to-sheet", action="store_true", help="also write the tabs to outputs.google_sheet_id")
     ap.add_argument("--read-files", action="store_true",
-                    help="read PDF/Excel lists found next to the exports (sends them to OpenAI; NJT's files need Vishal's OK)")
+                    help="read PDF/Excel lists found next to the exports (sends them to OpenAI; only with NJT's OK)")
     args = ap.parse_args()
 
     settings = get_settings()

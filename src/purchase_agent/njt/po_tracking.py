@@ -3,7 +3,7 @@ Added and the goods within goods_days. It is NJT's purchase lead's measure (8 Oc
 
     uv run python -m purchase_agent.njt.po_tracking      # counts by status (never the rows: Hard rule 5)
 
-Read from To Purchase only (questions.md D6), across every saved version of the tab (njt/sources.py keeps each one):
+Read from To Purchase only (TBC with NJT), across every saved version of the tab (njt/sources.py keeps each one):
 - a row is followed by what it asks for (Date Added, item group, brand, model, processor, source, customer), not its
   row number, which shifts as rows are added or deleted;
 - a PO counts as raised once Po or Po Date is filled. Its date is Po Date; without one, the first saved version

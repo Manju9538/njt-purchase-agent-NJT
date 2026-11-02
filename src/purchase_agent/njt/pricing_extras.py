@@ -5,7 +5,7 @@ logic from their ERP. Each kind has its own switch under pricing.extras:
   Chromebook  base CP × Chromebook_Factor, likewise
 
 NJT's message (13 Oct) puts the factor on the calculated CP; the 13 Oct template puts it on SP. We
-follow the message (Vishal, 13 Oct), at the base CP before the series, screen, touch and GPU
+follow the message, at the base CP before the series, screen, touch and GPU
 additions. The factors are the template's own named ranges, read at load time. Apple-silicon Macs
 have no processor row and go to Ask NJT. With a switch off, that kind goes to Ask NJT. Removing this
 module means replacing the adjust() call in pricing.py.
@@ -31,7 +31,7 @@ def adjust(kind: str | None, cpu_vendor: str | None, variables: dict[str, float]
         if not cfg.mac:
             return Extras(reason="Mac pricing is switched off (pricing.extras.mac)")
         if cpu_vendor == "apple":
-            return Extras(reason="Apple-silicon Mac: the template has no processor row (questions.md P19)")
+            return Extras(reason="Apple-silicon Mac: the template has no processor row")
         return Extras("mac", variables["Mac_Factor"], ("mac_cp_factor", "interim_rule"))
     if kind == "chromebook":
         if not cfg.chromebook:

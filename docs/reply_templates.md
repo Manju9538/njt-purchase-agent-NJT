@@ -1,8 +1,8 @@
 # Reply templates
 
-What the agent says to traders inside the 24-hour window. Every message is one of these fixed texts, filled from structured fields in `njt/replies.py`, except replies to plain questions, which the LLM drafts within strict limits (below; DEC-046). The LLM never writes a price. Every message passes `njt/guardrails.py` before it goes (spec §10, Hard rules 1 and 3). Pushes and follow-ups outside the window are WhatsApp templates: see `WHATSAPP_TEMPLATES.md`.
+What the agent says to traders inside the 24-hour window. Every message is one of these fixed texts, filled from structured fields in `njt/replies.py`, except replies to plain questions, which the LLM drafts within strict limits (below; DEC-046). The LLM never writes a price. Every message passes `njt/guardrails.py` before it goes. Pushes and follow-ups outside the window are WhatsApp templates: see `WHATSAPP_TEMPLATES.md`.
 
-Rewritten 23 Oct after Vishal's review (DEC-056). NJT's review of the Hinglish wording isn't needed for now (Vishal, 23 Oct). Examples below are invented.
+Examples below are invented.
 
 ## How it reads
 
@@ -45,7 +45,7 @@ Earlier (until 1 Nov): one per message; only screen size and touch share one (DE
 | screen and touch | Screen size? And touch or non-touch? | Screen size kya hai? Touch hai ya non-touch? |
 | graphics | Any graphics card? If yes, how many GB? | Graphics card hai? Hai to kitne GB? |
 | per piece or lot | Is that rate per piece or for the whole lot? | Ye rate per piece hai ya poore lot ka? |
-| GST | GST included, GST extra, or cash? (Vishal, 28 Oct: "+ GST, incl. GST or cash" read as two names for one thing) | GST include hai, GST extra hai, ya cash? |
+| GST | GST included, GST extra, or cash? | GST include hai, GST extra hai, ya cash? |
 
 Several items lacking the same detail share one question:
 
@@ -57,15 +57,15 @@ Several items lacking the same detail share one question:
 
 Every question quotes the trader's offer, not their last answer (DEC-065).
 
-**Which offer** (DEC-071, Vero's draft wording): a new price that names no item ("14k"), with no open offer in the chat, when the trader's latest offer ended more than `decide.reopen_within_hours` (24) ago: "Is this for the Dell Latitude 5480 i5 7th 8/256 you sent earlier, or a new offer?" (Hinglish: "Ye pehle wale Dell Latitude 5480 i5 7th 8/256 ke liye hai, ya naya offer hai?"). It quotes their message and never repeats the price. "The earlier one", however it is said (the model reads it, DEC-076): the price goes to that offer, which opens again. Anything else: a new offer, asked for its details. No answer: closed in the Offers Log, no person needed. Ended within 24 hours: no question, the offer just opens again with the new price.
+**Which offer** (DEC-071; NJT may change the wording): a new price that names no item ("14k"), with no open offer in the chat, when the trader's latest offer ended more than `decide.reopen_within_hours` (24) ago: "Is this for the Dell Latitude 5480 i5 7th 8/256 you sent earlier, or a new offer?" (Hinglish: "Ye pehle wale Dell Latitude 5480 i5 7th 8/256 ke liye hai, ya naya offer hai?"). It quotes their message and never repeats the price. "The earlier one", however it is said (the model reads it, DEC-076): the price goes to that offer, which opens again. Anything else: a new offer, asked for its details. No answer: closed in the Offers Log, no person needed. Ended within 24 hours: no question, the offer just opens again with the new price.
 
-**Which of the open offers** (DEC-073, Vero's draft wording): a new price or answer that could be for more than one open offer, after the agent told them apart by model, brand and its own latest message: "Is this for the Lenovo T480 i5 8th 8/256 14" or the Dell Latitude 5480 i5 7th 8/256 14"?" (Hinglish: "Ye Lenovo T480 … ya Dell Latitude 5480 … ke liye hai?"). It quotes their message, never the price. The model reads which offer the answer means (DEC-076: "lenovo wala", "pehla", "T480"); "new" keeps it a new offer; an answer that names neither goes to a person.
+**Which of the open offers** (DEC-073; NJT may change the wording): a new price or answer that could be for more than one open offer, after the agent told them apart by model, brand and its own latest message: "Is this for the Lenovo T480 i5 8th 8/256 14" or the Dell Latitude 5480 i5 7th 8/256 14"?" (Hinglish: "Ye Lenovo T480 … ya Dell Latitude 5480 … ke liye hai?"). It quotes their message, never the price. The model reads which offer the answer means (DEC-076: "lenovo wala", "pehla", "T480"); "new" keeps it a new offer; an answer that names neither goes to a person.
 
 **Quantity** (`decide.ask_quantity`, DEC-056): "How many pcs?" / "How many pieces do you have?" (Hinglish: "Kitne pcs hain?"), after the missing details and before a counter, for an offer that doesn't state one. Any reply settles it, as a Grade A check's does, so it never holds the offer back. A stated quantity also lets a counter pass the `auto_counter` gates.
 
 ## Grade A checks (`grade_a_check`, DEC-027; autonomy: as ask_missing, so auto)
 
-Asked of Grade A offers right after the grade is known, one per message, each quoting where the trader said Grade A (DEC-064, DEC-065, DEC-069: grouped, one reply let a trader skip some). Any reply settles the check it answers. A Winning offer stays Winning while they are asked; the answers are added to it. Vero's draft wording; NJT may replace it.
+Asked of Grade A offers right after the grade is known, one per message, each quoting where the trader said Grade A (DEC-064, DEC-065, DEC-069: grouped, one reply let a trader skip some). Any reply settles the check it answers. A Winning offer stays Winning while they are asked; the answers are added to it. NJT may change the wording.
 
 | Check | English | Hinglish |
 |---|---|---|
@@ -132,10 +132,10 @@ Nothing in them commits NJT. Only the recap carries a price: the trader's own, o
 |---|---|---|---|
 | a question only a person can answer | Sure sir, will check and get back to you. / Let me check with the team and get back to you, sir. | Ji, check karke batate hain. / Ji, team se check karke batate hain. | `escalation_hold`: auto |
 | an offer or photo goes to a person (Ask NJT, Grade B, a large lot, a newer processor, a link that can't be told…) | Noted sir, will check and get back to you. | Note kar liya ji, check karke batate hain. | `offer_hold`: auto |
-| a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | `list_hold`: auto. The one list reply that goes on its own (Vishal, 24 Oct): no price, no commitment |
+| a stock list arrives | Got the list, thanks sir. Will check and get back to you. | List mil gayi ji, check karke batate hain. | `list_hold`: auto. The one list reply that goes on its own: no price, no commitment |
 | the trader accepts our counter: the recap at our counter's price (DEC-078) | Thanks sir. We have your offer as: HP 840 G6 i5 8th 8/256 14" Grade A, non-touch, no graphics card, all working, 10 pcs, at 18.5k/pc incl. GST, subject to confirmation. Will get back to you shortly. Several offers: one line each, then "All subject to confirmation." | Thanks ji. Aapka offer humare paas aise hai: …, subject to confirmation. Thodi der mein batate hain. | `accepted_reply`: auto |
 | the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks; the recap at their price (DEC-078). Only what the agent knows is stated; a lot's line has no price. It doesn't wait for a buyer's approval of another offer's counter (DEC-081) | as above | as above | `winning_reply`: auto |
-| an offer not in NJT's To Purchase (DEC-075; NJT said silent on 8 Oct, D4: to reconfirm), once, quoting it | Thanks sir, we don't need this right now. Will message you when we do. With other items NJT needs: "we don't need the <item> right now" | Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge. | `not_needed`: auto |
+| an offer not in NJT's To Purchase (DEC-075), once, quoting it | Thanks sir, we don't need this right now. Will message you when we do. With other items NJT needs: "we don't need the <item> right now" | Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge. | `not_needed`: auto |
 | the trader declines: ends the deal ("nahi dena", "sold out"; DEC-071), not turning down our price | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
 | (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
 | a greeting on its own ("hi sir", "good morning"; DEC-065) | Hello sir, please share your stock and rates. | Namaste ji, apna stock aur rate bhej dijiye. | `acknowledge`: auto. Thanks and ok get nothing |

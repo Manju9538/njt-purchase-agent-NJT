@@ -65,7 +65,7 @@ class Alerts:
         self._summary(now, sheet_switch)
 
     def _approvals(self, now: datetime, sheet_switch: bool) -> None:
-        """DEC-068 (Vishal, 26 Oct): a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
+        """DEC-068: a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
         run it appears, not in the next digest; with the digest's template, counts only."""
         if not self.a.get("approvals_at_once", True):
             return

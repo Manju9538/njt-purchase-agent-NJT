@@ -370,8 +370,8 @@ class RoceVocabulary:
         self._idx = {(device, kind): _Index(rows, self._KEYS[kind]) for (device, kind), rows in tables.items()}
 
     def processor(self, device: Device, tier: str | None, gen: int | None, cfg: PricingConfig) -> Pick:
-        if tier == "pentium":  # "Pentium/C2D-" or "Intel Pentium": open (questions.md P16)
-            return Pick(reason="a bare Pentium could be either template row (questions.md P16)")
+        if tier == "pentium":  # "Pentium/C2D-" or "Intel Pentium": open with NJT
+            return Pick(reason="a bare Pentium could be either template row")
         return _processor_pick(self._idx[device, "processor"], tier, gen, cfg)
 
     @staticmethod
@@ -455,7 +455,7 @@ class Vocabulary:
         if not brand:
             return Pick(missing="brand")
         for label in self._brands:
-            # "Any" is a vendor-form option, not a brand; mapping offers to it is open (questions.md P10).
+            # "Any" is a vendor-form option, not a brand; mapping offers to it is open with NJT.
             if clean(label) == clean(brand) and clean(label) != "any":
                 return Pick(label=label)
         return Pick(reason=f"brand {brand!r} not in sheet")
@@ -494,11 +494,11 @@ class Vocabulary:
             return [first(((g, forced),), what, flags) or Pick(reason=f"no sheet entry for {what}", flags=flags)]
 
         what = f"{g:g} GB RAM"
-        if gen == 0:  # no generation (Ryzen, Core M…): the sheet doesn't check; PRICING_NOTES §5 default
+        if gen == 0:  # no generation (Ryzen, Core M…): the sheet doesn't check; the default
             flags = ("ram_type_untyped_entry",)
             return [first(((g, None),), what, flags) or Pick(reason=f"no sheet entry for {what}", flags=flags)]
 
-        # Below 8th gen: DDR3 and DDR4 both valid, priced differently (questions.md P5).
+        # Below 8th gen: DDR3 and DDR4 both valid, priced differently (TBC with NJT).
         policy = cfg.below_8th_untyped_ram
         if policy == "always_ask":
             return [Pick(missing="ram_type")]
@@ -526,7 +526,7 @@ class Vocabulary:
         elif storage_type == "hdd":
             keys = (plain,)
         elif ssd in idx.label and plain in idx.label:
-            # Two entries for one size (512 and 1 TB today), type not stated (questions.md P7).
+            # Two entries for one size (512 and 1 TB today), type not stated (TBC with NJT).
             keys = (ssd,) if cfg.storage_512_label == "ssd_when_ssd_or_unknown" else (plain,)
             flags = ("storage_label_ambiguous",)
         else:

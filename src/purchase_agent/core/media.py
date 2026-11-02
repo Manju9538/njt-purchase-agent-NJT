@@ -1,8 +1,8 @@
 """Store inbound files on receipt (spec §11): providers keep them only for days, so the sheet links our copy.
 
 Always to local disk first (media.local_dir): the agent reads stock lists from there (B4). With media.store
-gdrive, the jobs then copy each file to a Google Drive folder and the sheet links that copy (S9, Vishal,
-19 Oct): core/google_files.py's DriveFolder.
+gdrive, the jobs then copy each file to a Google Drive folder and the sheet links that copy:
+core/google_files.py's DriveFolder.
 """
 
 from __future__ import annotations

@@ -9,13 +9,21 @@ from types import SimpleNamespace
 import pytest
 
 from purchase_agent import jobs, pipeline
-from purchase_agent.config import get_settings
 from purchase_agent.core.channel import fake_infobip
 from purchase_agent.core.channel.infobip import Infobip
 from purchase_agent.core.store import Store
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import DocumentExtraction, DocumentItem, ExtractedItem, MessageExtraction
+
+from purchase_agent.config import get_settings as _config_settings
+
+
+def get_settings():
+    """The config's settings with an invented test number in the allowlist, so the tests need no real number."""
+    s = _config_settings()
+    return s.model_copy(update={"channel": {**s.channel, "allowed_test_recipients": ["+919811111111"]}})
+
 
 SYNTHETIC = Path(__file__).parents[1] / "eval" / "synthetic"  # invented chats and demand rows, committed
 CHATS = SYNTHETIC / "chats"
@@ -257,7 +265,7 @@ def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path)
 
 
 def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monkeypatch, tmp_path):
-    """DEC-070 (Vishal, 26 Oct): the sheet is read while the trader's message is read, not before it. The kill switch
+    """DEC-070 (26 Oct): the sheet is read while the trader's message is read, not before it. The kill switch
     and the Traders tab still come before anything is sent; a sheet read that failed sends nothing, and the message
     is recorded all the same."""
     from datetime import timedelta
@@ -306,7 +314,7 @@ def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monke
 
 
 def test_no_reply_while_the_traders_next_message_is_being_read(monkeypatch, tmp_path):
-    """DEC-072 (Vishal, 26 Oct): "14k per piece", then "with gst" 4 s later, which came in while the first was read.
+    """DEC-072 (26 Oct): "14k per piece", then "with gst" 4 s later, which came in while the first was read.
     The agent drafted a counter for the first and cancelled it once it read the second. A chat whose newer message
     came in during the pass gets nothing until it is read: the next pass reads it, then answers."""
     from datetime import timedelta

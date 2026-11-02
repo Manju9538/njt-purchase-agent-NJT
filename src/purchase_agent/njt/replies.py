@@ -70,7 +70,7 @@ QUESTIONS = {
     "screen_in+touch": {"en": ["Screen size? And touch or non-touch?"], "hi": ["Screen size kya hai? Touch hai ya non-touch?"]},
     "gpu_gb": {"en": ["Any graphics card? If yes, how many GB?"], "hi": ["Graphics card hai? Hai to kitne GB?"]},
     "price_kind": {"en": ["Is that rate per piece or for the whole lot?"], "hi": ["Ye rate per piece hai ya poore lot ka?"]},
-    "gst_terms": {"en": ["GST included, GST extra, or cash?"],  # Vishal, 28 Oct: plainer than "+ GST, incl. GST or cash"
+    "gst_terms": {"en": ["GST included, GST extra, or cash?"],  # plainer than "+ GST, incl. GST or cash"
                   "hi": ["GST include hai, GST extra hai, ya cash?"]},
     "qty": {"en": ["How many pcs?", "How many pieces do you have?"], "hi": ["Kitne pcs hain?"]},  # never blocks the offer
 }

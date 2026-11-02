@@ -9,11 +9,7 @@ gold/
 __pycache__/
 *.pyc
 .pytest_cache/
-# personal Claude Code settings
-.claude/settings.local.json
 # IDE
 .idea/
 #TODO:commit relevant docs
 .docs/
-# meeting transcripts: NJT's words, never committed (Hard rule 5)
-docs/Transcripts/

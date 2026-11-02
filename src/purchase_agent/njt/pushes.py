@@ -1,7 +1,7 @@
 """Requirement pushes and one follow-up (spec §12; milestone B3).
 
     uv run python -m purchase_agent.njt.pushes --dry-run    # what would go, and to whom
-    uv run python -m purchase_agent.njt.pushes --send       # Vishal or NJT only: never on a timer (spec §12)
+    uv run python -m purchase_agent.njt.pushes --send       # NJT only: never on a timer
 
 What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop rows only with
 demand.desktops_enabled; only pushes.brands when set), one line each ("Dell/HP/Lenovo i5 8th/10th, i7 8th,
@@ -338,7 +338,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Push NJT's open requirements to opted-in traders (spec §12).")
     how = ap.add_mutually_exclusive_group(required=True)
     how.add_argument("--dry-run", action="store_true", help="print what would go, to whom; send nothing")
-    how.add_argument("--send", action="store_true", help="send (needs pushes.enabled; Vishal or NJT only)")
+    how.add_argument("--send", action="store_true", help="send (needs pushes.enabled; NJT only)")
     ap.add_argument("--demand", type=Path, help="requirements from this file instead of NJT's live To Purchase (testing)")
     args = ap.parse_args()
     s = get_settings()

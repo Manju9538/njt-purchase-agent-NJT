@@ -1,13 +1,13 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT will run the agent on NJT's own machine. Written 27 Oct 2026 for the code as committed that day (`pipeline_version` 0.25.0). The agent runs on Windows today; Linux and macOS notes are given where the steps differ.
+For whoever at NJT will run the agent on NJT's own machine. Updated 2 Nov 2026 for the code as committed that day (`pipeline_version` 0.35.0). The agent runs on Windows today; Linux and macOS notes are given where the steps differ.
 
 ## 1. What runs where
 
 - **One process on one machine.** `uv run python -m purchase_agent.serve` runs two things together:
   - the webhook, which receives WhatsApp messages and delivery reports from Infobip;
   - the jobs, which read each message, price it, reply, and write the Google Sheet.
-- **A tunnel** (Cloudflare Tunnel) gives Infobip a public HTTPS address for the machine's port 8000. Nothing else on the machine is exposed. Cloudflare's network handles the HTTPS, so webhook contents pass through Cloudflare in the clear (S20; DEC-087).
+- **A tunnel** (Cloudflare Tunnel) gives Infobip a public HTTPS address for the machine's port 8000. Nothing else on the machine is exposed. Cloudflare's network handles the HTTPS, so webhook contents pass through Cloudflare in the clear.
 - **Outside services:**
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the folder for photos and PDFs;
@@ -35,7 +35,7 @@ Share these with the service account's email (it ends in `iam.gserviceaccount.co
 | The master quotation sheet, the ROCE quotation template, and the To Purchase sheet | Viewer |
 | The shared-drive folder for photos and PDFs | Content manager |
 
-During the pilot, Vero's service account has this access. When NJT takes over, NJT's own service account needs the same, and the old one can be removed.
+The service account used during the pilot has this access. NJT's own service account needs the same, and the pilot's one can then be removed.
 
 ## 3. Install
 
@@ -43,12 +43,12 @@ During the pilot, Vero's service account has this access. When NJT takes over, N
 2. **uv**, which installs the right packages:
    - Windows PowerShell: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` (or `winget install --id=astral-sh.uv -e`);
    - macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`.
-3. **The code.** Vero hands over a copy of the repository. Unzip it into a folder, for example `C:\njt-purchase-agent`, and open a terminal there.
+3. **The code.** Clone the repository into a folder, for example `C:\njt-purchase-agent`, and open a terminal there.
 4. Run `uv sync`. This installs exactly the package versions in `uv.lock`.
 5. **The secrets.** Copy `.env.example` to `.env` and fill in the five values from section 2. Set `AGENT_SENDING_ENABLED=true` only when the agent should send.
 6. **Check the install:** `uv run pytest`. Every test should pass. The pricing tests read NJT's pricing files from `data/raw/pricing/` and are skipped if those files are absent.
 
-`data/` (messages, records, cached files) and `.env` never leave this machine and are never copied into the code. Vero hands them over separately only if NJT wants the pilot's history.
+`data/` (messages, records, cached files) and `.env` never leave this machine and are never copied into the code. The pilot's history is handed over separately, if NJT wants it.
 
 ## 4. Settings (`config/njt.yaml`)
 
@@ -69,14 +69,14 @@ The settings file holds every rule and switch. These are the ones to set or chec
 | `alerts.enabled`, `alerts.recipients` | WhatsApp alerts to buyers | off until the alert templates are approved and the handler is confirmed |
 | `pushes.enabled` | requirement pushes and follow-ups | off until the templates are approved |
 
-Each setting's comment in the file says what it does and which decision set it (DEC-numbers refer to `docs/DECISIONS.md`).
+Each setting's comment in the file says what it does.
 
 ## 5. First start
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
 2. **Start the agent:** `uv run python -m purchase_agent.serve --log data/logs/serve.log`, from the code folder (the log's path is relative to it). The terminal and the log both show `logging to <full path>`, `serving: provider infobip …`, then `warmed up in … s`, and a line every few seconds. Run only one copy: a second one can't take the port and stops at once. To follow the log from another window: `Get-Content data\logs\serve.log -Wait -Tail 20` (PowerShell).
 3. **The tunnel.** In the Cloudflare dashboard, open Networking > Tunnels and create a tunnel (type Cloudflared). Choose Windows, copy the install command the dashboard shows, and run it in a terminal opened as administrator: it installs `cloudflared` as a Windows service, which starts with the machine. Then publish an application on the tunnel: a hostname such as `agent` on your domain, service type HTTP, URL `127.0.0.1:8000`. The public address is `https://agent.<your domain>`; the dashboard shows the tunnel as Healthy when it is connected.
-   - *Without a permanent tunnel (testing):* install `cloudflared` (`winget install --id Cloudflare.cloudflared`) and start the agent with `--quick-tunnel`: `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`. It starts a quick tunnel, points Infobip's webhooks at its temporary `https://….trycloudflare.com` address (so step 4 isn't needed), and stops it with the agent. The address changes on every start, so it is for testing only (Cloudflare: "Quick Tunnels are for testing and development") (DEC-088).
+   - *Without a permanent tunnel (testing):* install `cloudflared` (`winget install --id Cloudflare.cloudflared`) and start the agent with `--quick-tunnel`: `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`. It starts a quick tunnel, points Infobip's webhooks at its temporary `https://….trycloudflare.com` address (so step 4 isn't needed), and stops it with the agent. The address changes on every start, so it is for testing only (Cloudflare: "Quick Tunnels are for testing and development").
 4. **Infobip's webhooks** (with a permanent tunnel; `--quick-tunnel` does this itself): `uv run python -m purchase_agent.webhook.subscriptions set --url https://agent.<your domain> --kinds inbound,echo,delivery,seen`, then check them with `uv run python -m purchase_agent.webhook.subscriptions list`. Only the agent's own subscriptions (ids starting `purchase-agent`) are created or changed. Nothing else on the Infobip account is touched.
 5. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
@@ -128,20 +128,12 @@ The database keeps every message, offer and draft across updates.
 | `webhook …: refused, wrong or missing password` | `WEBHOOK_SECRET` changed: run `subscriptions set --url …` again |
 | `webhook …: … s after Infobip had it` | Infobip delivered late or retried; nothing is lost. A minute or more means Infobip's first try failed and it retried (after about 1, then 3, then 8 minutes): the tunnel or the machine was unreachable. Repeated, check the tunnel |
 | `sheet: couldn't read it (APIError 429)` or `couldn't write it (… 429)` | Google's limit of 60 sheet reads a minute; it recovers by itself within a minute |
-| `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to Vero |
+| `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to the agent's maintainers |
 | A trader's offer went to Escalations | The Escalations row's reason and suggested next step say why |
 
-## 10. Handover: who owns what
+## 10. More
 
-| Who | Owns |
-|---|---|
-| NJT's owner of the agent | the switches: `live_sending`, `rules_confirmed`, the agent sheet's id, the kill switch; the accounts and keys in section 2 |
-| NJT's buyers | the Traders tab (who is opted in, piloted, enabled, a lot seller); approvals; Escalations and Trader Questions; Winning offers marked bought or dropped |
-| Vero, during the pilot | fixes and updates, and the pilot report |
-
-To understand or change how the agent behaves, read these:
-- `docs/BUILD_SPEC.md`: what it does and why;
-- `docs/DECISIONS.md`: every rule NJT and Vero agreed;
+- `docs/HANDOVER.md`: how the agent works, the sheet, the settings and the code;
 - `docs/reply_templates.md`: every message it may send;
-- `docs/questions.md`: what is still open;
-- `docs/STATUS.md`: where things stand.
+- `docs/pricing_logic.md`: how target prices are worked out;
+- `docs/WHATSAPP_TEMPLATES.md`: the templates Meta must approve.

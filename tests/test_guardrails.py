@@ -6,10 +6,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from purchase_agent.config import get_settings
 from purchase_agent.njt import replies
 from purchase_agent.njt.conversation import EVERY_SEND
 from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, prices, problems
+
+from purchase_agent.config import get_settings as _config_settings
+
+
+def get_settings():
+    """The config's settings with an invented test number in the allowlist, so the tests need no real number."""
+    s = _config_settings()
+    return s.model_copy(update={"channel": {**s.channel, "allowed_test_recipients": ["+919811111111"]}})
+
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
 TRADER = "+919811111111"  # invented
@@ -148,7 +156,7 @@ def _revised(price, text):
 
 
 def test_counters_climb_below_target_to_target_to_above_as_the_trader_comes_down(tmp_path):
-    """DEC-083 (Vishal, 28 Oct: "as NJT said, 1st below target, then target and then above target"): the first
+    """DEC-083 (28 Oct): the first
     counter is below target, the second at target, the third above it at the walk-away, each one only after the
     trader came down; still above the walk-away after the third, a person. Target 16k: 15.2k, 16k, 16.8k."""
     c = Chat(tmp_path)
@@ -177,7 +185,7 @@ def test_a_trader_who_doesnt_come_down_hears_our_rate_again(tmp_path):
 
 
 def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
-    """DEC-086 (Vishal, 2 Nov): "what can you offer me" got "Our rate stays at…", which used one of the three
+    """DEC-086 (2 Nov): "what can you offer me" got "Our rate stays at…", which used one of the three
     counters, so the step above target never went. A hold uses no step: the three counters are the three prices.
     After our best, a trader still pushing goes to a person, whose note gives the real target and every price we
     offered (it showed our first counter as "our target")."""
@@ -214,7 +222,7 @@ def test_two_holds_in_a_row_go_to_a_person(tmp_path):
 
 
 def test_a_counter_quotes_the_price_it_answers_or_the_question_about_ours(tmp_path):
-    """DEC-086 (Vishal, 2 Nov): the counter quoted the trader's answers ("Grade A / 14inch / no / per piece / cash /
+    """DEC-086 (2 Nov): the counter quoted the trader's answers ("Grade A / 14inch / no / per piece / cash /
     10"), not the offer with their price: it quoted where the price or the GST terms last changed. It quotes where
     the price was stated (the offer, or a new price); a counter answering their question about ours ("what can you
     offer me") quotes that question."""
@@ -322,7 +330,7 @@ def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, 
 
 @pytest.mark.parametrize("items, listed", [(15, False), (16, True)])
 def test_a_long_text_list_is_a_lot(monkeypatch, items, listed):
-    """DEC-061 (Vishal: "only more than 15"): a text message offering more than decide.text_list_over_items items
+    """DEC-061: a text message offering more than decide.text_list_over_items items
     is a stock list pasted as text, each item marked text_stock_list, handled as a list; 15 or fewer are offers."""
     from types import SimpleNamespace
 
@@ -445,7 +453,7 @@ def test_messages_quote_what_they_are_about(tmp_path):
     (1, ("our_price",), False),  # after one counter, no new price from them: our rate goes once more
 ])
 def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
-    """DEC-063, DEC-083 (Vishal, 28 Oct): at most three counters on the ladder. A trader who still pushes after that,
+    """DEC-063, DEC-083 (28 Oct): at most three counters on the ladder. A trader who still pushes after that,
     with a new price or a question about ours, goes to a person (Escalations) with the negotiation so far, and hears
     "will check and get back"; a price question during it is part of that hand-over, not a separate Needs Reply row.
     A question without a new price doesn't move our rate: it stays."""
@@ -476,7 +484,7 @@ def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     ("sure thank you", False), ("ok", False), ("hi, any requirement?", False),
 ])
 def test_a_greeting_gets_a_hello_and_thanks_gets_nothing(tmp_path, text, reply):
-    """DEC-065 (Vishal, 26 Oct): a greeting on its own gets a short hello asking for stock and rates; thanks, ok, or a
+    """DEC-065 (26 Oct): a greeting on its own gets a short hello asking for stock and rates; thanks, ok, or a
     greeting with something else in it gets no greeting back."""
     c = Chat(tmp_path)
     c.says("m", 0, text, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
@@ -526,7 +534,7 @@ def test_the_offer_says_who_has_it(tmp_path):
 
 
 def test_a_push_on_price_is_not_a_decline(tmp_path):
-    """DEC-071 (Vishal, 26 Oct, sixth live test): "itna kam toh nahi ho payega, thoda badhao" after our counter was read
+    """DEC-071 (26 Oct, sixth live test): "itna kam toh nahi ho payega, thoda badhao" after our counter was read
     as a decline that asks for our best price. The agent asked for their best rate, then closed the offer as lost and
     sent the closing reply. A decline that asks for a better price is a push on price: the offer stays open, the agent
     asks for their best price, and no closing reply goes."""
@@ -547,7 +555,7 @@ def test_a_push_on_price_is_not_a_decline(tmp_path):
 
 
 def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
-    """DEC-072 (Vishal, 26 Oct, eighth live test): "hum 15k with gst se niiche nhi jaa payenge" after our counter was
+    """DEC-072 (26 Oct, eighth live test): "hum 15k with gst se niiche nhi jaa payenge" after our counter was
     within the band, so the offer went to Winning, and the agent said nothing. An offer that reaches Winning on the
     trader's own price, revised or new, hears "Thanks sir, will get back to you shortly" once, quoting that message,
     never a price; one that accepted our counter hears it once too, not twice."""
@@ -582,7 +590,7 @@ def test_an_offer_that_wins_on_the_traders_price_hears_back(tmp_path):
 
 
 def test_an_offer_njt_doesnt_need_hears_so(tmp_path):
-    """DEC-074 (Vishal, 28 Oct): an offer not in NJT's To Purchase was closed in silence (spec §9 rule 6). It now
+    """DEC-074 (28 Oct): an offer not in NJT's To Purchase was closed in silence (spec §9 rule 6). It now
     hears "we don't need this right now", once, quoting it; with other items in the message that NJT does need, the
     reply names the ones it doesn't, and the others go on as usual."""
     texts = {*replies.NOT_NEEDED["en"], *replies.NOT_NEEDED["hi"]}
@@ -629,7 +637,7 @@ def asking(field, **over):
 
 
 def test_a_trader_who_sends_more_stock_instead_of_answering(tmp_path):
-    """DEC-078 (Vishal, 28 Oct, the first real-pattern scenario): the agent asked "Laptop or desktop?"; the trader sent
+    """DEC-078 (28 Oct, the first real-pattern scenario): the agent asked "Laptop or desktop?"; the trader sent
     the full list instead, then corrections; each message counted as an unclear answer, and three offers went to a
     person. A message that doesn't answer keeps the question open. When the trader is quiet, it is asked again for
     every item still missing that detail, the new ones too; the same item sent again is the same offer; and one
@@ -656,7 +664,7 @@ def test_a_trader_who_sends_more_stock_instead_of_answering(tmp_path):
 
 
 def test_prices_for_a_list_go_each_to_its_own_item(tmp_path):
-    """Run 14 (Vishal, 28 Oct): two HP 840 G7s told apart only by generation were one offer to the linker, which read
+    """Run 14 (28 Oct): two HP 840 G7s told apart only by generation were one offer to the linker, which read
     model numbers alone, and "26k" for the 12th-gen went to both, so the 10th-gen offer became a copy and its own
     "25.5k" started a new offer. A reply that names an item goes to that item only, told apart by processor,
     generation, RAM and storage where the model is the same; only a reply naming no item is every asked offer's."""
@@ -690,7 +698,7 @@ I7 = {"item": "Dell i7-11 16/512", "extracted": {"brand": "Dell", "model_raw": N
 
 
 def test_offers_told_apart_by_touch_take_their_own_answers(tmp_path):
-    """Run 16 (Vishal, 28 Oct): "both touch and non touch" made the Dell two offers, as it should; "14 inch, both"
+    """Run 16 (28 Oct): "both touch and non touch" made the Dell two offers, as it should; "14 inch, both"
     then came back as two items, touch and non-touch, but offers were told apart only by processor, generation, RAM
     and storage, so the agent asked "which offer?" and opened hidden threads that later answers stuck to. Offers are
     told apart by touch and screen size too (DEC-082)."""
@@ -717,7 +725,7 @@ def test_offers_told_apart_by_touch_take_their_own_answers(tmp_path):
 
 
 def test_an_offer_split_off_in_an_answer_keeps_the_offers_details(tmp_path):
-    """Run 17 (Vishal, 28 Oct): "14inch, both touch and non touch" split the Dell into a touch and a non-touch offer,
+    """Run 17 (28 Oct): "14inch, both touch and non touch" split the Dell into a touch and a non-touch offer,
     but the model gave the non-touch one only part of the offer, so the agent asked its brand and RAM again. An offer
     split off in the same answer as the offer it comes from keeps what the answer leaves out (DEC-083)."""
     c = Chat(tmp_path)
@@ -759,7 +767,7 @@ def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
 
 
 def test_a_reply_to_which_offer_opens_no_other_question(tmp_path):
-    """Run 16 (Vishal, 28 Oct): replies to "which offer is this for?" were read as answers with items again: they
+    """Run 16 (28 Oct): replies to "which offer is this for?" were read as answers with items again: they
     stuck to the hidden offer waiting on that question, opened another such question, and the next one offered the
     same Dell twice. An offer waiting on "which offer?" takes no answers, and a reply opens no second such question
     while one waits (DEC-082)."""
@@ -776,7 +784,7 @@ def test_a_reply_to_which_offer_opens_no_other_question(tmp_path):
 
 
 def test_which_offer_is_never_asked_between_offers_that_read_the_same(tmp_path):
-    """Run 16 (Vishal, 28 Oct): "Is this for the Dell i7 11th 16/512 14" touch Grade A or the Dell i7 11th 16/512 14"
+    """Run 16 (28 Oct): "Is this for the Dell i7 11th 16/512 14" touch Grade A or the Dell i7 11th 16/512 14"
     touch Grade A?" The trader can't answer that. When the offers a price could be for read the same, a person takes
     it, with a holding reply (DEC-082)."""
     c = Chat(tmp_path)
@@ -794,7 +802,7 @@ def test_which_offer_is_never_asked_between_offers_that_read_the_same(tmp_path):
 
 
 def test_a_holding_reply_covers_the_next_only_in_a_burst(tmp_path):
-    """Run 16 (Vishal, 28 Oct): the Acer went to a person with "Noted sir, will check and get back to you"; three
+    """Run 16 (28 Oct): the Acer went to a person with "Noted sir, will check and get back to you"; three
     minutes and several questions later the Lenovo went to a person too, and the trader heard nothing: the Acer's
     "Noted" covered it. A holding reply covers the next of its kind only when the agent sent nothing in between
     (five photos in a row still get one "Noted") (DEC-082)."""
@@ -816,7 +824,7 @@ def _asks_for(key, text):
 
 
 def test_every_missing_detail_goes_in_one_message(tmp_path):
-    """DEC-084 (Vishal, 1 Nov; NJT at the demo, 28 Oct: one question at a time is irritating, and every message
+    """DEC-084 (1 Nov; NJT at the demo, 28 Oct: one question at a time is irritating, and every message
     costs): the agent asks every missing detail in one numbered message, deal-breakers first."""
     c = Chat(tmp_path)
     c.says("offer", 0, "dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", condition=None, their_price_inr=None,
@@ -894,7 +902,7 @@ def test_a_question_left_unanswered_twice_goes_to_a_person(tmp_path):
 
 
 def test_the_recap_goes_while_a_counter_waits_for_a_buyer(tmp_path):
-    """Run 15 (Vishal, 28 Oct): three offers won while the Dell's counter waited for a buyer's approval, and their
+    """Run 15 (28 Oct): three offers won while the Dell's counter waited for a buyer's approval, and their
     recap waited too, until the counter was approved. The recap is the one message that doesn't wait for a buyer
     (DEC-081): it goes once its offers have won, whatever the buyer decides on another offer's counter."""
     c = Chat(tmp_path)
@@ -922,7 +930,7 @@ def test_an_answer_keeps_its_quantity_on_a_winning_offer(tmp_path):
 
 
 def test_a_price_after_our_counter_naming_no_item_is_for_the_countered_offer(tmp_path):
-    """Run 15 (Vishal, 28 Oct): after our counter on the Dell and "What's the best you can do?", "27 with gst" was read
+    """Run 15 (28 Oct): after our counter on the Dell and "What's the best you can do?", "27 with gst" was read
     as the HP's price (the recap had just said "HP ... at 27k"), so the Dell heard nothing. A reply that names none of
     the chat's items, after our counter or our ask for their best price, is for the countered offer (DEC-081)."""
     c = Chat(tmp_path)
@@ -944,7 +952,7 @@ def test_a_price_after_our_counter_naming_no_item_is_for_the_countered_offer(tmp
 
 
 def test_a_winning_offer_hears_its_recap(tmp_path):
-    """DEC-078 (Vishal, 28 Oct): a Winning offer's closing reply restates the offer as the agent has it, the trader's
+    """DEC-078 (28 Oct): a Winning offer's closing reply restates the offer as the agent has it, the trader's
     answers, config, quantity and price, subject to confirmation, so a misread detail is caught before NJT acts."""
     c = Chat(tmp_path)
     won = {**DELL, "extracted": {**DELL["extracted"], "touch": False, "gpu_gb": 0, "working": "working"}}
@@ -961,7 +969,7 @@ def test_a_winning_offer_hears_its_recap(tmp_path):
 
 @pytest.mark.parametrize("said, settled", [("graphics card not available", True), ("bhai rate batao pehle", False)])
 def test_a_reply_the_words_dont_settle_is_read_for_its_meaning(tmp_path, said, settled):
-    """DEC-076 (Vishal, 28 Oct): "graphics card not available" answered "Any graphics card?", but a word list in code
+    """DEC-076 (28 Oct): "graphics card not available" answered "Any graphics card?", but a word list in code
     knew only "no", "integrated", "without" and "nahi", so the offer went to a person. A reply that doesn't settle the
     agent's question is read once more for what it means, and the offer goes on; a reply that means nothing for the
     question leaves it open, asked again (DEC-078)."""
@@ -986,7 +994,7 @@ HP = dict(item=OTHER["item"], target_inr=14000.0, extracted={"brand": "HP", "mod
 
 @pytest.mark.parametrize("brand", ["lenovo", None])
 def test_a_new_price_goes_to_the_offer_waiting_on_our_counter(tmp_path, brand):
-    """DEC-073 (Vishal, 27 Oct, ninth live test): "hum 16k with gst kr skte" after our counter on a Lenovo T480, with an
+    """DEC-073 (27 Oct, ninth live test): "hum 16k with gst kr skte" after our counter on a Lenovo T480, with an
     accepted Dell in Winning: read with only the brand, no model number, it matched neither offer by model and went
     to a person as "ambiguous". A new price goes to the offer our latest message was about (the counter), the brand
     telling offers apart first, an open offer before a Winning one: no question, no person."""
@@ -1007,7 +1015,7 @@ def test_a_new_price_goes_to_the_offer_waiting_on_our_counter(tmp_path, brand):
 
 
 def test_a_new_price_reopens_a_recent_offer(tmp_path):
-    """DEC-071 (Vishal, 26 Oct): a new price that names no item, with no open offer in the chat, belongs to the
+    """DEC-071 (26 Oct): a new price that names no item, with no open offer in the chat, belongs to the
     trader's latest offer when it ended recently (decide.reopen_within_hours): that offer opens again with the
     price, its counters kept; no new offer, nothing asked."""
     c = Chat(tmp_path)
@@ -1053,7 +1061,7 @@ def test_a_new_price_for_an_old_offer_asks_which(tmp_path, answer, earlier):
 
 
 def test_a_detail_goes_to_the_offer_just_discussed(tmp_path):
-    """DEC-077 (Vishal, 28 Oct): "with gst" right after "27000" was a detail for the offer just discussed, but a Winning
+    """DEC-077 (28 Oct): "with gst" right after "27000" was a detail for the offer just discussed, but a Winning
     offer from the day before stood beside it, neither waiting on a question: a tie, so the agent asked which. Real
     chats keep Winning offers for days. A reply goes to the offer the trader was just talking about when every other
     is older than conversation.recent_offer_minutes."""
@@ -1072,7 +1080,7 @@ def test_a_detail_goes_to_the_offer_just_discussed(tmp_path):
 
 @pytest.mark.parametrize("answer, ends", [("hp wala", "hp"), ("naya hai", "new"), ("pata nahi", "person")])
 def test_a_new_price_that_could_be_two_offers_asks_which(tmp_path, answer, ends):
-    """DEC-073 (Vishal, 27 Oct: "the agent should ask first to the trader then escalate if it is unclear"): a new price
+    """DEC-073 (27 Oct): a new price
     that names neither of two offers countered in one message. The agent asks "Is this for the <Dell> or the <HP>?",
     quoting it. The offer the answer names gets the price; "new" keeps it a new offer; an answer that names neither
     goes to a person."""
@@ -1129,7 +1137,7 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
 
 
 def test_grade_and_working_go_together_and_the_grade_a_checks_join_once_the_grade_is_known(tmp_path):
-    """DEC-064, DEC-084 (Vishal, 1 Nov): grade and working stay one question, asked with every other missing detail;
+    """DEC-064, DEC-084 (1 Nov): grade and working stay one question, asked with every other missing detail;
     the three Grade A checks join the next message once the grade is known. A reply that answers part of it isn't
     "unclear": the next message asks the rest, and an answer to one check never settles the others."""
     c = Chat(tmp_path)
@@ -1159,7 +1167,7 @@ def test_grade_and_working_go_together_and_the_grade_a_checks_join_once_the_grad
     ("half an answer to a joint question", {"answer": "condition+working"}, 8, 17),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_the_agent_answers_fast_when_the_trader_is_done(tmp_path, name, says, still, ready):
-    """DEC-066, DEC-068 (Vishal, 26 Oct): 30 s felt long. After a complete message (an offer with model, price and
+    """DEC-066, DEC-068 (26 Oct): 30 s felt long. After a complete message (an offer with model, price and
     quantity, or a full answer to what the agent asked) the agent replies once the trader has been quiet for
     conversation.quiet_short_seconds (5); after half an answer to a joint question, quiet_partial_seconds (15); when
     more is likely coming it still waits quiet_window_seconds (30). Seconds after the trader's message: nothing yet
@@ -1179,7 +1187,7 @@ def test_the_agent_answers_fast_when_the_trader_is_done(tmp_path, name, says, st
 
 
 def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
-    """DEC-067, DEC-069 (Vishal, 26 Oct): the agent's first message to a trader each day is preceded by a greeting of
+    """DEC-067, DEC-069 (26 Oct): the agent's first message to a trader each day is preceded by a greeting of
     its own for the time of day; later, after a pause of conversation.greet_after_pause_hours, by "Hello sir!";
     never in between. The message itself is unchanged."""
     ist = timezone(timedelta(hours=5, minutes=30))
@@ -1235,7 +1243,7 @@ def test_a_new_price_with_a_question_is_one_negotiation(tmp_path):
 
 
 def test_a_hello_mid_conversation(tmp_path):
-    """DEC-068 (Vishal, 26 Oct): a trader's hello in a conversation the agent has already greeted gets nothing more;
+    """DEC-068 (26 Oct): a trader's hello in a conversation the agent has already greeted gets nothing more;
     after a long pause, with an offer open, just "Hello sir!" (no "please share your stock")."""
     ist = timezone(timedelta(hours=5, minutes=30))
     c = Chat(tmp_path, greetings=True, start=datetime(2026, 10, 26, 9, 0, tzinfo=ist))
@@ -1298,7 +1306,7 @@ def test_alert_recipients(name, phone, over, allowed):
 
 
 def test_a_reply_waiting_for_approval_alerts_at_once(tmp_path, monkeypatch):
-    """DEC-068 (Vishal, 26 Oct): a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
+    """DEC-068 (26 Oct): a reply waiting for a buyer's approval holds a trader up, so it is alerted in the
     run it appears, not in the next 30-minute digest; once only. Counts and the sheet's link, never a price."""
     from types import SimpleNamespace
 

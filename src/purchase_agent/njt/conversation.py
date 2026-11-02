@@ -529,7 +529,7 @@ class Conversation:
         return [o for o in pool if o["state"].get("waiting") == "counter"]
 
     def _reopen(self, r: dict, m: Message) -> tuple[dict | None, str | None]:
-        """DEC-071 (Vishal, 26 Oct): a new price naming no item, with no open offer in the chat, is for the trader's
+        """DEC-071: a new price naming no item, with no open offer in the chat, is for the trader's
         latest offer. When that ended (lost, or closed) within decide.reopen_within_hours of its last message, it
         opens again with the price: (that offer, None). Ended longer ago: (None, its thread), asked about first."""
         if r.get("intent") != "price_revision" or any((r.get("extracted") or {}).get(k) for k in ("brand", "model_raw", "cpu_tier")):
@@ -922,7 +922,7 @@ class Conversation:
         self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
 
     def _thank(self, chat: str, free: list[dict], now: datetime) -> None:
-        """DEC-072 (Vishal, 26 Oct): an offer that reached Winning on the trader's own price, revised or new, hears what
+        """DEC-072: an offer that reached Winning on the trader's own price, revised or new, hears what
         one that accepted our counter hears: "Thanks sir, will get back to you shortly". Once, after its Grade A checks,
         quoting the message that won it; never a price: a buyer confirms in the Winning tab."""
         won = [o for o in free if o["status"] == WINNING_PENDING and not o["state"].get("thanked") and not _listed(o)]

@@ -541,7 +541,7 @@ class PriceTemplate:
             return Pick(missing="brand")
         if clean(brand) in {clean(b) for b in self.cfg.priced_brands}:
             return Pick(label=brand)
-        return Pick(reason=f"brand {brand!r} is not priced by the template (questions.md P10)")
+        return Pick(reason=f"brand {brand!r} is not priced by the template")
 
     def _price(self, q: PriceQuery) -> PriceResult:
         cfg = self.cfg
@@ -588,7 +588,7 @@ class PriceTemplate:
                 ask = cfg.missing_screen == "ask" and not q.screen_blank
                 screen = Pick(missing="screen_in") if ask else Pick(flags=("screen_not_stated",))
             if q.touch is None:
-                touch = Pick(missing="touch")  # Vishal, 13 Oct: ask the trader (DEC-033)
+                touch = Pick(missing="touch")  # ask the trader (DEC-033)
         working = Pick(missing="working") if q.working is None else Pick()
         gpu = Pick(missing="gpu_gb") if q.gpu_gb is None else Pick()  # 0 = stated: no dedicated GPU
         series = Pick(flags=("series_not_stated",)) if q.series is None else Pick(label=SERIES[q.series])

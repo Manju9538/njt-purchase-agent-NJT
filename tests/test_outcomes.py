@@ -61,7 +61,7 @@ def test_outcome_and_tabs(status, facts, outcome, tab):
 
 
 def test_the_sheet_reads_in_plain_words():
-    """DEC-069 (Vishal, 26 Oct): buyers read the sheet; decision numbers, setting names and codes mean nothing to them.
+    """DEC-069 (26 Oct): buyers read the sheet; decision numbers, setting names and codes mean nothing to them.
     Every column they read is in words: outcomes, flags, missing details, reasons, next steps, lost reasons."""
     import re
 
@@ -91,7 +91,7 @@ def test_the_sheet_reads_in_plain_words():
 
 
 def test_answers_and_unsettled_prices_have_no_rows_of_their_own():
-    """DEC-077 (Vishal, 28 Oct): "dell 5420", answering which offer a price was for, became a row of its own beside the
+    """DEC-077 (28 Oct): "dell 5420", answering which offer a price was for, became a row of its own beside the
     offer it added details to; a price waiting on that question was a blank row. An answer that only adds details
     updates its offer's row; a price waiting on "which offer?" shows once it is settled as a new offer or goes to a
     person, never when it moved to an earlier offer."""
@@ -107,7 +107,7 @@ def test_answers_and_unsettled_prices_have_no_rows_of_their_own():
 
 
 def test_the_config_column_says_what_priced_it_and_the_grade_a_answers():
-    """DEC-072 (Vishal, 26 Oct): "battery not extracted": it was, but no column showed the Grade A answers. No new
+    """DEC-072 (26 Oct): "battery not extracted": it was, but no column showed the Grade A answers. No new
     columns: the config column gives the template's inputs, the screen in inches and the graphics card in words, then
     the Grade A answers. DEC-073 (27 Oct): what the answers mean, as read against NJT's Proposal Form, not the
     trader's words; their words, quoted, only when no meaning was read."""

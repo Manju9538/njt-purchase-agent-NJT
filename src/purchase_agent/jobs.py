@@ -824,7 +824,7 @@ def main() -> None:
     ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
     ap.add_argument("--setup-sheet", metavar="SHEET_ID", help="set up every tab of a new output spreadsheet, then stop")
     args = ap.parse_args()
-    if args.setup_sheet:  # the outputs.google_sheet_id setting is left to Vishal
+    if args.setup_sheet:  # the outputs.google_sheet_id setting is left to the agent's owner
         key = get_secrets().google_sa_json
         if not key:
             raise SystemExit("GOOGLE_SA_JSON isn't set in .env")
