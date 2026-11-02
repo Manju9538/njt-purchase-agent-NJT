@@ -35,6 +35,29 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+class _Both:
+    """What is printed goes to the terminal and to the log file (2 Nov: with the file alone, a running agent looked
+    like one that hadn't started). Without a terminal (a scheduled task), the file alone."""
+
+    def __init__(self, *streams) -> None:
+        self.streams = [s for s in streams if s is not None]
+
+    def write(self, text: str) -> int:
+        for stream in self.streams:
+            try:
+                stream.write(text)
+            except (OSError, ValueError):  # no terminal to write to
+                pass
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self.streams:
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                pass
+
+
 def backup(db: Path, folder: Path, keep_days: int, today: date) -> Path | None:
     """Today's copy of the database, unless it exists already; older copies beyond keep_days are removed."""
     target = folder / f"{db.stem}-{today:%Y%m%d}.db"
@@ -103,11 +126,15 @@ def main() -> None:
     ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
     ap.add_argument("--log", type=Path, help="append everything printed to this file (a scheduled task has no console)")
     args = ap.parse_args()
+    terminal = sys.stdout
+    try:
+        terminal.reconfigure(encoding="utf-8")
+    except (AttributeError, OSError, ValueError):  # no terminal (a scheduled task)
+        pass
     if args.log:
         args.log.parent.mkdir(parents=True, exist_ok=True)
-        sys.stdout = sys.stderr = open(args.log, "a", encoding="utf-8", buffering=1)
-    else:
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout = sys.stderr = _Both(terminal, open(args.log, "a", encoding="utf-8", buffering=1))
+        print(f"{_now()} logging to {args.log.resolve()}", flush=True)
     s = get_settings()
     c = s.serve
     print(f"{_now()} serving: provider {s.channel['provider']}, webhook on {c.get('host', '127.0.0.1')}:{c.get('port', 8000)}, "
