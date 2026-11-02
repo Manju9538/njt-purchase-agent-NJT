@@ -2,6 +2,8 @@
 
 WhatsApp purchase agent for NJT (NewJaisa). This README is for humans. Claude Code reads `CLAUDE.md` and `docs/BUILD_SPEC.md`.
 
+**Start with `docs/HANDOVER.md`** (what the agent does, how to run it, what is open) and `docs/DEPLOYMENT.md` (installing and running it). The notes below are the first-session setup from 6 Oct, kept as a record.
+
 ## Before the first Claude Code session (Vishal)
 
 1. Install Python 3.11+, `uv` and Claude Code. Unzip, `cd` in and run `git init`. Check that the hidden `.claude/settings.json` came through: `ls -a .claude`.

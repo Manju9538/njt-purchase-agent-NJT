@@ -97,6 +97,13 @@ def create(http: httpx.Client, sender: str, url: str, kinds: list[str]) -> None:
         print(f"  {kind}: {EVENTS[kind]} for {_mask(sender)} → {url.rstrip('/')}/webhooks/infobip/{kind}")
 
 
+def point(url: str, kinds: tuple[str, ...] = KINDS) -> None:
+    """Our subscriptions at this address, replacing the old ones (a quick tunnel's address changes every run)."""
+    http, sender = _client()
+    remove(http)
+    create(http, sender, url, list(kinds))
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="This agent's Infobip webhook subscriptions.")

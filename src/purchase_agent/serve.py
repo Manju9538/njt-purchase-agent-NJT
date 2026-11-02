@@ -1,9 +1,11 @@
 """Run the agent on one machine (DEC-057): the webhook and the jobs, in one process.
 
-    uv run python -m purchase_agent.serve [--no-sheet] [--log data/logs/serve.log]
+    uv run python -m purchase_agent.serve [--no-sheet] [--log data/logs/serve.log] [--quick-tunnel]
 
-The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; a tunnel (Cloudflare
-Tunnel, or its quick tunnel for a test; Tailscale Funnel until 2 Nov, DEC-087) gives Infobip the public HTTPS address. The jobs run one pass at a
+The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; Cloudflare Tunnel gives
+Infobip the public HTTPS address (DEC-087): a permanent tunnel runs as a Windows service (DEPLOYMENT.md), or, with
+--quick-tunnel, a temporary one starts with the agent, Infobip's webhooks are pointed at its new address, and it stops
+with the agent (DEC-088). The jobs run one pass at a
 time, exactly as `jobs --once`: at once when the webhook keeps a trader's or a buyer's message (the message is read
 while its quiet window runs), again just after that window ends (the reply goes then), and every
 serve.jobs_every_seconds regardless (the sheet's approvals and kill switch) (DEC-059). While a draft made within the
@@ -18,7 +20,10 @@ from __future__ import annotations
 
 import argparse
 import io
+import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -29,7 +34,10 @@ import uvicorn
 
 from purchase_agent import jobs
 from purchase_agent.config import ROOT, Settings, get_settings
+from purchase_agent.webhook import subscriptions
 from purchase_agent.webhook.app import ARRIVALS, app
+
+CLOUDFLARED = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"  # where winget installs it
 
 
 def _now() -> str:
@@ -67,6 +75,30 @@ class _Both(io.TextIOBase):
                 stream.flush()
             except (OSError, ValueError):
                 pass
+
+
+def quick_tunnel(port: int, exe: str | None = None) -> tuple[subprocess.Popen, str]:
+    """DEC-088: a Cloudflare quick tunnel to the webhook, for testing: no account needed, but its address changes on
+    every run. The running process and its https://….trycloudflare.com address."""
+    exe = exe or shutil.which("cloudflared") or CLOUDFLARED
+    try:
+        proc = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                errors="replace")
+    except FileNotFoundError:
+        raise SystemExit("cloudflared isn't installed: winget install --id Cloudflare.cloudflared") from None
+    for line in proc.stdout:
+        if found := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line):
+            threading.Thread(target=_drain, args=(proc.stdout,), name="cloudflared", daemon=True).start()
+            return proc, found.group()
+    proc.wait()
+    raise SystemExit(f"cloudflared stopped before giving an address (exit code {proc.returncode})")
+
+
+def _drain(stream) -> None:
+    """Keep reading the tunnel's output, so it never blocks on a full pipe; nothing is kept."""
+    for _ in stream:
+        pass
 
 
 def backup(db: Path, folder: Path, keep_days: int, today: date) -> Path | None:
@@ -136,6 +168,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="The webhook and the jobs every minute, in one process (DEC-057).")
     ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
     ap.add_argument("--log", type=Path, help="append everything printed to this file (a scheduled task has no console)")
+    ap.add_argument("--quick-tunnel", action="store_true",
+                    help="start a Cloudflare quick tunnel and point Infobip's webhooks at it (testing; a permanent "
+                         "tunnel runs as a Windows service instead)")
     args = ap.parse_args()
     terminal = sys.stdout
     try:
@@ -151,6 +186,11 @@ def main() -> None:
     print(f"{_now()} serving: provider {s.channel['provider']}, webhook on {c.get('host', '127.0.0.1')}:{c.get('port', 8000)}, "
           f"jobs on each new message and every {c.get('jobs_every_seconds', 30)} s"
           f"{', no sheet: nothing is sent' if args.no_sheet else ''}", flush=True)
+    tunnel = None
+    if args.quick_tunnel:
+        tunnel, url = quick_tunnel(c.get("port", 8000), c.get("cloudflared"))
+        print(f"{_now()} quick tunnel: {url}; pointing Infobip's webhooks there", flush=True)
+        subscriptions.point(url)
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()
@@ -160,6 +200,8 @@ def main() -> None:
         stop.set()
         ARRIVALS.event.set()  # out of its wait
         worker.join(timeout=120)  # a pass in progress finishes first
+        if tunnel:
+            tunnel.terminate()
         print(f"{_now()} stopped", flush=True)
 
 

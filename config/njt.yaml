@@ -180,6 +180,7 @@ serve:                                # DEC-057: one machine at NJT runs `uv run
   approval_watch_minutes: 10          # ... for drafts made within this many minutes; an older one waits for the usual pass (Sheets' read quota: 60 a minute)
   backup_dir: data/backups/           # a copy of the live database each day
   backup_keep_days: 14
+  cloudflared: null                   # DEC-088: the cloudflared program for --quick-tunnel; null: found on PATH, else where winget installs it
 
 senders:                              # exports only
   njt_senders:                        # NJT staff names exactly as they appear in the exports. Alakh (9 Oct): Sharad and Vishesh are NJT. Vishal (14 Oct): Santu, Aashish Cfo, and "You" (questions.md X1)

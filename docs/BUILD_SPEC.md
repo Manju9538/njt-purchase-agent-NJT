@@ -4,12 +4,14 @@ Owner: Vishal. Kickoff: 6 Oct 2026; the contract timeline counts from this date.
 
 This spec replaces the earlier week-1 spec. It covers the whole build. Work milestone by milestone (§17).
 
+**Updated 2 Nov 2026:** the agent's public address comes from Cloudflare Tunnel, replacing Tailscale Funnel (Vishal: "remove tailscale, keep only cloudflare"; DEC-087, DEC-088).
+
 **Updated 28 Oct 2026:** Vishal accepted §6.2's offer just discussed (DEC-077), repeated items and shared answers (DEC-078); §9's not-needed reply (DEC-075), a person after two unanswered asks, and the recap for Winning offers (DEC-078); §10's `not_needed` on (DEC-075).
 
 **Updated 27 Oct 2026:** Vishal accepted §6.2's linking and asking which offer (DEC-071, DEC-073) and §9's closing reply for Winning offers (DEC-072).
 
 **Updated 24 Oct 2026** to match what is built: Vishal accepted the proposed spec changes. Decisions are numbered as in `DECISIONS.md`. In short:
-- **Channel:** Infobip with coexistence (DEC-039), not Meta's test number; a local fake Infobip for development. The agent runs on a machine at NJT first (DEC-057): one command (`purchase_agent.serve`) behind a Tailscale Funnel address, not a hosted server. A number already on the API can't get coexistence, so the pilot uses a number connected from the WhatsApp Business app (S15).
+- **Channel:** Infobip with coexistence (DEC-039), not Meta's test number; a local fake Infobip for development. The agent runs on a machine at NJT first (DEC-057): one command (`purchase_agent.serve`) behind a Cloudflare Tunnel address (DEC-087), not a hosted server. A number already on the API can't get coexistence, so the pilot uses a number connected from the WhatsApp Business app (S15).
 - **Pricing:** NJT's Target-ROCE model with the master sheet's numbers and the template's formula (DEC-019, DEC-031, DEC-033); the GST (DEC-020, DEC-054), RAM (DEC-021), storage (DEC-022) and grade (DEC-023) rules; Mac and Chromebook factors. NJT's files are read from its Google Drive, vetted and versioned (DEC-037, DEC-038).
 - **Demand:** the To Purchase tab, B2B rows by model and replenishment rows by brand and processor (DEC-030); desktops too (DEC-047).
 - **Conversation:** at most 2 counters per offer, then a person with the negotiation so far (DEC-063, replacing DEC-025's 5); questions grade + working together, the Grade A checks together right after the grade (DEC-064); each message quotes what it is about, plain reasons for approvals, status in words, greetings answered (DEC-065); asks don't count (DEC-034); Grade A checks (DEC-027); Grade B to Escalations; counters on their own past every gate, LLM-drafted replies to plain questions, holding replies (DEC-046); replies in English or Hinglish as the trader writes, quoting their message, with holding and closing replies and a quantity question (DEC-056).
@@ -471,7 +473,7 @@ PO deadlines (DEC-028) are included: the share of To Purchase rows with a PO wit
 | **C** | **Real data and NJT setup, as inputs arrive** | | **Week 2** | |
 | C1 | NJT exports: parser variants, `profile.md`, gold-set labelling (humans), eval on dev, fix the top errors, holdout once. PDF gold set if lot files arrive. | exports | | Holdout report; profile answers how many offers arrive as attachments |
 | C2 | NJT sources: master sheet + To Purchase via the Sheets API; apply NJT's answers by flipping switches; sanity-check pricing against past purchases | access, answers | | `pricing_rules_unconfirmed` cleared where answered |
-| C3 | Run on NJT's machine (DEC-057: `serve` behind Tailscale Funnel); NJT's number through Infobip with coexistence (`infobip.py`); templates approved in NJT's account; UAT test set agreed with NJT; dry run on real traffic with sending off | NJT setup | | Live inbound recorded on NJT's number with sending off; UAT set run with coverage 100% |
+| C3 | Run on NJT's machine (DEC-057: `serve` behind Cloudflare Tunnel, DEC-087); NJT's number through Infobip with coexistence (`infobip.py`); templates approved in NJT's account; UAT test set agreed with NJT; dry run on real traffic with sending off | NJT setup | | Live inbound recorded on NJT's number with sending off; UAT set run with coverage 100% |
 | **D** | **Pilot** | | **Weeks 3–4** | |
 | D1 | Pilot ops: turn on live sending for 3–5 traders; daily check of Escalations and errors; fixes | C3 | | Pilot running; UAT passed |
 | D2 | Pilot report | D1 | | Report generated for the pilot period |
