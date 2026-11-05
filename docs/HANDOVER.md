@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.36.0, 347 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.37.0, 348 tests passing).
 
 Installing and running it on a machine is in `DEPLOYMENT.md`.
 
@@ -64,7 +64,7 @@ What the log tells you:
 | Winning | offers at or near target, waiting for a buyer to confirm | buyers mark them bought or dropped |
 | Lost | offers that ended | read |
 | Escalations | offers and messages a person must handle, with the reason and a suggested next step | buyers |
-| Lots Quote | every stock list (a file, or a message listing more than 15 items): one row per item with its Grade A and As Is targets and target × quantity, then a total row per list; the trader gets no price from the agent. The file link appears once `media.gdrive_folder_id` is set | buyers fill in decision, quote and notes |
+| Lots | every stock list sent as a file, one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. The trader gets no price from the agent | buyers fill in decision, offer and notes |
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language | NJT |
@@ -93,7 +93,7 @@ Every rule is a setting, with a comment saying what it does.
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
 | `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
-| `versions.pipeline_version` | 0.36.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.37.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -132,7 +132,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 347 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 348 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 

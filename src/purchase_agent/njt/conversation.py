@@ -346,8 +346,8 @@ class Conversation:
         one_item = sum(r.get("item_index") is not None for r in records) == 1  # several: each meant for its own item
         continued: list[dict] = []  # the offers this message's items continue, as they were before it
         for r in records:
-            if r.get("item_index") is None:
-                out.append(r)
+            if r.get("item_index") is None or r.get("lot_id"):
+                out.append(r)  # a lot's rows are its quotation's, never offers of their own (DEC-091)
                 continue
             prev = self._link(r, m, pool) if pool and r.get("intent") in LINKED_INTENTS else None
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):

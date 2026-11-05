@@ -314,10 +314,12 @@ def documents_scenario(store, send_file, run) -> None:
     run()
     sheet = send_file("stock_list.xlsx", "latest stock")
     run()
-    by = {m: store.records_for(m) for m in (pdf, profile, sheet)}
+    register = send_file("inspection_register.xlsx", "Lot 9001 full lot")  # DEC-091: 1,200 units, one row each
+    run()
+    by = {m: store.records_for(m) for m in (pdf, profile, sheet, register)}
     items = {m: [r for r in rs if r.get("item_index") is not None] for m, rs in by.items()}
     own = {m: next((r for r in rs if r["record_id"].endswith("-att")), {}) for m, rs in by.items()}
-    for m, name in ((pdf, "PDF list"), (profile, "company profile"), (sheet, "Excel list")):
+    for m, name in ((pdf, "PDF list"), (profile, "company profile"), (sheet, "Excel list"), (register, "register")):
         outcomes = dict(Counter(r["outcome"] for r in items[m]))
         print(f"  {name}: file record {own[m].get('status')} / {own[m].get('outcome')} ({own[m].get('tab')}); "
               f"{len(items[m])} items {outcomes}")
@@ -326,15 +328,20 @@ def documents_scenario(store, send_file, run) -> None:
     drafts = store.outgoing(("waiting", "suggested", "blocked", "failed", "sent", "sending", "unconfirmed", "cancelled"))
     checks = {
         "2-page PDF: rows read from both pages": {r.get("page") for r in pdf_items} >= {1, 2},
-        "2-page PDF: rows priced": sum(r.get("target_inr") is not None for r in pdf_items) >= len(pdf_items) // 2 > 0,
+        "2-page PDF: rows priced": sum(r.get("quote_as_is_inr") is not None for r in pdf_items) >= len(pdf_items) // 2 > 0,
         "every item has an outcome and a tab": all(r["outcome"] and r["tab"] for rs in items.values() for r in rs),
         "PDF with no offers: escalated as pdf_no_items": own[profile].get("status") == "pdf_no_items"
                                                          and own[profile].get("tab") == "Escalations",
         "Excel list: rows read, with their row numbers": bool(sheet_items) and all(r.get("row") for r in sheet_items),
         "no counter for a list (DEC-026)": not any(d["action"] == "counter_at_target" for d in drafts),
-        "a list's replies are suggestions; only its holding reply goes":
-            all(d["action"] == "list_hold" for d in sent)
-            and all(d["mode"] == "suggest" for d in drafts if d["action"] != "list_hold"),
+        "each list is one lot, on the Lots tab (DEC-091)": all(own[m].get("status") == "lot_quoted" and own[m].get("tab") == "Lots"
+                                                               for m in (pdf, sheet, register)),
+        "register: every unit in the quotation, grouped by config": (own[register].get("lot") or {}).get("units") == 1200
+            and (own[register].get("lot") or {}).get("units_match_file") and len(items[register]) < 120,
+        "register: quotation written": bool((own[register].get("lot") or {}).get("quotation")),
+        "a list's replies are suggestions; only its holding reply (and the day's greeting, DEC-067) goes":
+            all(d["action"] in ("list_hold", "greeting") for d in sent)
+            and all(d["mode"] == "suggest" for d in drafts if d["action"] not in ("list_hold", "greeting")),
     }
     print()
     for name, ok in checks.items():

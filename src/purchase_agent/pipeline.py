@@ -25,10 +25,11 @@ from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
+from purchase_agent.njt import lot_workbook, lots
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
-                                        extract, extract_document)
+                                        FileLayout, extract, extract_document, read_layout)
 from purchase_agent.njt.normalise import normalise
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
@@ -86,6 +87,12 @@ class Record(BaseModel):
     offer_status: str = ""  # spec §6.4's lifecycle, kept by the conversation layer (B2); "" offline
     stage: str = ""  # who has the offer and what it waits for, in words: the Offers Log's status (26 Oct); "" offline
     sheet_hidden: bool = False  # a price waiting on "which offer is this for?": no row until settled (DEC-077)
+    lot_id: str = ""  # DEC-091: a row of a lot: the lot's own record; in the lot's quotation, not a sheet row of its own
+    lot: dict | None = None  # DEC-091: on a lot's own record, its totals (njt/lots.summary) and quotation file
+    units: list[int] = []  # a lot row standing for several of the sheet's rows (grouped): each of them
+    labels: dict = {}  # the template's inputs as priced (pricing.RowLabels), for a lot's quotation
+    quote_grade_a_inr: float | None = None  # a lot row's quote per unit at each grade, GST included (DEC-091)
+    quote_as_is_inr: float | None = None
     thread_id: str = ""  # the offer this version belongs to: its sheet rows are keyed by it (B2); "" offline
     last_counter_inr: float | None = None  # our last counter, in the trader's GST terms
     lost_reason: str = ""  # price_above_band / trader_declined / no_reply
@@ -115,10 +122,12 @@ def carry_over(before: dict, now: dict) -> dict:
 
 
 def _both_grades(priced, cfg) -> dict:
-    """Grade A and As Is cash targets, for the buyer (DEC-045)."""
+    """Grade A and As Is cash targets, for the buyer (DEC-045), and the template's quotes behind them (DEC-091)."""
     both = {g: target_for(priced, g, cfg)[1] for g in ("grade_a", "as_is")}
+    quotes = {g: priced.targets[g].quote_inr if g in priced.targets else None for g in ("grade_a", "as_is")}
     return dict(target_grade_a_inr=both["grade_a"] and round(both["grade_a"], 2),
-                target_as_is_inr=both["as_is"] and round(both["as_is"], 2))
+                target_as_is_inr=both["as_is"] and round(both["as_is"], 2),
+                quote_grade_a_inr=quotes["grade_a"], quote_as_is_inr=quotes["as_is"])
 
 
 def _split(joined: str) -> list[str]:
@@ -238,10 +247,26 @@ class Pipeline:
             return None
         kind = m.attachment_kind
         own = dict(**self._base(m, "-att"), attachment_kind=kind)
+        layouts: list[FileLayout] = []  # what each column holds (DEC-091), for the quotation's Details
+
+        def layout(raw: dict) -> dict | None:
+            """DEC-091: one small call names the columns, so rows are grouped on the device's own columns; if it
+            fails, the reader merges as before and nothing is lost."""
+            try:
+                result = read_layout(self.llm, m, documents.preview(raw))
+            except Exception:
+                self.calls.append({"line": m.line_no, "source": "error"})
+                return None
+            self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
+                               **({} if result.from_cache else result.usage.__dict__)})
+            layouts.append(result.parsed)
+            return lots.grouping(result.parsed, raw)
+
         try:
             doc = documents.read(path, pages_per_call=d["pages_per_call"], rows_per_call=d["rows_per_call"],
                                  max_pages=d["max_pages"], max_rows=d["max_rows"], max_mb=d["max_file_mb"],
-                                 source_sheet=d.get("source_sheet_marker"), merge=d.get("merge_repeated_rows", True))
+                                 source_sheet=d.get("source_sheet_marker"), merge=d.get("merge_repeated_rows", True),
+                                 layout=layout if kind == "spreadsheet" and self.llm else None)
         except documents.TooLarge as e:
             return [Record(**own, status="document_too_large", reason=f"{kind}: {e}")]
         except (documents.Unreadable, OSError) as e:
@@ -274,7 +299,7 @@ class Pipeline:
                 r = self.item(m, f"-d{n}", it, versions, listed=True)
                 flags = ", ".join(filter(None, [r.flags, "identical_rows_merged" if merged else ""]))
                 records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
-                                                    "sheet": chunk.sheet}))
+                                                    "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
         items = sum(r.item_index is not None for r in records)
@@ -288,12 +313,56 @@ class Pipeline:
         status = f"{kind}_no_items" if not items else "document_lot_price" if list_prices else "document_read"
         if not items and kinds and kinds <= PAPERWORK:  # an invoice, e-way bill, ledger…: recorded, not a buyer's job (DEC-048)
             status = "document_not_offer"
-        priced = sum(r.item_index is not None and any(v is not None for v in (r.target_grade_a_inr, r.target_as_is_inr,
-                                                                              r.target_inr)) for r in records)
-        lots = [f"priced in Lots Quote: {priced} of {items} rows"] if items else []
-        reason = "; ".join([read, *lots, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
+        lot = None
+        if items:  # DEC-091: a stock list is a lot, quoted as a whole for the buyer; its rows live in the quotation
+            records = [r.model_copy(update={"lot_id": own["record_id"]}) if r.item_index is not None else r for r in records]
+            lines = lots.quote_lines([r.model_dump() for r in records if r.lot_id])
+            totals = lots.summary(lines, self.s.pricing.cash_gst_factor, doc.units)
+            lot = {**totals, "lot_ref": lots.lot_ref(m.text, Path(m.media_ref or path.name).name),
+                   "list_price": "; ".join(dict.fromkeys(list_prices)),
+                   "quotation": self._quotation(m, lines, totals, doc, layouts[0] if layouts else None)}
+            status = "lot_quoted"
+            read += (f"; quoted as a lot: {totals['units']} units in {totals['lines']} lines"
+                     + (f", {totals['units_not_priced']} units not priced" if totals["units_not_priced"] else ""))
+            if not totals["units_match_file"]:
+                read += f"; the file holds {totals['expected_units']} units: check the quotation"
+        reason = "; ".join([read, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
                             *(k.replace("_", " ") for k in sorted(kinds - {"stock_list", "other"})), *dict.fromkeys(notes)])
-        return [Record(**own, status=status, reason=reason[:300]), *records]
+        return [Record(**own, status=status, reason=reason[:300], lot=lot), *records]
+
+    def _quotation(self, m: Message, lines: list, totals: dict, doc, layout) -> str:
+        """DEC-091: the lot's quotation workbook, named as NJT names theirs; its file name, or "" if it couldn't be
+        written (the lot's row says so; nothing else depends on it)."""
+        trader = m.sender or m.chat_name or m.sender_phone or "Trader"
+        folder = ROOT / ((getattr(self.s, "lots", None) or {}).get("quotation_dir") or "data/out/quotations")
+        name = lot_workbook.file_name(trader, totals["units"], m.sent_at)
+        path, n = folder / name, 2
+        while path.exists():
+            path, n = folder / name.replace(".xlsx", f"-{n}.xlsx"), n + 1
+        assumed = self.s.documents.get("list_assumptions") or {}
+        leaves_out = ("assumed, and named on each line: " + ", ".join(f"{k} {v}" for k, v in assumed.items())
+                      if assumed else "asked")
+        basis = [
+            ("Quotation", f"{trader}: {totals['units']} units in {totals['lines']} lines"),
+            ("Received", f"{m.sent_at:%d %b %Y %H:%M}"),
+            ("Lot", lots.lot_ref(m.text, Path(m.media_ref or "").name)),
+            ("Units in the file", str(totals["expected_units"] or "not counted (read by the model)")),
+            ("Units in this quotation", str(totals["units"])),
+            ("Pricing", "NJT's Target-ROCE quotation template with the master quotation sheet's rates "
+                        f"(pricing version {self.sheet.sheet_hash})"),
+            ("Quotes", f"per unit, GST included; the cash equivalent is the quote / {self.s.pricing.cash_gst_factor:g}"),
+            ("Grade", "As Is by default; set a line's Grade to Grade A and its Quote Price and Total follow"),
+            ("What the list leaves out", leaves_out),
+            ("Agent", f"pipeline {self.s.pipeline_version}, config {self.s.config_hash}"),
+        ]
+        title = f"{trader} - {totals['units']} units - received {m.sent_at:%d %b %Y} - quotes per unit, GST included"
+        try:
+            lot_workbook.write(path, title=title, lines=lines, totals=totals, cash_factor=self.s.pricing.cash_gst_factor,
+                               raw=doc.sheets, layout=layout, basis=basis)
+        except Exception as e:  # the lot is recorded either way; its row says the file is missing
+            print(f"quotation not written: {type(e).__name__}: {e}")
+            return ""
+        return path.name
 
     def _list_assumptions(self, q) -> dict:
         """What documents.list_assumptions fills in for a stock list's row that leaves it out."""
@@ -353,7 +422,7 @@ class Pipeline:
                       requirement_ids=", ".join(dm.req_ids) if dm else "")
         if dm:
             n.flags += [*dm.flags, *(["demand_partial"] if dm.result == "partial" else [])]
-        if n.condition == "grade_b":  # never priced: a buyer handles it (DEC-023)
+        if n.condition == "grade_b" and not listed:  # never priced: a buyer handles it (DEC-023); a lot's row is (DEC-091)
             return Record(**self._base(m, suffix), **versions, **demand, item_index=item.item_index, extracted=item.model_dump(),
                           item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
@@ -364,6 +433,7 @@ class Pipeline:
         basis = target = quote = ratio = None
         grades: dict = {}
         reference = False
+        assumed = None  # a list row priced only by assuming what it left out: that pricing's labels
         if listed and (fill := self._list_assumptions(q)):
             # A stock list's row: what the list leaves out is assumed, never asked (TBC with NJT).
             # The targets that gives are for the buyer only: never compared with the trader's price, never sent.
@@ -372,7 +442,7 @@ class Pipeline:
                 again = self.sheet.price(q.model_copy(update=fill))
                 flags += [ASSUMED_FLAGS[k] for k in fill] + [f for f in again.flags if f not in flags]
                 if again.status == "priced":
-                    grades, reference = _both_grades(again, cfg), True
+                    grades, reference, assumed = _both_grades(again, cfg), True, again
                 elif again.status in ("ask_njt", "impossible_config"):  # the template can't price it even so
                     priced = again
         if priced.status == "priced":
@@ -392,7 +462,8 @@ class Pipeline:
         status = priced.status  # priced, incomplete, ask_njt or impossible_config: decide() applies §9
         if reference:  # priced only by assuming: nothing to compare; asked only what the list must state
             status = "incomplete" if missing else "reference_priced"
-        labels = priced.labels.model_dump(exclude_none=True) if priced.labels else {}
+        shown = assumed or priced
+        labels = shown.labels.model_dump(exclude_none=True) if shown.labels else {}
         return Record(
             **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
             item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
@@ -401,7 +472,7 @@ class Pipeline:
             their_price_inr=n.unit_price_inr, status=status, target_basis=basis,
             target_inr=round(target, 2) if target is not None else None, quote_inr=quote, ratio=ratio, **grades,
             missing=", ".join(missing), reason=priced.reason or "",
-            flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels),
+            flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels), labels=labels if listed else {},
         )
 
 

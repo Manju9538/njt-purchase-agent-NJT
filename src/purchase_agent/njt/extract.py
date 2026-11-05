@@ -182,6 +182,35 @@ def extract_document(llm: LLM, message: Message, chunk: Chunk, context: list[Mes
                      model=model, max_output_tokens=max_output_tokens)
 
 
+LAYOUT_PROMPT_VERSION = "lot_columns_v1"  # DEC-091: what each sheet of a stock list is, and what each column holds
+LAYOUT_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{LAYOUT_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+ColumnRole = Literal["device_type", "brand", "model", "processor", "generation", "ram", "storage", "screen", "touch",
+                     "graphics", "grade", "working", "quantity", "price", "unit_id", "detail", "other"]
+
+
+class ColumnOf(BaseModel):
+    column: int  # as numbered in the preview: 1 = the first column
+    role: ColumnRole
+
+
+class SheetLayout(BaseModel):
+    sheet: str
+    kind: Literal["stock_list", "inspection_report", "rate_list", "summary", "paperwork", "other"]
+    header_row: int | None
+    columns: list[ColumnOf]
+
+
+class FileLayout(BaseModel):
+    sheets: list[SheetLayout]
+
+
+def read_layout(llm: LLM, message: Message, preview: str) -> LLMResult[FileLayout]:
+    """DEC-091: one small call per spreadsheet, on its first rows: which sheets list devices and what each column
+    holds. Code reads every row with it; this call never reads an item."""
+    return llm.parse(instructions=LAYOUT_INSTRUCTIONS, input=f"CAPTION: {message.text or '(none)'}\n\n{preview}",
+                     schema=FileLayout, prompt_version=LAYOUT_PROMPT_VERSION)
+
+
 REPLY_PROMPT_VERSION = "reply_v2"  # v2: the trader's language (English or Hinglish), a person's tone (DEC-056)
 REPLY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{REPLY_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 

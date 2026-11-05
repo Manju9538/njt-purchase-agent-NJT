@@ -13,6 +13,11 @@ call. Client-agnostic: nothing here knows what the rows mean.
   to 1,000 rows per sheet as text (file-inputs guide, checked 18 Oct 2026). Its rows carry no numbers from us.
 
 A file over `max_mb`, `max_pages` or `max_rows` raises TooLarge; one that can't be opened raises Unreadable.
+
+`layout` lets the caller see a spreadsheet's rows first and say how to read them (Grouping): which row holds the
+column names, which columns tell devices apart (the rest, such as serials and cosmetic notes, are left out), which
+are sent, and which holds a quantity. Rows are then grouped on those columns alone, so a 1,500-unit register goes
+as a few dozen lines, each knowing the rows it stands for.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import csv
 import io
 import re
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -47,6 +53,7 @@ class Chunk:
     pages: int = 0  # a PDF piece's page count
     counts: dict[int, int] = field(default_factory=dict)  # a sheet's row number → the identical rows merged into it
     sheet: str = ""  # a spreadsheet piece's sheet: two sheets can share row numbers
+    members: dict[int, list[int]] = field(default_factory=dict)  # a grouped line's row → every row it stands for
 
 
 @dataclass
@@ -55,6 +62,9 @@ class Document:
     size: int  # pages, or rows with something in them; 0 when unknown (xls)
     chunks: list[Chunk] = field(default_factory=list)
     lines: int = 0  # a sheet's rows as sent, after repeats were merged
+    sheets: dict[str, list[Line]] = field(default_factory=dict)  # a spreadsheet's rows as they are in the file
+    units: int = 0  # grouped: the rows the sent lines stand for
+    grouping: dict[str, Grouping] = field(default_factory=dict)  # how each sheet was read, when the caller said
 
 
 def sniff(path: Path) -> str | None:
@@ -76,7 +86,8 @@ def sniff(path: Path) -> str | None:
 
 
 def read(path: Path, *, pages_per_call: int, rows_per_call: int, max_pages: int, max_rows: int,
-         max_mb: float, source_sheet: str | None = None, merge: bool = True) -> Document:
+         max_mb: float, source_sheet: str | None = None, merge: bool = True,
+         layout: Callable[[dict[str, list[Line]]], dict[str, Grouping] | None] | None = None) -> Document:
     kind = sniff(path)
     if kind is None:
         raise Unreadable("not a PDF, Excel or CSV file")
@@ -87,10 +98,15 @@ def read(path: Path, *, pages_per_call: int, rows_per_call: int, max_pages: int,
         return _pdf(path, pages_per_call, max_pages)
     if kind == "xls":
         return Document("xls", 0, [Chunk("the whole file", f"FILE: {path.name}", (path.name, path.read_bytes(), MIME["xls"]))])
-    sheets = _xlsx(path, source_sheet) if kind == "xlsx" else {path.stem: _csv(path)}
-    rows = sum(len(lines) for lines in sheets.values())
-    if merge:
-        sheets = {name: merge_repeats(lines) for name, lines in sheets.items()}
+    raw = _xlsx(path, source_sheet) if kind == "xlsx" else {path.stem: _csv(path)}
+    rows = sum(len(lines) for lines in raw.values())
+    grouping = (layout(raw) if layout else None) or {}
+    if grouping:
+        sheets = {name: group(raw[name], g) for name, g in grouping.items() if name in raw}
+    elif merge:
+        sheets = {name: merge_repeats(lines) for name, lines in raw.items()}
+    else:
+        sheets = raw
     sent = sum(len(lines) for lines in sheets.values())
     if sent > max_rows:
         raise TooLarge(f"{sent} rows" + (f" ({rows} before repeats were merged)" if sent < rows else "") + f", above {max_rows}")
@@ -104,8 +120,10 @@ def read(path: Path, *, pages_per_call: int, rows_per_call: int, max_pages: int,
                 head += f"\nTOP OF THE SHEET (for the column names; extract nothing from these lines):\n{top}"
             chunks.append(Chunk(f"sheet {name} rows {part[0].row}-{part[-1].row}",
                                 head + "\nROWS:\n" + "\n".join(line.text for line in part),
-                                counts={line.row: line.count for line in part if line.count > 1}, sheet=name))
-    return Document(kind, rows, chunks, lines=sent)
+                                counts={line.row: line.count for line in part if line.count > 1}, sheet=name,
+                                members={line.row: line.members for line in part if line.members}))
+    units = sum(line.count for name in grouping for line in sheets.get(name, []) if line.members)
+    return Document(kind, rows, chunks, lines=sent, sheets=raw, units=units, grouping=grouping)
 
 
 def _pdf(path: Path, per_call: int, max_pages: int) -> Document:
@@ -168,6 +186,7 @@ class Line:
     row: int  # the row number in the sheet (the first one, for merged rows)
     cells: list[str]
     count: int = 1  # identical rows this line stands for
+    members: list[int] = field(default_factory=list)  # grouped: the rows it stands for
 
     @property
     def text(self) -> str:
@@ -239,6 +258,54 @@ def merge_repeats(lines: list[Line]) -> list[Line]:
     if all(m.count == 1 for m in merged.values()):
         return lines
     return [*lines[:head], Line(lines[head].row, kept(header)), *merged.values()]
+
+
+@dataclass
+class Grouping:
+    """How to read one sheet; column positions count from 0."""
+    header_row: int  # the sheet's row number holding the column names
+    key: list[int]  # the columns that tell devices apart: rows equal on these are one line
+    sent: list[int]  # the columns the reader sees (the key, plus quantity and price)
+    quantity: int | None = None  # a column counting units: its rows are not grouped (each already counts)
+
+
+def group(lines: list[Line], g: Grouping) -> list[Line]:
+    """The header row, then one line per distinct device on the key columns, with its count and the rows it stands
+    for. Rows above the header (titles) go as they are; a row with nothing in the key columns (a total, a note) is
+    left out. With a quantity column every row is its own line."""
+    def cells(line: Line, cols: list[int]) -> list[str]:
+        return [line.cells[j] if j < len(line.cells) else "" for j in cols]
+
+    header = next((line for line in lines if line.row == g.header_row), None)
+    if header is None:
+        return lines
+    out: dict[tuple, Line] = {}
+    for line in (line for line in lines if line.row > g.header_row):
+        key = tuple(c.strip().lower() for c in cells(line, g.key))
+        if not any(key):
+            continue
+        if g.quantity is not None:
+            out[(line.row,)] = Line(line.row, cells(line, g.sent), 1, [line.row])
+        elif key in out:
+            out[key].count += 1
+            out[key].members.append(line.row)
+        else:
+            out[key] = Line(line.row, cells(line, g.sent), 1, [line.row])
+    above = [line for line in lines if line.row < g.header_row]
+    return [*above, Line(header.row, cells(header, g.sent)), *out.values()]
+
+
+def preview(sheets: dict[str, list[Line]], rows: int = 12) -> str:
+    """Each sheet's size and its first rows, every cell numbered by its column (1 = the first): what a reader needs
+    to tell which column holds what."""
+    out = []
+    for name, lines in sheets.items():
+        out.append(f'SHEET "{name}": {len(lines)} rows with something in them')
+        for line in lines[:rows]:
+            out.append(f"row {line.row}: " + " | ".join(f"[{j}] {c}" for j, c in enumerate(line.cells, start=1) if c))
+        if len(lines) > rows:
+            out.append(f"... ({len(lines) - rows} more rows)")
+    return "\n".join(out)
 
 
 def _xlsx(path: Path, source_sheet: str | None) -> dict[str, list[Line]]:

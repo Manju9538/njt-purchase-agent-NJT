@@ -51,8 +51,8 @@ from purchase_agent.core.store import Event, Store
 from purchase_agent.njt import plain, po_tracking, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
-from purchase_agent.njt.decide import (AUTONOMY, CONTROL, LOTS_QUOTE, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES,
-                                       RENAMED, TABS, TRADER_TICKS, TRADERS, lot_item, lots_quote, route)
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
+                                       TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply, interpret
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -554,7 +554,6 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
     done = [f"renamed {old} to {new}" for old, new in RENAMED.items() if sheet.rename(old, new)]
     tabs = [*((t.name, (*t.columns, *t.buyer_columns), True, ("resolved",) if t.name == "Escalations" else ())
               for t in TABS),
-            (LOTS_QUOTE.name, (*LOTS_QUOTE.columns, *LOTS_QUOTE.buyer_columns), True, ()),
             (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
             (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
             ("Traders", TRADERS, False, TRADER_TICKS),
@@ -689,10 +688,6 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
         for t in TABS:
             if rows[t.name]:  # each write reads the tab first: skip the empty ones (Sheets' read quota)
                 write(t.name, rows[t.name], t.columns, t.buyer_columns)
-        if lots := sorted({r["message_id"] for r in pending if lot_item(r)}):
-            # DEC-090: a lot's rows and its total, the total from every row of the lot, not only this write's
-            write(LOTS_QUOTE.name, lots_quote([x for m in lots for x in store.records_for(m)]), LOTS_QUOTE.columns,
-                  LOTS_QUOTE.buyer_columns)
         store.mark_synced([r["record_id"] for r in pending])
     pushes = store.unsynced_pushes()
     if pushes:

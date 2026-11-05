@@ -1,0 +1,151 @@
+"""Lots (DEC-091): a stock list a trader sends as a file is one lot, quoted as a whole for NJT's buyers, the way NJT's
+own lot quotations are built: one line per distinct config, quoted As Is with Grade A alongside, and a total.
+
+- grouping(): from the column roles the model gave (njt/extract.read_layout) to how the reader groups a sheet's rows
+  (core/documents.Grouping): only the columns that describe the device tell rows apart, so serials, tags and
+  cosmetic notes no longer keep identical devices apart.
+- quote_lines(): the lot's priced rows (pipeline records) as the quotation's lines, rows of one config together.
+- summary(): the lot's totals for the Lots tab and the Offers Log.
+
+The trader never gets a price for a lot from the agent (DEC-026; NJT, 23 Oct): this is for the buyer.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from purchase_agent.core.documents import Grouping, Line
+from purchase_agent.njt import plain
+from purchase_agent.njt.extract import FileLayout, SheetLayout
+
+READABLE = ("stock_list", "inspection_report", "rate_list")
+KEY_ROLES = {"device_type", "brand", "model", "processor", "generation", "ram", "storage", "screen", "touch",
+             "graphics", "grade", "working"}
+SENT_ROLES = KEY_ROLES | {"quantity", "price"}
+DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns, for the quotation's Details
+# What a lot line's price rests on besides what the list says, shown in words
+ASSUMED = ("working_assumed", "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed",
+           "device_from_model", "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed",
+           "storage_250_as_256_ssd", "gst_terms_assumed_cash")
+LAKH = 100_000
+
+
+def _read(layout: FileLayout, raw: dict[str, list[Line]]) -> list[SheetLayout]:
+    """The sheets to read: device sheets that exist, have a header and a column naming the device. A file with a
+    stock list and an inspection report of the same units reads the stock list (joining the two is for later)."""
+    usable = []
+    for sheet in layout.sheets:
+        roles = {c.role for c in sheet.columns}
+        if (sheet.kind in READABLE and sheet.sheet in raw and sheet.header_row is not None
+                and any(line.row == sheet.header_row for line in raw[sheet.sheet]) and roles & {"model", "processor"}):
+            usable.append(sheet)
+    lists = [s for s in usable if s.kind != "inspection_report"]
+    return lists or usable
+
+
+def grouping(layout: FileLayout, raw: dict[str, list[Line]]) -> dict[str, Grouping]:
+    """Each readable sheet's Grouping; {} when none is usable (the reader then merges as before)."""
+    out = {}
+    for sheet in _read(layout, raw):
+        width = max(len(line.cells) for line in raw[sheet.sheet])
+        cols = {c.column - 1: c.role for c in sheet.columns if 1 <= c.column <= width}
+        key = sorted(j for j, role in cols.items() if role in KEY_ROLES)
+        quantity = next((j for j, role in sorted(cols.items()) if role == "quantity"), None)
+        out[sheet.sheet] = Grouping(sheet.header_row, key, sorted(j for j, role in cols.items() if role in SENT_ROLES),
+                                    quantity)
+    return out
+
+
+def detail_columns(layout: FileLayout | None, sheet: str) -> list[tuple[int, str]]:
+    """A read sheet's columns about one unit (serial, grade, working, condition notes): (0-based column, role)."""
+    found = next((s for s in (layout.sheets if layout else []) if s.sheet == sheet), None)
+    if not found:
+        return []
+    return [(c.column - 1, c.role) for c in sorted(found.columns, key=lambda c: c.column) if c.role in DETAIL_ROLES]
+
+
+@dataclass
+class QuoteLine:
+    """One line of a lot's quotation: every unit of one config, as one price."""
+    brand: str
+    model: str
+    labels: dict  # the template's inputs (pricing.RowLabels): type, processor, ram, storage, display, touch, series...
+    seller_grade: str  # as the list wrote it
+    qty: int = 0
+    quote_as_is: float | None = None  # the template's quote per unit, GST included
+    quote_grade_a: float | None = None
+    fits: int = 0  # units fitting a To Purchase row
+    assumed: str = ""
+    note: str = ""  # why it has no price, in words
+    as_listed: str = ""
+    units: list[tuple[str, int]] = field(default_factory=list)  # (sheet, row) of each unit, when known
+
+    @property
+    def priced(self) -> bool:
+        return self.quote_as_is is not None or self.quote_grade_a is not None
+
+
+def _flags(r: dict) -> list[str]:
+    return [f.strip() for f in (r.get("flags") or "").split(",") if f.strip()]
+
+
+def _note(r: dict) -> str:
+    if r.get("quote_as_is_inr") is not None or r.get("quote_grade_a_inr") is not None:
+        return ""
+    if r["status"] in ("ask_njt", "impossible_config"):
+        return f"Ask NJT: {plain.clean(r['reason'])}" if r.get("reason") else "Ask NJT"
+    if r.get("missing"):
+        return f"missing: {plain.fields(r['missing'])}"
+    return plain.clean(r.get("reason") or "") or plain.outcome(r.get("outcome") or r["status"])
+
+
+def quote_lines(records: list[dict]) -> list[QuoteLine]:
+    """A lot's rows (records with lot_id) as quotation lines: rows of one brand, model, config and seller grade
+    together, their quantities added. Priced lines first, by As Is total, largest first."""
+    lines: dict[tuple, QuoteLine] = {}
+    for r in records:
+        ex = r.get("extracted") or {}
+        brand, model = (ex.get("brand") or "").strip(), (ex.get("model_raw") or "").strip()
+        labels = r.get("labels") or {}
+        grade = (ex.get("condition_raw") or "").strip()
+        key = (brand.lower(), model.lower(), json.dumps(labels, sort_keys=True) if labels else f"raw:{r['item']}",
+               grade.lower())
+        qty = r.get("qty") or 1
+        line = lines.get(key)
+        if line is None:
+            line = lines[key] = QuoteLine(brand, model, labels, grade, quote_as_is=r.get("quote_as_is_inr"),
+                                          quote_grade_a=r.get("quote_grade_a_inr"), note=_note(r),
+                                          assumed=plain.flags(", ".join(f for f in _flags(r) if f in ASSUMED)),
+                                          as_listed=ex.get("raw_span") or r["item"])
+        line.qty += qty
+        line.fits += qty if r.get("demand_match") == "match" else 0
+        rows = r.get("units") or ([r["row"]] if r.get("row") else [])
+        line.units += [(r.get("sheet") or "", row) for row in rows]
+    return sorted(lines.values(), key=lambda q: (not q.priced, -(q.quote_as_is or 0) * q.qty))
+
+
+def summary(lines: list[QuoteLine], cash_factor: float, expected_units: int = 0) -> dict:
+    """The lot's totals: units, lines, the quote As Is and Grade A (GST included), the cash equivalent, the average,
+    and what couldn't be priced. `expected_units`: the units the file holds, when known, to check none was lost."""
+    units = sum(q.qty for q in lines)
+    priced = [q for q in lines if q.priced]
+    as_is = sum((q.quote_as_is or 0) * q.qty for q in priced)
+    grade_a = sum((q.quote_grade_a or 0) * q.qty for q in priced)
+    priced_units = sum(q.qty for q in priced)
+    return {"units": units, "lines": len(lines), "lines_not_priced": len(lines) - len(priced),
+            "units_not_priced": units - priced_units, "quote_as_is": round(as_is), "quote_grade_a": round(grade_a),
+            "cash_as_is": round(as_is / cash_factor), "avg_as_is": round(as_is / priced_units) if priced_units else None,
+            "units_fit": sum(q.fits for q in lines), "expected_units": expected_units,
+            "units_match_file": not expected_units or expected_units == units}
+
+
+def lot_ref(caption: str | None, file_name: str | None) -> str:
+    """What the trader called the lot: the caption's first line, else the file's name."""
+    text = ((caption or "").strip().splitlines() or [""])[0] or (file_name or "")
+    return re.sub(r"\s+", " ", text)[:80]
+
+
+def lakh(rupees: float | None) -> str:
+    return f"{rupees / LAKH:,.2f} lakh" if rupees else ""

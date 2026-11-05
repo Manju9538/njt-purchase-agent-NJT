@@ -418,7 +418,8 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
         model="stub", prompt_version="stub", usage=None))  # the caption, read on its own
     base = get_settings()
     settings = base.model_copy(update={"documents": {**base.documents, "pdf_enabled": True, "xlsx_enabled": True,
-                                                     "pages_per_call": 2, "rows_per_call": 50, "max_pages": 5}})
+                                                     "pages_per_call": 2, "rows_per_call": 50, "max_pages": 5},
+                                       "lots": {"quotation_dir": str(tmp_path / "quotations")}})
     pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=None, export_files=True)
     m = _messages()[0]
     files = {"list": ("list.pdf", "pdf"), "empty": ("empty.pdf", "pdf"), "long": ("long.pdf", "pdf"),
@@ -436,7 +437,8 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
         return next(r for r in out[message_id] if r.record_id.endswith("-att"))
 
     listed = [r for r in out["list"] if r.item_index is not None]
-    assert own("list").status == "document_read" and own("list").tab == "Offers Log"
+    assert (own("list").status, own("list").tab) == ("lot_quoted", "Lots")  # a stock list is one lot (DEC-091)
+    assert listed and all(r.lot_id == own("list").record_id for r in listed)
     assert [r.page for r in listed] == [1, 2, None] and all(r.attachment_kind == "pdf" for r in listed), listed
     assert any(r.status == "needs_human" and "pages 3-3" in r.reason for r in out["list"])  # the failed part
     assert (own("empty").status, own("empty").tab) == ("pdf_no_items", "Escalations")
@@ -444,13 +446,63 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
     assert (own("long").status, own("long").tab) == ("document_too_large", "Escalations")
     assert (own("broken").status, own("broken").tab) == ("document_unreadable", "Escalations")
     assert [(r.status, r.tab) for r in out["allfail"]] == [("attachment_linked", "Escalations")]
-    assert (own("lot").status, own("lot").tab) == ("document_lot_price", "Escalations") and "3.5 lakh" in own("lot").reason
+    assert (own("lot").status, own("lot").tab) == ("lot_quoted", "Lots") and own("lot").lot["list_price"] == "3.5 lakh full lot"
     assert [r.row for r in out["sheet"] if r.item_index is not None] == [2, 3]
     caption = [r for r in out["caption"] if r.item_index is not None and not r.attachment_kind]
     assert len(caption) == 1 and "caption_with_list" in caption[0].flags  # the caption's own offer, kept
     assert [r.status for r in unread if r.record_id.endswith("-att")] == ["attachment_linked"]
     units = [r for r in out["units"] if r.item_index is not None]  # one item per distinct laptop, its count the qty
     assert [(r.row, r.qty) for r in units] == [(2, 3), (5, 2)] and all("identical_rows_merged" in r.flags for r in units)
+    assert own("units").lot["units"] == 5 and (tmp_path / "quotations" / own("units").lot["quotation"]).exists()
+
+
+def test_a_large_register_loses_no_unit(tmp_path):
+    """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
+    notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the
+    quotation's Details holds every unit once. Invented rows only."""
+    from openpyxl import load_workbook
+
+    from purchase_agent.core import documents
+    from purchase_agent.core.documents import Line
+    from purchase_agent.njt import lot_workbook, lots
+    from purchase_agent.njt.extract import ColumnOf, FileLayout, SheetLayout
+
+    header = ["Tag No", "Grade", "Serial No", "Make", "Model", "CPU", "Generation", "RAM Capacity", "SSD Capacity",
+              "Screen Size", "Panel", "Hinge", "Status", "Remarks"]
+    models = [("Dell", "Latitude 5490", "i5", "8"), ("HP", "EliteBook 840 G5", "i5", "8"), ("Lenovo", "T480", "i7", "8"),
+              ("Dell", "Latitude 7400", "i5", "8"), ("HP", "ProBook 440 G7", "i3", "10"), ("Lenovo", "L490", "i5", "8")]
+    raw = [Line(1, ["Lot 999 register (invented)"]), Line(2, header)]
+    for n in range(2000):
+        make, model, cpu, gen = models[n % 6]
+        raw.append(Line(n + 3, [f"T{n:05d}", "ABC"[n % 3], f"SN{n:07d}X", make, model, cpu, gen, "8GB", "256GB", "14",
+                                f"scratch {n % 7}", f"hinge {n % 11}", "Working" if n % 5 else "Dead", f"note {n}"]))
+    raw.append(Line(2003, ["", "", "", "", "", "", "", "", "", "", "", "", "", "Total 2000"]))
+    roles = ["unit_id", "grade", "unit_id", "brand", "model", "processor", "generation", "ram", "storage", "screen",
+             "detail", "detail", "working", "detail"]
+    layout = FileLayout(sheets=[SheetLayout(sheet="Register", kind="inspection_report", header_row=2,
+                                            columns=[ColumnOf(column=j, role=r) for j, r in enumerate(roles, start=1)])])
+    g = lots.grouping(layout, {"Register": raw})["Register"]
+    lines = [line for line in documents.group(raw, g) if line.members]
+    units = sorted(row for line in lines for row in line.members)
+    assert units == list(range(3, 2003)) and sum(line.count for line in lines) == 2000  # each unit once, none lost
+    assert len(lines) <= 6 * 3 * 2 and all("SN" not in c and "scratch" not in c for line in lines for c in line.cells)
+
+    records = [dict(record_id=f"m-d{n}", item_index=n, qty=line.count, units=line.members, sheet="Register",
+                    labels={"type": "Laptop", "processor": line.cells[4]}, quote_as_is_inr=10000.0,
+                    quote_grade_a_inr=12000.0, status="priced", flags="", item=line.cells[3], demand_match="none",
+                    extracted={"brand": line.cells[2], "model_raw": line.cells[3], "condition_raw": line.cells[1],
+                               "raw_span": " ".join(line.cells)})
+               for n, line in enumerate(lines, start=1)]
+    q = lots.quote_lines(records)
+    totals = lots.summary(q, 1.09, expected_units=2000)
+    assert totals["units"] == 2000 and totals["units_match_file"]
+    path = lot_workbook.write(tmp_path / "q.xlsx", title="invented", lines=q, totals=totals, cash_factor=1.09,
+                              raw={"Register": raw}, layout=layout, basis=[("Pricing", "invented")])
+    wb = load_workbook(path)
+    details = [r for r in wb["Details"].iter_rows(min_row=2, values_only=True) if r[1]]
+    assert sorted(r[1] for r in details) == list(range(3, 2003))  # Details: every unit once
+    assert {r[4] for r in details} >= {"T00000", "T01999"}  # with its own tag, as the seller wrote it
+    assert wb["SRC - Register"].max_row == 2003  # the seller's sheet kept whole
 
 
 def test_no_question_goes_silent(tmp_path):
