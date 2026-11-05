@@ -4,7 +4,7 @@ price as written."""
 
 import pytest
 
-from purchase_agent.njt.decide import ESCALATIONS, OFFERS_LOG, WINNING, Rules, decide, route
+from purchase_agent.njt.decide import ESCALATIONS, OFFERS_LOG, WINNING, Rules, decide, lots_quote, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.normalise import parse_price
 
@@ -148,6 +148,45 @@ DEMAND = Demand.from_rows([  # invented rows in the sheet's own spellings; the n
     (12, {"Item_group": "Laptops", "Brand": "Any", "Processor": "I5-11TH", "Source": "B2C"}),  # any brand (DEC-074)
 ], CFG)
 
+
+
+def test_lots_quote_rows_and_totals():
+    """DEC-090: every row of a lot lands in Lots Quote with both grades' targets and target x quantity, in the order
+    read, then one total row per lot; rows that couldn't be priced are counted, not summed. A caption's own offer and
+    an ordinary offer don't appear."""
+    base = dict(chat="chat", sender="Trader", sender_phone="+919811111111", sent_at="2026-11-06T10:00:00+05:30",
+                item="Dell 5490 i5-8 8/256", extracted=None, sheet_labels="", condition=None, gst_terms=None, qty=None,
+                their_price_inr=None, target_inr=None, target_basis=None, target_grade_a_inr=None,
+                target_as_is_inr=None, status="priced", outcome="reference_target", reason="", missing="", flags="",
+                attachment_kind="pdf", media_ref="data/media/list.pdf", page=None, sheet="", row=None)
+    lot = [
+        dict(base, record_id="m9-att", message_id="m9", item_index=None, status="document_lot_price",
+             reason="pdf: 1 page, 3 items read; priced in Lots Quote: 2 of 3 rows; a price for the whole list: 2.5 lakh all"),
+        dict(base, record_id="m9-1", message_id="m9", item_index=1, attachment_kind=None, flags="caption_with_list"),
+        dict(base, record_id="m9-d10", message_id="m9", item_index=10, status="ask_njt", outcome="ask_njt", qty=5,
+             reason="no row for this processor", page=1, row=12),
+        dict(base, record_id="m9-d1", message_id="m9", item_index=1, qty=10, target_grade_a_inr=15000.0,
+             target_as_is_inr=12000.0, flags="working_assumed, screen_not_stated", page=1, row=3),
+        dict(base, record_id="m9-d2", message_id="m9", item_index=2, condition="grade_a", target_inr=20000.0,
+             target_basis="grade_a", target_grade_a_inr=20000.0, target_as_is_inr=16000.0, page=1, row=4),
+        dict(base, record_id="m8-1", message_id="m8", item_index=1, attachment_kind=None, media_ref=None, qty=2,
+             target_grade_a_inr=10000.0, target_as_is_inr=8000.0, flags="text_stock_list"),
+        dict(base, record_id="m7-1", message_id="m7", item_index=1, attachment_kind=None, media_ref=None, qty=3,
+             target_inr=9000.0, target_basis="as_is"),
+    ]
+    rows = {r["row_id"]: r for r in lots_quote(lot)}
+    assert list(rows) == ["m9-d1", "m9-d2", "m9-d10", "m9-total", "m8-1", "m8-total"]
+    d1, d2, d10, total = rows["m9-d1"], rows["m9-d2"], rows["m9-d10"], rows["m9-total"]
+    assert (d1["total_grade_a"], d1["total_as_is"]) == (15000.0 * 10, 12000.0 * 10)
+    assert (d2["target_grade_a"], d2["total_grade_a"]) == (20000.0, None)  # no quantity: no total
+    assert d10["status"].startswith("Ask NJT") and d10["total_grade_a"] is None
+    assert (total["total_grade_a"], total["total_as_is"], total["qty"]) == (150000.0, 120000.0, 15)
+    assert total["status"] == "2 of 3 rows priced; 1 priced without a quantity, left out of the totals"
+    assert total["their_price"] == "2.5 lakh all"
+    assert d1["file_link"] == "no link yet" and rows["m8-1"]["file_link"] == ""  # no Drive folder; a text list has no file
+    assert d1["condition"] == "not stated" and d1["where"] == "page 1, row 3"
+    assert d1["assumed"] == "working assumed, screen size not stated"
+    assert (rows["m8-total"]["total_grade_a"], rows["m8-total"]["total_as_is"]) == (20000.0, 16000.0)
 
 @pytest.mark.parametrize("offer, result, rows, flags", [
     ({"brand": "Dell", "cpu_tier": "i5", "cpu_gen": 8}, "match", ("3", "4"), ()),  # two pools, both recorded

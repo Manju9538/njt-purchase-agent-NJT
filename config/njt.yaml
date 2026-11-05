@@ -262,7 +262,7 @@ outputs:
   google_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # "NJT Purchase Agent"
   real_data_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # the sheet real chats may go to. Real chats go to google_sheet_id only when it equals this (Hard rule 5)
   google_service_account_json_env: GOOGLE_SA_JSON
-  tabs: [Offers Log, Winning, Lost, Escalations, Approve Replies, Trader Questions, Traders, Pushes, Autonomy, PO Tracking, Control]  # 26 Oct: Pending Replies → Approve Replies, Needs Reply → Trader Questions (jobs --setup-sheet renames them)
+  tabs: [Offers Log, Winning, Lost, Escalations, Lots Quote, Approve Replies, Trader Questions, Traders, Pushes, Autonomy, PO Tracking, Control]  # 26 Oct: Pending Replies → Approve Replies, Needs Reply → Trader Questions (jobs --setup-sheet renames them)
   header_row: 2                       # 26 Oct: row 1 of each tab says what the tab is for; the column names are on row 2
 
 eval:
@@ -279,4 +279,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.35.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.36.0"               # on every record, with the model, prompt version and config hash

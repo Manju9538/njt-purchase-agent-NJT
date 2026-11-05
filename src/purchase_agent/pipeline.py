@@ -217,8 +217,10 @@ class Pipeline:
                 status, reason = "not_an_offer", "the offer is the attached list"
             return records + [Record(**self._base(m), **versions, status=status, reason=reason)]
         # Record ids use the item's position, not the LLM's item_index, so they can't collide.
-        caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
-        if not list_items and len(caption) > (self.s.decide.get("text_list_over_items") or len(caption)):
+        over = self.s.decide.get("text_list_over_items")
+        text_list = not list_items and bool(over) and len(ex.items) > over
+        caption = [self.item(m, f"-{n}", item, versions, lot=text_list) for n, item in enumerate(ex.items, start=1)]
+        if text_list:
             # a stock list pasted as text: a lot, handled as a list (DEC-061)
             caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, TEXT_LIST]))}) for r in caption]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
@@ -286,7 +288,10 @@ class Pipeline:
         status = f"{kind}_no_items" if not items else "document_lot_price" if list_prices else "document_read"
         if not items and kinds and kinds <= PAPERWORK:  # an invoice, e-way bill, ledger…: recorded, not a buyer's job (DEC-048)
             status = "document_not_offer"
-        reason = "; ".join([read, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
+        priced = sum(r.item_index is not None and any(v is not None for v in (r.target_grade_a_inr, r.target_as_is_inr,
+                                                                              r.target_inr)) for r in records)
+        lots = [f"priced in Lots Quote: {priced} of {items} rows"] if items else []
+        reason = "; ".join([read, *lots, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
                             *(k.replace("_", " ") for k in sorted(kinds - {"stock_list", "other"})), *dict.fromkeys(notes)])
         return [Record(**own, status=status, reason=reason[:300]), *records]
 
@@ -309,10 +314,12 @@ class Pipeline:
                 return p
         return None
 
-    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
-        """One offer item's record, before decide(). The eval also runs gold items through here."""
+    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
+             lot: bool = False) -> Record:
+        """One offer item's record, before decide(). The eval also runs gold items through here. `listed`: a row of a
+        stock list file; `lot`: one of a text message's many items (DEC-061). Both keep both grades' targets."""
         try:
-            return self._price_item(m, suffix, item, versions, listed)
+            return self._price_item(m, suffix, item, versions, listed, lot)
         except Exception as e:
             return self._failed(m, suffix, "pricing", e, intent=versions["intent"], asks=versions.get("asks", []), model=versions["model"],
                                 prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
@@ -333,7 +340,8 @@ class Pipeline:
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
         return rec.model_copy(update={"flags": ", ".join(filter(None, [rec.flags, "details_carried_over"]))})
 
-    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
+    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
+                    lot: bool = False) -> Record:
         cfg = self.s.pricing
         n = normalise(item, cfg)
         summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
@@ -369,7 +377,7 @@ class Pipeline:
                     priced = again
         if priced.status == "priced":
             basis, target, tflags = target_for(priced, n.condition, cfg)
-            if listed and basis is None:  # a stock list's row with no grade stated: both, for the buyer only (DEC-045)
+            if listed or lot:  # a lot's row: both grades, for the buyer only (DEC-045, DEC-090)
                 grades = _both_grades(priced, cfg)
             flags += tflags
             quote = priced.targets[basis].quote_inr if basis else None

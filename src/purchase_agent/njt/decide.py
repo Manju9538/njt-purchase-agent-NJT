@@ -7,6 +7,7 @@ offer_status as the negotiation moves.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -111,6 +112,10 @@ AUTONOMY = Tab("Autonomy", ("window", "agent_share", "by_the_agent", "for_a_pers
 # DEC-046: what traders asked that only a person can answer (and what the agent did about each question)
 NEEDS_REPLY = Tab("Trader Questions", ("ask_id", "date", "trader", "trader_phone", "asked", "summary", "status",
                                        "agent_did"), ("handled", "notes"))
+# DEC-090: every lot's rows as read and priced, for a buyer to quote from; never sent to the trader (DEC-026)
+LOTS_QUOTE = Tab("Lots Quote", ("row_id", "date", "trader", "trader_phone", "file_link", "where", "as_listed", "config",
+                                "condition", "qty", "their_price", "gst_terms", "target_grade_a", "target_as_is",
+                                "total_grade_a", "total_as_is", "assumed", "status"), ("decision", "buyer_quote", "notes"))
 RENAMED = {"Pending Replies": PENDING_REPLIES.name, "Needs Reply": NEEDS_REPLY.name}  # 26 Oct: names buyers can tell apart
 # 26 Oct: the note on each tab's first row, above its header (outputs.header_row), saying what the tab is for
 NOTES = {
@@ -123,6 +128,10 @@ NOTES = {
     LOST: "Offers that ended without a deal: the trader declined, didn't reply, or wanted more than we offered. Read only.",
     ESCALATIONS: "Offers and messages a person must handle, with the reason and a suggested next step. Assign a buyer; "
                  "tick resolved when it's done.",
+    LOTS_QUOTE.name: "Every stock list a trader sent (a file, or a message listing more than 15 items), one row per "
+                     "item as the agent read and priced it, then a total row per list. Targets are NJT's cash targets "
+                     "per piece at Grade A and As Is; totals are target x quantity. The trader gets no price from the "
+                     "agent: fill in your decision and quote, then reply to the trader yourself.",
     "Approve Replies": "Messages the agent wrote that need a buyer's OK before they go: tick approve (edit the text first "
                        "if you like). A suggestion is for you to send yourself from the WhatsApp Business app.",
     "Trader Questions": "Questions from traders that only a person can answer. The agent has told the trader you'll get "
@@ -230,3 +239,104 @@ def route(records: list[dict]) -> dict[str, list[dict]]:
         if r["tab"] != OFFERS_LOG:
             tabs[r["tab"]].append({**row, "status": "pending NJT confirmation"} if r["tab"] == WINNING else row)
     return tabs
+
+
+TEXT_LIST = "text_stock_list"  # pipeline.TEXT_LIST: an item of a stock list pasted as text (DEC-061)
+# What a lot row's price rests on besides what the list says: shown to the buyer in words
+ASSUMED = ("working_assumed", "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed",
+           "device_from_model", "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed",
+           "storage_250_as_256_ssd", "gst_terms_assumed_cash")
+
+
+def _flags(r: dict) -> list[str]:
+    return [f.strip() for f in (r.get("flags") or "").split(",") if f.strip()]
+
+
+def lot_item(r: dict) -> bool:
+    """A row of a lot (DEC-061): read from a stock list file, or one of a text message's many items."""
+    flags = _flags(r)
+    return (r.get("item_index") is not None and "caption_with_list" not in flags
+            and (r.get("attachment_kind") in DOCUMENTS or TEXT_LIST in flags))
+
+
+def _grade(r: dict, grade: str) -> float | None:
+    """A row's cash target at one grade: both are kept for a lot's rows; else the one its stated grade picked."""
+    v = r.get(f"target_{grade}_inr")
+    return v if v is not None else (r.get("target_inr") if r.get("target_basis") == grade else None)
+
+
+def _where(r: dict) -> str:
+    parts = [f"page {r['page']}" if r.get("page") else "", f"sheet {r['sheet']}" if r.get("sheet") else "",
+             f"row {r['row']}" if r.get("row") else ""]
+    return ", ".join(filter(None, parts)) or f"item {r['item_index']}"
+
+
+def _lot_status(r: dict) -> str:
+    if _grade(r, "grade_a") is not None or _grade(r, "as_is") is not None:
+        return "priced"
+    if r["status"] in ("ask_njt", "impossible_config"):
+        return f"Ask NJT: {plain.clean(r['reason'])}" if r.get("reason") else "Ask NJT"
+    if r.get("missing"):
+        return f"missing: {plain.fields(r['missing'])}"
+    return plain.outcome(r.get("outcome") or r["status"])
+
+
+def _read_order(r: dict) -> int:
+    """The order the rows were read in: a record id ends in the item's number ("-d12", "-3")."""
+    found = re.search(r"(\d+)$", r["record_id"])
+    return int(found.group(1)) if found else 0
+
+
+def _money(v: float | None) -> float | None:
+    return round(v, 2) if v is not None else None
+
+
+def lots_quote(records: list[dict]) -> list[dict]:
+    """The Lots Quote tab (DEC-090) for every lot among `records`, which hold all the records of each lot's message:
+    one row per item as the agent read and priced it, then the lot's total row. For a buyer only: the trader never
+    gets a price from the agent (DEC-026)."""
+    by_lot: dict[str, list[dict]] = {}
+    for r in records:
+        by_lot.setdefault(r["message_id"], []).append(r)
+    rows = []
+    for message_id, recs in by_lot.items():
+        items = sorted((r for r in recs if lot_item(r)), key=_read_order)
+        if not items:
+            continue
+        first = items[0]
+        link = next((r["media_ref"] for r in recs if (r.get("media_ref") or "").startswith("http")), "")
+        lot = {"date": first["sent_at"][:10], "trader": first.get("sender") or first["chat"],
+               "trader_phone": first.get("sender_phone"),
+               "file_link": link or ("no link yet" if first.get("attachment_kind") in DOCUMENTS else "")}
+        totals, pieces, priced, no_qty = {"grade_a": 0.0, "as_is": 0.0}, 0, 0, 0
+        for r in items:
+            per = {g: _grade(r, g) for g in totals}
+            qty = r.get("qty")
+            each = {g: per[g] * qty if per[g] is not None and qty else None for g in totals}
+            for g in totals:
+                totals[g] += each[g] or 0
+            pieces += qty or 0
+            if any(v is not None for v in per.values()):
+                priced += 1
+                no_qty += not qty
+            condition = r.get("condition")
+            rows.append({
+                "row_id": r["record_id"], **lot, "where": _where(r),
+                "as_listed": (r.get("extracted") or {}).get("raw_span") or r["item"], "config": _config(r) or r["item"],
+                "condition": plain.condition(condition) if condition not in (None, "unknown") else "not stated",
+                "qty": qty, "their_price": r.get("their_price_inr"),
+                "gst_terms": plain.gst(r["gst_terms"]) if r.get("gst_terms") not in (None, "unknown") else "",
+                "target_grade_a": _money(per["grade_a"]), "target_as_is": _money(per["as_is"]),
+                "total_grade_a": _money(each["grade_a"]), "total_as_is": _money(each["as_is"]),
+                "assumed": plain.flags(", ".join(f for f in _flags(r) if f in ASSUMED)), "status": _lot_status(r)})
+        whole = next((m.group(1).strip() for r in recs if r.get("item_index") is None
+                      for m in [re.search(r"a price for the whole list: ([^;]+)", r.get("reason") or "")] if m), "")
+        status = f"{priced} of {len(items)} rows priced"
+        if no_qty:
+            status += f"; {no_qty} priced without a quantity, left out of the totals"
+        rows.append({"row_id": f"{message_id}-total", **lot, "where": "TOTAL", "as_listed": "",
+                     "config": f"{len(items)} rows", "condition": "", "qty": pieces or None, "their_price": whole,
+                     "gst_terms": "", "target_grade_a": None, "target_as_is": None,
+                     "total_grade_a": _money(totals["grade_a"]) if priced else None,
+                     "total_as_is": _money(totals["as_is"]) if priced else None, "assumed": "", "status": status})
+    return rows
