@@ -284,8 +284,10 @@ def group(lines: list[Line], g: Grouping) -> list[Line]:
         key = tuple(c.strip().lower() for c in cells(line, g.key))
         if not any(key):
             continue
-        if g.quantity is not None:
-            out[(line.row,)] = Line(line.row, cells(line, g.sent), 1, [line.row])
+        if g.quantity is not None:  # the row already counts its units: its quantity cell, when it is a number
+            qty = cells(line, [g.quantity])[0].replace(",", "")
+            count = int(float(qty)) if re.fullmatch(r"\d+(\.0+)?", qty) and float(qty) > 0 else 1
+            out[(line.row,)] = Line(line.row, cells(line, g.sent), count, [line.row])
         elif key in out:
             out[key].count += 1
             out[key].members.append(line.row)

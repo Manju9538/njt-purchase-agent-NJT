@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from purchase_agent.core.documents import Grouping, Line
@@ -32,17 +33,31 @@ ASSUMED = ("working_assumed", "touch_assumed", "gpu_assumed", "screen_not_stated
 LAKH = 100_000
 
 
+def _ids(sheet: SheetLayout, lines: list[Line]) -> set[str]:
+    """A sheet's unit ids (serials, tags) below its header."""
+    cols = [c.column - 1 for c in sheet.columns if c.role == "unit_id"]
+    return {line.cells[j].strip().upper() for line in lines if line.row > (sheet.header_row or 0)
+            for j in cols if j < len(line.cells) and len(line.cells[j].strip()) >= 6}
+
+
 def _read(layout: FileLayout, raw: dict[str, list[Line]]) -> list[SheetLayout]:
-    """The sheets to read: device sheets that exist, have a header and a column naming the device. A file with a
-    stock list and an inspection report of the same units reads the stock list (joining the two is for later)."""
+    """The sheets to read: device sheets that exist, have a header and a column naming the device. Every one is
+    read: in NJT's real files several sheets hold different units (no serial shared). The one exception is an
+    inspection sheet whose unit ids mostly repeat a list's: the same units, read once (joining the two is for
+    later)."""
     usable = []
     for sheet in layout.sheets:
         roles = {c.role for c in sheet.columns}
         if (sheet.kind in READABLE and sheet.sheet in raw and sheet.header_row is not None
                 and any(line.row == sheet.header_row for line in raw[sheet.sheet]) and roles & {"model", "processor"}):
             usable.append(sheet)
-    lists = [s for s in usable if s.kind != "inspection_report"]
-    return lists or usable
+    listed = set().union(*(_ids(s, raw[s.sheet]) for s in usable if s.kind != "inspection_report"))
+    keep = []
+    for s in usable:
+        ids = _ids(s, raw[s.sheet]) if s.kind == "inspection_report" else set()
+        if not (ids and listed and len(ids & listed) >= len(ids) / 2):
+            keep.append(s)
+    return keep
 
 
 def grouping(layout: FileLayout, raw: dict[str, list[Line]]) -> dict[str, Grouping]:
@@ -72,7 +87,7 @@ class QuoteLine:
     brand: str
     model: str
     labels: dict  # the template's inputs (pricing.RowLabels): type, processor, ram, storage, display, touch, series...
-    seller_grade: str  # as the list wrote it
+    seller_grade: str = ""  # as the list wrote it; a mix with each grade's units ("A 40, B 30") when they differ
     qty: int = 0
     quote_as_is: float | None = None  # the template's quote per unit, GST included
     quote_grade_a: float | None = None
@@ -81,6 +96,16 @@ class QuoteLine:
     note: str = ""  # why it has no price, in words
     as_listed: str = ""
     units: list[tuple[str, int]] = field(default_factory=list)  # (sheet, row) of each unit, when known
+    grades: Counter = field(default_factory=Counter)  # the seller's grades and their units
+    their: list[tuple[float, int]] = field(default_factory=list)  # the seller's own price per unit, and its units
+
+    @property
+    def their_price(self) -> str:
+        """The seller's price per unit as written (a range when the line's rows differ); "" when none was given."""
+        if not self.their:
+            return ""
+        low, high = min(p for p, _ in self.their), max(p for p, _ in self.their)
+        return f"{low:,.0f}" if low == high else f"{low:,.0f}-{high:,.0f}"
 
     @property
     def priced(self) -> bool:
@@ -102,27 +127,34 @@ def _note(r: dict) -> str:
 
 
 def quote_lines(records: list[dict]) -> list[QuoteLine]:
-    """A lot's rows (records with lot_id) as quotation lines: rows of one brand, model, config and seller grade
-    together, their quantities added. Priced lines first, by As Is total, largest first."""
+    """A lot's rows (records with lot_id) as quotation lines: rows of one brand, model and config together, their
+    quantities added, as NJT's own quotations do; the seller's grades stay on the line as a mix. Priced lines first,
+    by As Is total, largest first."""
     lines: dict[tuple, QuoteLine] = {}
     for r in records:
         ex = r.get("extracted") or {}
         brand, model = (ex.get("brand") or "").strip(), (ex.get("model_raw") or "").strip()
         labels = r.get("labels") or {}
         grade = (ex.get("condition_raw") or "").strip()
-        key = (brand.lower(), model.lower(), json.dumps(labels, sort_keys=True) if labels else f"raw:{r['item']}",
-               grade.lower())
+        key = (brand.lower(), model.lower(), json.dumps(labels, sort_keys=True) if labels else f"raw:{r['item']}")
         qty = r.get("qty") or 1
         line = lines.get(key)
         if line is None:
-            line = lines[key] = QuoteLine(brand, model, labels, grade, quote_as_is=r.get("quote_as_is_inr"),
+            line = lines[key] = QuoteLine(brand, model, labels, quote_as_is=r.get("quote_as_is_inr"),
                                           quote_grade_a=r.get("quote_grade_a_inr"), note=_note(r),
                                           assumed=plain.flags(", ".join(f for f in _flags(r) if f in ASSUMED)),
                                           as_listed=ex.get("raw_span") or r["item"])
         line.qty += qty
+        line.grades[grade] += qty
+        if r.get("their_price_inr"):
+            line.their.append((r["their_price_inr"], qty))
         line.fits += qty if r.get("demand_match") == "match" else 0
         rows = r.get("units") or ([r["row"]] if r.get("row") else [])
         line.units += [(r.get("sheet") or "", row) for row in rows]
+    for line in lines.values():
+        named = {g: n for g, n in line.grades.items() if g}
+        line.seller_grade = (next(iter(named)) if len(named) == 1 and not line.grades.get("")
+                             else ", ".join(f"{g or 'not stated'} {n}" for g, n in line.grades.most_common()) if named else "")
     return sorted(lines.values(), key=lambda q: (not q.priced, -(q.quote_as_is or 0) * q.qty))
 
 
@@ -134,7 +166,9 @@ def summary(lines: list[QuoteLine], cash_factor: float, expected_units: int = 0)
     as_is = sum((q.quote_as_is or 0) * q.qty for q in priced)
     grade_a = sum((q.quote_grade_a or 0) * q.qty for q in priced)
     priced_units = sum(q.qty for q in priced)
+    their = [(p, n) for q in lines for p, n in q.their]
     return {"units": units, "lines": len(lines), "lines_not_priced": len(lines) - len(priced),
+            "their_total": round(sum(p * n for p, n in their)), "their_units": sum(n for _, n in their),
             "units_not_priced": units - priced_units, "quote_as_is": round(as_is), "quote_grade_a": round(grade_a),
             "cash_as_is": round(as_is / cash_factor), "avg_as_is": round(as_is / priced_units) if priced_units else None,
             "units_fit": sum(q.fits for q in lines), "expected_units": expected_units,

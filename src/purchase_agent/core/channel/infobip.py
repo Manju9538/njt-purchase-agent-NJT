@@ -99,11 +99,13 @@ class Infobip:
         msg_type, attachment = TYPES.get(kind, ("other", None))
         url = msg.get("url")
         text = msg.get("text") or msg.get("caption") or msg.get("title") or msg.get("payload") or ""
+        file_name = None
         if kind == "DOCUMENT":
             name = (msg.get("caption") or urlparse(url or "").path).strip().lower()
             attachment = next((k for ext, k in DOCUMENT_KINDS.items() if name.endswith(ext)), "other")
             if _FILE_NAME.match((msg.get("caption") or "").strip()) and not msg.get("text"):
                 text = ""  # the file's name, not something the trader wrote
+                file_name = msg["caption"].strip()
         frm, to = _digits(r.get("from")), _digits(r.get("to"))
         if not (r.get("messageId") or r.get("id")) or (direction == "inbound" and not frm):
             raise ValueError(f"{direction} message without a messageId or sender")
@@ -122,7 +124,7 @@ class Infobip:
             sender_phone=f"+{frm}" if frm else None,
             sender_role="trader" if direction == "inbound" else "staff", direction=direction,
             sent_at=self._time(r), text=text, msg_type=msg_type, attachment_kind=attachment, media_ref=url,
-            reply_to=(msg.get("context") or {}).get("id"),
+            reply_to=(msg.get("context") or {}).get("id"), file_name=file_name,
         )
 
     @staticmethod

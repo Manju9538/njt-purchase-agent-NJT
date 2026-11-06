@@ -165,7 +165,7 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     i5 = {"type": "Laptop", "processor": "I5-8TH", "ram": "8GB DDR4", "storage": "256SSD", "working": "Working"}
     rows = [
         dict(item, record_id="m9-d1", item_index=1, qty=40, units=list(range(3, 43)), labels=i5,
-             quote_as_is_inr=15000.0, quote_grade_a_inr=18000.0, flags="working_assumed",
+             quote_as_is_inr=15000.0, quote_grade_a_inr=18000.0, flags="working_assumed", their_price_inr=14000.0,
              extracted={"brand": "Dell", "model_raw": "Latitude 5490", "condition_raw": "A", "raw_span": "Dell 5490 i5"}),
         dict(item, record_id="m9-d2", item_index=2, qty=10, units=list(range(43, 53)), labels=i5,
              quote_as_is_inr=15000.0, quote_grade_a_inr=18000.0, demand_match="none",
@@ -186,6 +186,7 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     assert totals["quote_as_is"] == 15000 * 50 + 6000 * 5 and totals["quote_grade_a"] == 18000 * 50 + 7000 * 5
     assert totals["cash_as_is"] == round(totals["quote_as_is"] / 1.09) and totals["avg_as_is"] == round(780000 / 55)
     assert (totals["units"], totals["units_not_priced"], totals["units_match_file"]) == (58, 3, True)
+    assert (totals["their_total"], totals["their_units"], lines[0].their_price) == (14000 * 40, 40, "14,000")
     assert not lots.summary(lines, 1.09, expected_units=60)["units_match_file"]  # two units lost: said, not hidden
 
     assert decide("lot_quoted", rules=RULES) == ("lot_quoted", "Lots")
@@ -196,6 +197,7 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     row = tabs["Lots"][0]
     assert (row["lot_id"], row["units"], row["config_lines"], row["quote_as_is_lakh"]) == ("m9-att", 58, 3, 7.8)
     assert row["quotation"] == "on the agent's machine: T-58.xlsx" and row["file_link"] == "no link yet"
+    assert row["their_ask"] == "5.6 lakh: their prices x quantities (40 units)"  # a rate list's own prices
 
 
 @pytest.mark.parametrize("offer, result, rows, flags", [

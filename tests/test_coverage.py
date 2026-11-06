@@ -504,6 +504,15 @@ def test_a_large_register_loses_no_unit(tmp_path):
     assert {r[4] for r in details} >= {"T00000", "T01999"}  # with its own tag, as the seller wrote it
     assert wb["SRC - Register"].max_row == 2003  # the seller's sheet kept whole
 
+    # several device sheets hold different units in NJT's real files: all are read; only an inspection sheet whose
+    # tags repeat a list's (the same units) is read once
+    cols = [ColumnOf(column=1, role="unit_id"), ColumnOf(column=2, role="model"), ColumnOf(column=3, role="processor")]
+    same = [Line(1, ["Tag No", "Model", "CPU"]), *[Line(n + 2, [f"TAG{n:04d}", "T480", "i5"]) for n in range(10)]]
+    other = [Line(1, ["Tag No", "Model", "CPU"]), *[Line(n + 2, [f"OTH{n:04d}", "T480", "i5"]) for n in range(5)]]
+    sheets = [SheetLayout(sheet=n, kind=k, header_row=1, columns=cols)
+              for n, k in (("List", "stock_list"), ("QC same", "inspection_report"), ("QC other", "inspection_report"))]
+    assert set(lots.grouping(FileLayout(sheets=sheets), {"List": same, "QC same": same, "QC other": other})) == {"List", "QC other"}
+
 
 def test_no_question_goes_silent(tmp_path):
     """DEC-046: whatever a trader asks ends answered or with a person (Needs Reply), never silently. Here nothing

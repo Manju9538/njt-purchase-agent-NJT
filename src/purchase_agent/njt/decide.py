@@ -248,7 +248,8 @@ def _lot_row(r: dict) -> dict:
         "quote_as_is_lakh": _lakh(lot.get("quote_as_is")), "cash_lakh": _lakh(lot.get("cash_as_is")),
         "quote_grade_a_lakh": _lakh(lot.get("quote_grade_a")), "avg_per_unit": lot.get("avg_as_is"),
         "units_not_priced": lot["units_not_priced"], "units_fit_to_purchase": lot.get("units_fit"),
-        "their_ask": lot.get("list_price") or "",
+        "their_ask": lot.get("list_price") or (f"{_lakh(lot['their_total'])} lakh: their prices x quantities "
+                                                f"({lot['their_units']} units)" if lot.get("their_total") else ""),
         "quotation": file if file.startswith("http") else (f"on the agent's machine: {file}" if file else ""),
         "file_link": r["media_ref"] if (r.get("media_ref") or "").startswith("http") else "no link yet",
         "status": status, "item": f"lot: {lot['units']} units in {lot['lines']} config lines",

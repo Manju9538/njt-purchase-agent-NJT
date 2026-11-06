@@ -297,7 +297,8 @@ class Pipeline:
                     it = it.model_copy(update={"qty": merged})
                 n = sum(r.item_index is not None for r in records) + 1
                 r = self.item(m, f"-d{n}", it, versions, listed=True)
-                flags = ", ".join(filter(None, [r.flags, "identical_rows_merged" if merged else ""]))
+                rows_merged = len(chunk.members.get(row) or []) > 1 if chunk.members else bool(merged)
+                flags = ", ".join(filter(None, [r.flags, "identical_rows_merged" if rows_merged else ""]))
                 records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
                                                     "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
@@ -318,7 +319,7 @@ class Pipeline:
             records = [r.model_copy(update={"lot_id": own["record_id"]}) if r.item_index is not None else r for r in records]
             lines = lots.quote_lines([r.model_dump() for r in records if r.lot_id])
             totals = lots.summary(lines, self.s.pricing.cash_gst_factor, doc.units)
-            lot = {**totals, "lot_ref": lots.lot_ref(m.text, Path(m.media_ref or path.name).name),
+            lot = {**totals, "lot_ref": lots.lot_ref(m.text, _file_label(m)),
                    "list_price": "; ".join(dict.fromkeys(list_prices)),
                    "quotation": self._quotation(m, lines, totals, doc, layouts[0] if layouts else None)}
             status = "lot_quoted"
@@ -345,7 +346,7 @@ class Pipeline:
         basis = [
             ("Quotation", f"{trader}: {totals['units']} units in {totals['lines']} lines"),
             ("Received", f"{m.sent_at:%d %b %Y %H:%M}"),
-            ("Lot", lots.lot_ref(m.text, Path(m.media_ref or "").name)),
+            ("Lot", lots.lot_ref(m.text, _file_label(m)) or "(no name given)"),
             ("Units in the file", str(totals["expected_units"] or "not counted (read by the model)")),
             ("Units in this quotation", str(totals["units"])),
             ("Pricing", "NJT's Target-ROCE quotation template with the master quotation sheet's rates "
@@ -474,6 +475,11 @@ class Pipeline:
             missing=", ".join(missing), reason=priced.reason or "",
             flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels), labels=labels if listed else {},
         )
+
+
+def _file_label(m: Message) -> str | None:
+    """A file's own name, for a lot's name: as the sender's app gave it (live), or as the export attached it."""
+    return m.file_name or (Path(m.media_ref).name if m.source == "export" and m.media_ref else None)
 
 
 def context(messages: list[Message], m: Message, window: int) -> list[Message]:
