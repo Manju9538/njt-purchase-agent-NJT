@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from purchase_agent.njt import plain
+from purchase_agent.njt.specs import words as specs_words
 
 OFFERS_LOG, WINNING, LOST, ESCALATIONS, LOTS = "Offers Log", "Winning", "Lost", "Escalations", "Lots"
 DOCUMENTS = {"pdf", "spreadsheet"}  # stock lists: one the agent didn't read (switched off, file missing) goes to a buyer
@@ -93,7 +94,7 @@ TABS = (
     Tab(OFFERS_LOG, ("offer_id", "received_at", "trader", "trader_phone", "source", "item", "config", "condition",
                      "gst_terms", "qty", "their_price", "target_price", "ratio", "requirement_ref", "outcome",
                      "status", "missing", "flags", "media_link", "message_ref", "target_grade_a", "target_as_is",
-                     "our_counter")),
+                     "our_counter", "spec_check")),
     Tab(WINNING, ("offer_id", "date", "trader", "trader_phone", "config", "condition", "qty", "their_price",
                   "our_target", "ratio", "requirement_ref"), ("status", "buyer", "notes")),
     Tab(LOST, ("offer_id", "date", "trader", "trader_phone", "config", "qty", "their_last_price",
@@ -227,6 +228,7 @@ def _row(r: dict) -> dict:
                        + (f", row {r['row']}" if r.get("row") else ""),
         "reason": f"{plain.outcome(label)}: {plain.clean(r['reason'])}" if r["reason"] else plain.outcome(label),
         "suggested_next_step": _NEXT_STEP.get(label, ""),
+        "spec_check": specs_words(r.get("spec_check")),
         **(_lot_row(r) if r.get("lot") else {}),
     }
 
@@ -243,6 +245,9 @@ def _lot_row(r: dict) -> dict:
               if lot["lines"] else "nothing read")
     if not lot.get("units_match_file", True):
         status += f"; the file holds {lot['expected_units']} units, the quotation {lot['units']}: check it"
+    if lot.get("lines_spec_mismatch"):  # DEC-095: the web check found specs these models never came with
+        status += (f"; {lot['lines_spec_mismatch']} lines ({lot['units_spec_mismatch']} units) with specs that don't "
+                   f"match their model: see Spec Check in the quotation")
     if lot.get("lines_guessed"):  # DEC-092: the buyer checks these
         status += f"; {lot['lines_guessed']} lines ({lot['units_guessed']} units) with the processor guessed from the model: check"
     if not file:

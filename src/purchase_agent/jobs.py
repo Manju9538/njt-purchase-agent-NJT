@@ -813,7 +813,8 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         demand_file, paths = sources.demand_path(s), sources.pricing_paths(s)
         return Pipeline(s, _loaded("pricing", paths, lambda: PriceTemplate.load(s.pricing, *paths)),
                         _llm(s, key.get_secret_value()),
-                        _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None)
+                        _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None,
+                        check_specs=True)
 
     jobs = Jobs(s, store, channel(s), pipeline, media_folder(s))
     lap("start")

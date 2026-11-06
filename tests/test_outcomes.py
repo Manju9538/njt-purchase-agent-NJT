@@ -176,6 +176,34 @@ def test_per_piece_or_lot_from_the_price(text, kind, qty, unit, lot, note):
     assert (note in n.flags or note in n.missing) if note else not {"price_kind"} & set(n.missing)
 
 
+@pytest.mark.parametrize("offer, status, fields", [
+    ({"cpu_tier": "i5", "cpu_gen": 8, "screen_in": 14}, "ok", []),
+    ({"cpu_tier": "i5", "cpu_gen": 10}, "mismatch", ["cpu_gen"]),  # the model never had a 10th gen
+    ({"cpu_tier": "i9", "cpu_gen": 8}, "mismatch", ["cpu_tier"]),
+    ({"screen_in": 15.6}, "mismatch", ["screen_in"]),
+    ({"gpu_gb": 2}, "ok", []),  # a graphics card was an option
+    ({"touch": True, "ram_gb": 64}, "mismatch", ["ram_gb"]),
+    ({"device_type": "desktop"}, "mismatch", ["device_type"]),
+    ({}, "ok", []),  # nothing stated: nothing to check
+])
+def test_the_web_spec_check(offer, status, fields):
+    """DEC-095: an offer's stated specs against its model's (as a web search found them, invented here); code decides,
+    and only what the sources showed counts: an unknown field is never a mismatch."""
+    from purchase_agent.njt.specs import ModelSpec, ProcessorOption, check, words
+
+    spec = ModelSpec(found=True, model="Latitude 5490", device_type="laptop",
+                     processors=[ProcessorOption(cpu_tier=t, cpu_gen=g) for t in ("i3", "i5", "i7") for g in (7, 8)],
+                     screen_sizes_in=[14.0], touch="optional", graphics="optional", ram_types=["ddr4"], max_ram_gb=32,
+                     sources=["https://www.dell.com/x"])
+    result = check(spec, offer)
+    assert (result["status"], result["fields"]) == (status, fields), result
+    if status == "mismatch":
+        assert words(result).startswith("doesn't match: the Latitude 5490") and words(result).endswith("(https://www.dell.com/x)")
+    assert check(spec.model_copy(update={"found": False}), offer)["status"] == "unknown"  # a model not found: unknown
+    assert check(spec.model_copy(update={"graphics": "none"}), {"gpu_gb": 2})["fields"] == ["gpu_gb"]
+    assert "came with i3, i5 or i7 7th or 8th gen" in "; ".join(check(spec, {"cpu_tier": "i5", "cpu_gen": 10})["mismatches"])
+
+
 def test_a_lot_is_one_row_quoted_as_a_whole():
     """DEC-091: a stock list is one lot. Its rows become quotation lines, one per brand, model, config and seller
     grade, the same config written two ways landing on one line; the totals are each line's quote x quantity at As

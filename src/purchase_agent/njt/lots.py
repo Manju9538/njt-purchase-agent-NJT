@@ -101,6 +101,7 @@ class QuoteLine:
     units: list[tuple[str, int]] = field(default_factory=list)  # (sheet, row) of each unit, when known
     grades: Counter = field(default_factory=Counter)  # the seller's grades and their units
     their: list[tuple[float, int]] = field(default_factory=list)  # the seller's own price per unit, and its units
+    spec: dict | None = None  # DEC-095: the web spec check of its rows (a mismatch wins over ok)
 
     @property
     def their_price(self) -> str:
@@ -156,6 +157,8 @@ def quote_lines(records: list[dict]) -> list[QuoteLine]:
         line.grades[grade] += qty
         if r.get("their_price_inr"):
             line.their.append((r["their_price_inr"], qty))
+        if (s := r.get("spec_check")) and (line.spec is None or s["status"] == "mismatch"):
+            line.spec = s
         line.fits += qty if r.get("demand_match") == "match" else 0
         rows = r.get("units") or ([r["row"]] if r.get("row") else [])
         line.units += [(r.get("sheet") or "", row) for row in rows]
@@ -176,12 +179,14 @@ def summary(lines: list[QuoteLine], cash_factor: float, expected_units: int = 0)
     priced_units = sum(q.qty for q in priced)
     their = [(p, n) for q in lines for p, n in q.their]
     guessed = [q for q in priced if q.guessed]
+    unmatched = [q for q in lines if (q.spec or {}).get("status") == "mismatch"]
     return {"units": units, "lines": len(lines), "lines_not_priced": len(lines) - len(priced),
             "their_total": round(sum(p * n for p, n in their)), "their_units": sum(n for _, n in their),
             "units_not_priced": units - priced_units, "quote_as_is": round(as_is), "quote_grade_a": round(grade_a),
             "cash_as_is": round(as_is / cash_factor), "avg_as_is": round(as_is / priced_units) if priced_units else None,
             "units_fit": sum(q.fits for q in lines), "expected_units": expected_units,
             "lines_guessed": len(guessed), "units_guessed": sum(q.qty for q in guessed),
+            "lines_spec_mismatch": len(unmatched), "units_spec_mismatch": sum(q.qty for q in unmatched),
             "units_match_file": not expected_units or expected_units == units}
 
 

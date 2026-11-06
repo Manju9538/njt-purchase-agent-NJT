@@ -289,6 +289,14 @@ lots:                                 # DEC-091: a stock list sent as a file is 
     "thinkpad x390": i7 8
     "thinkpad x13 gen 2": i5 11
 
+specs:                                # DEC-095: the web spec check, an offer's specs against its model's
+  enabled: true
+  recheck: true                       # a mismatch: the trader is asked once to recheck, before any counter or recap; still not matching: a person
+  search_context_size: medium         # low cost more in a test (more searches)
+  allowed_domains: [dell.com, hp.com, lenovo.com, apple.com, acer.com, asus.com, microsoft.com, notebookcheck.net, icecat.biz]  # manufacturers first (the prompt says so), spec databases as the fallback
+  max_models_per_lot: 30              # a lot's models searched, the most units first (about $0.06-0.15 each, once)
+  parallel: 6                         # a lot's models searched at once
+
 extraction:
   previous_messages_context: 16       # DEC-060: earlier messages shown to the LLM, the agent's own included; revisions like "17 final" need the original offer in view
   item_lines_per_call: 50             # a message with more lines naming a processor is read in equal parts of at most this many, each part seeing the whole message. Measured 22 Oct: the wordiest list fits 50 such lines in 13,800 tokens and would reach the 16,000 cap near 58; the tersest reaches it between 80 and 91 (DEC-053)
@@ -319,4 +327,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.38.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.39.0"               # on every record, with the model, prompt version and config hash

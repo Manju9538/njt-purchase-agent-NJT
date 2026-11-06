@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.38.0, 348 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.39.0, 348 tests passing).
 
 Installing and running it on a machine is in `DEPLOYMENT.md`.
 
@@ -28,8 +28,9 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
    - above the band: the ladder, 5% below target, at target, then 5% above, each step only after the trader came down; "our rate stays" when they didn't;
    - Winning: a recap of the offer as the agent has it, subject to confirmation;
    - anything it can't take further: a person, and the trader hears "Noted sir, will check and get back to you".
-7. **Guardrails** (`njt/guardrails.py`) check every message before it goes (section 6).
-8. **The sheet** is updated within seconds; buyers approve counters there.
+7. **Spec check** (`njt/specs.py`): once an offer names its model, one web search per model (OpenAI's web search, manufacturer pages first, cached) gives the configurations it shipped with; code compares the offer's processor, screen, touch, graphics card and RAM with them. A mismatch: the trader is asked once to recheck before any counter or recap; still not matching, a person takes the offer. The Offers Log's `spec_check` column and each lot quotation line show the result with its source.
+8. **Guardrails** (`njt/guardrails.py`) check every message before it goes (section 6).
+9. **The sheet** is updated within seconds; buyers approve counters there.
 
 ## 3. Running it
 
@@ -87,6 +88,7 @@ Every rule is a setting, with a comment saying what it does.
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
 | `pricing.price_kind_by_size_inr` | 20000, 50000 | a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the second, asked between (NJT's rule) |
+| `specs.enabled`, `specs.recheck` | on, on | the web spec check, and the trader asked once to recheck a mismatch (about $0.06-0.15 per new model, once) |
 | `decide.max_asks`, `max_ask_rounds`, `max_idle_replies` | 2, 3, 2 | when the questions stop |
 | `decide.ask_timeout_hours`, `lost_after_hours` | 12, 48 | no answer to a question: a person; no reply after a counter: Lost |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |
@@ -94,7 +96,7 @@ Every rule is a setting, with a comment saying what it does.
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
 | `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
-| `versions.pipeline_version` | 0.38.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.39.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -126,6 +128,7 @@ These are enforced in code and covered by tests:
 | `njt/normalise.py`, `njt/vocabulary.py` | cleaning fields; brands, processors, model lines |
 | `njt/pricing.py`, `njt/pricing_extras.py`, `njt/sources.py` | the Target-ROCE engine; Mac, Chromebook and graphics; NJT's files, checked and versioned |
 | `njt/demand.py`, `njt/decide.py` | To Purchase matching; outcomes and tabs |
+| `njt/specs.py`, `njt/lots.py`, `njt/lot_workbook.py` | the web spec check; lots: grouping, quotation lines and totals; the quotation workbook |
 | `njt/conversation.py`, `njt/replies.py`, `njt/guardrails.py` | the conversation; every fixed message text; the checks before sending |
 | `njt/pushes.py`, `njt/alerts.py`, `njt/po_tracking.py`, `njt/plain.py` | pushes; buyer alerts; PO deadlines; the sheet's plain words |
 

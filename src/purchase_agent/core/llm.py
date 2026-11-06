@@ -95,14 +95,18 @@ class LLM:
 
     def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str,
               files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
-              max_output_tokens: int | None = None) -> LLMResult[T]:
+              max_output_tokens: int | None = None, web_search: dict | None = None) -> LLMResult[T]:
         """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail.
-        model and max_output_tokens override the config's (document reading uses both)."""
+        model and max_output_tokens override the config's (document reading uses both). web_search: the call searches
+        the web first (OpenAI's web_search tool, always used), with `allowed_domains` and `search_context_size` when
+        given; a `sources` list in the answer keeps only links the search returned."""
         c = self.cfg
         model = model or c.model
         parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
         if files:  # a text-only call keeps the key it always had (the cache)
             parts.append([[name, mime, hashlib.sha256(data).hexdigest(), c.pdf_detail] for name, data, mime in files])
+        if web_search is not None:
+            parts.append(["web_search", web_search])
         key = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
         path = CACHE_DIR / f"{key}.json"
         started = time.monotonic()
@@ -135,6 +139,13 @@ class LLM:
         )
         if c.prompt_cache in ("explicit", "off"):  # explicit mode with no breakpoint = no caching
             kwargs["prompt_cache_options"] = {"mode": "explicit"}
+        if web_search is not None:
+            tool: dict = {"type": "web_search"}
+            if web_search.get("allowed_domains"):
+                tool["filters"] = {"allowed_domains": list(web_search["allowed_domains"])}
+            if web_search.get("search_context_size"):
+                tool["search_context_size"] = web_search["search_context_size"]
+            kwargs.update(tools=[tool], tool_choice="required", include=["web_search_call.action.sources"])
         if c.reasoning_effort:
             kwargs["reasoning"] = {"effort": c.reasoning_effort}
         if c.temperature is not None:
@@ -168,11 +179,16 @@ class LLM:
             reasoning_tokens=u.output_tokens_details.reasoning_tokens,
         )
         usage.cost_usd = self._cost(usage, model)
+        searches = [item for item in response.output if item.type == "web_search_call"]
+        if searches and usage.cost_usd is not None:
+            usage.cost_usd += len(searches) * c.web_search_usd
         refusal = next((part.refusal for item in response.output if item.type == "message"
                         for part in item.content if part.type == "refusal"), None)
         # response.model is the snapshot that actually ran, not the configured alias
         seconds = round(time.monotonic() - started, 2)
         result = LLMResult(response.output_parsed, response.model, prompt_version, usage, False, seconds, seconds)
+        if result.parsed is not None and web_search is not None and hasattr(result.parsed, "sources"):
+            result.parsed.sources = _found(result.parsed.sources, response)
         if result.parsed is None:
             why = getattr(response.incomplete_details, "reason", None) if response.status == "incomplete" else None
             self._log(result, "output_cap" if why == "max_output_tokens" else "no_output")
@@ -192,6 +208,20 @@ class LLM:
                 **(usage or r.usage).__dict__}
         with _LOG_LOCK, USAGE_LOG.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
+
+
+def _found(cited: list[str], response) -> list[str]:
+    """The answer's sources that the search really returned (its sources and citations): a link the model wrote
+    from memory is dropped; with none left, the search's own first sources."""
+    seen = []
+    for item in response.output:
+        if item.type == "web_search_call":
+            seen += [s.url for s in (getattr(getattr(item, "action", None), "sources", None) or []) if getattr(s, "url", None)]
+        if item.type == "message":
+            seen += [a.url for part in item.content for a in (getattr(part, "annotations", None) or [])
+                     if getattr(a, "url", None)]
+    kept = [u for u in cited if any(u.rstrip("/") == s.rstrip("/") or u.rstrip("/") in s for s in seen)]
+    return list(dict.fromkeys(kept or seen[:3]))
 
 
 def spend(path: Path = USAGE_LOG) -> str:

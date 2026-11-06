@@ -233,8 +233,16 @@ ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:"},
 ONLY_FOR = {"en": " (for the {items})", "hi": " ({items} ke liye)"}
 
 
+SPEC_RECHECK = {"en": "Please recheck the specs sir: as far as we know {found}. Can you confirm?",
+                "hi": "Specs ek baar check kar lijiye: hamari jaankari mein {found}. Confirm kar dijiye?"}
+
+
 def question(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
     """The question for one detail, naming no items."""
+    if field == "spec":  # DEC-095: what the web check found, as the trader is asked to recheck it
+        found = next(((r.get("spec_check") or {}).get("mismatches") for r in records
+                      if (r.get("spec_check") or {}).get("mismatches")), [])
+        return SPEC_RECHECK.get(lang, SPEC_RECHECK["en"]).format(found="; ".join(found) or "these specs don't match the model")
     options = CHECKS.get(field) or QUESTIONS[field]
     if field == "price" and _all_flagged(records, "price_is_mrp"):
         options = PRICE_MRP

@@ -17,6 +17,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from purchase_agent.core.documents import Line
 from purchase_agent.njt.extract import FileLayout
 from purchase_agent.njt.lots import QuoteLine, detail_columns
+from purchase_agent.njt.specs import words as specs_words
 
 HEADER_FILL = PatternFill("solid", fgColor="0D77B6")  # NJT's quotations: Denim Blue headers, white text
 EDITABLE_FILL = PatternFill("solid", fgColor="FFF3E0")  # and light orange for cells a person changes
@@ -26,7 +27,7 @@ NOTE_FONT = Font(name="Urbanist", size=9, italic=True, color="808080")
 MONEY = "#,##0"
 SUMMARY = ["Ref Sheet", "Type", "Brand-Model", "Processor", "Ram", "Storage", "Disp Size", "Touch/No-Touch", "Series",
            "Working/Not Working", "GPU (GB)", "Seller Grade", "Qty", "Quote As Is", "Quote Grade A", "Grade",
-           "Quote Price", "Total", "Their Price", "Fits To Purchase", "Assumed", "Note", "As Listed"]
+           "Quote Price", "Total", "Their Price", "Fits To Purchase", "Assumed", "Note", "Spec Check", "As Listed"]
 COL = {name: chr(ord("A") + i) for i, name in enumerate(SUMMARY)}
 HEADER_ROW = 3  # row 1 says what the quotation is; the column names on row 3
 
@@ -75,7 +76,7 @@ def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_
             "Working/Not Working": lab.get("working", ""), "GPU (GB)": lab.get("gpu_gb"),
             "Seller Grade": q.seller_grade, "Qty": q.qty, "Quote As Is": q.quote_as_is,
             "Quote Grade A": q.quote_grade_a, "Grade": "As Is", "Their Price": q.their_price, "Fits To Purchase": q.fits or None,
-            "Assumed": q.assumed, "Note": q.note, "As Listed": q.as_listed,
+            "Assumed": q.assumed, "Note": q.note, "Spec Check": specs_words(q.spec), "As Listed": q.as_listed,
         }
         for col, name in enumerate(SUMMARY, start=1):
             if name in values:

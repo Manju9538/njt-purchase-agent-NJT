@@ -25,7 +25,8 @@ from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
-from purchase_agent.njt import lot_workbook, lots
+from purchase_agent.njt import lot_workbook, lots, specs
+from purchase_agent.njt.vocabulary import canonical_brand
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
@@ -93,6 +94,7 @@ class Record(BaseModel):
     labels: dict = {}  # the template's inputs as priced (pricing.RowLabels), for a lot's quotation
     quote_grade_a_inr: float | None = None  # a lot row's quote per unit at each grade, GST included (DEC-091)
     quote_as_is_inr: float | None = None
+    spec_check: dict | None = None  # DEC-095: the offer's specs against the model's, from the web (njt/specs.check)
     thread_id: str = ""  # the offer this version belongs to: its sheet rows are keyed by it (B2); "" offline
     last_counter_inr: float | None = None  # our last counter, in the trader's GST terms
     lost_reason: str = ""  # price_above_band / trader_declined / no_reply
@@ -162,8 +164,9 @@ def _summary(i: ExtractedItem) -> str:
 
 class Pipeline:
     def __init__(self, settings: Settings, sheet: PriceTemplate, llm: LLM, demand: Demand | None = None,
-                 export_files: bool = False) -> None:
+                 export_files: bool = False, check_specs: bool = False) -> None:
         self.s = settings
+        self.check_specs = check_specs  # DEC-095: the web spec check, on the live path (jobs) and the simulator
         self.sheet = sheet
         self.llm = llm
         self.demand = demand  # None: no demand data, so rule 6 rules nothing out
@@ -243,7 +246,9 @@ class Pipeline:
         from the model, NJT's storage and device rules) and quoted on the Lots tab; the trader gets no price."""
         own = dict(**self._base(m, "-lot"))
         rows = []
-        for n, (it, flag) in enumerate(self._model_cpus(m, items), start=1):
+        resolved = self._model_cpus(m, items)
+        self._prefetch_specs([it for it, _ in resolved])
+        for n, (it, flag) in enumerate(resolved, start=1):
             r = self.item(m, f"-{n}", it, versions, listed=True)
             flags = ", ".join(dict.fromkeys(filter(None, [*_split(flag), *_split(r.flags), TEXT_LIST if text_list else ""])))
             rows.append(r.model_copy(update={"flags": flags, "lot_id": own["record_id"]}))
@@ -321,6 +326,7 @@ class Pipeline:
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
         cpus = self._model_cpus(m, [it for _, it, *_ in read], [chunk.sheet for chunk, *_ in read])
+        self._prefetch_specs([it for it, _ in cpus])
         for (chunk, _, versions, page, row, merged), (it, cpu_flag) in zip(read, cpus):
             n = sum(r.item_index is not None for r in records) + 1
             r = self.item(m, f"-d{n}", it, versions, listed=True)
@@ -402,6 +408,46 @@ class Pipeline:
             if a.get("storage_type") and q.storage_type is None:
                 fill["storage_type"] = a["storage_type"]
         return fill
+
+    def _spec_check(self, m: Message, q) -> dict | None:
+        """DEC-095: the offer's stated specs against its model's, from one web search per model (cached); None when
+        it isn't checked (switched off, no model named, offline), "unknown" when the search found nothing usable."""
+        cfg = getattr(self.s, "specs", None) or {}
+        if not (self.check_specs and cfg.get("enabled") and self.llm) or not (name := specs.model_name(q.brand, q.model)):
+            return None
+        try:
+            result = specs.lookup(self.llm, name, cfg)
+        except Exception:
+            self.calls.append({"line": m.line_no, "source": "error"})
+            return specs.check(None, {})
+        self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
+                           **({} if result.from_cache else result.usage.__dict__)})
+        return specs.check(result.parsed, {k: getattr(q, k) for k in ("device_type", "cpu_tier", "cpu_gen", "screen_in",
+                                                                       "touch", "gpu_gb", "ram_gb", "ram_type")})
+
+    def _prefetch_specs(self, items: list) -> None:
+        """DEC-095: a lot's models searched before its rows are priced, several at once (specs.parallel), the most
+        units first, at most specs.max_models_per_lot; the rows then find them in the cache."""
+        cfg = getattr(self.s, "specs", None) or {}
+        if not (self.check_specs and cfg.get("enabled") and self.llm):
+            return
+        units: dict[str, int] = {}
+        for it in items:
+            if name := specs.model_name(canonical_brand(it.brand) or it.brand, it.model_raw):
+                units[name] = units.get(name, 0) + (it.qty or 1)
+        names = sorted(units, key=lambda n: -units[n])[: cfg.get("max_models_per_lot", 30)]
+        if not names:
+            return
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(name: str) -> None:
+            try:
+                specs.lookup(self.llm, name, cfg)
+            except Exception:
+                pass  # its rows say "couldn't check"
+
+        with ThreadPoolExecutor(max(1, cfg.get("parallel", 6))) as pool:
+            list(pool.map(one, names))
 
     def _model_cpus(self, m: Message, items: list, sheets: list[str] | None = None) -> list[tuple]:
         """DEC-092 (lots only): each row's processor tier and generation, when it doesn't say, from its model: NJT's
@@ -538,6 +584,9 @@ class Pipeline:
             status = "incomplete" if missing else "reference_priced"
         shown = assumed or priced
         labels = shown.labels.model_dump(exclude_none=True) if shown.labels else {}
+        spec = self._spec_check(m, q)
+        if spec and spec["status"] == "mismatch":
+            flags.append("spec_mismatch")
         return Record(
             **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
             item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
@@ -547,6 +596,7 @@ class Pipeline:
             target_inr=round(target, 2) if target is not None else None, quote_inr=quote, ratio=ratio, **grades,
             missing=", ".join(missing), reason=priced.reason or "",
             flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels), labels=labels if listed else {},
+            spec_check=spec,
         )
 
 

@@ -76,7 +76,7 @@ def main() -> None:
     if not key:
         raise SystemExit("OPENAI_API_KEY isn't set")
     pipe = Pipeline(s, PriceTemplate.load(s.pricing, *sources.pricing_paths(s)), LLM(s.llm, key.get_secret_value()),
-                    Demand.load(ROOT / "eval" / "synthetic" / "to_purchase.csv", s.demand))
+                    Demand.load(ROOT / "eval" / "synthetic" / "to_purchase.csv", s.demand), check_specs=True)
     jobs = Jobs(s, store, channel, pipe)
     sheet = None if args.no_sheet else output_sheet(s)
     clock = datetime.now(IST) - timedelta(hours=2)

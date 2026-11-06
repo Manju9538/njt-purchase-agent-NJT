@@ -473,6 +473,32 @@ def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
     assert len(c.store.offers(c.chat, ("open",))) == 1
 
 
+def test_specs_that_dont_match_the_model_are_rechecked_once(tmp_path):
+    """DEC-095: an offer whose specs don't match its model (the web check) is not countered: the trader is asked
+    first, once, quoting what the check found, and the message passes the guardrails (a model number and a
+    generation are not prices). A corrected answer lets the counter go; specs that still don't match go to a person."""
+    mismatch = {"status": "mismatch", "fields": ["cpu_gen"], "model": "Latitude 5490", "source": "https://www.dell.com/x",
+                "mismatches": ["the Latitude 5490 came with i3, i5 or i7 7th or 8th gen"]}
+    fine = {**mismatch, "status": "ok", "fields": [], "mismatches": []}
+    for answer, fixed in (("sorry, i5 8th", True), ("yes i5 10th", False)):
+        c = Chat(tmp_path / answer.split()[0].strip(","))
+        c.says("offer", 0, "Dell 5490 i5 10th 8/256 20 pcs 19k cash", [item(spec_check=mismatch, flags="spec_mismatch")])
+        out = c.step(1)
+        assert not any(r["action"] == "counter_at_target" for r in out)
+        ask = [r for r in out if r["action"] == "ask_missing"][-1]
+        assert "Please recheck the specs" in ask["text"] and "7th or 8th gen" in ask["text"], ask["text"]
+        assert "price" not in (ask["detail"] or "").lower(), ask["detail"]  # only blocked by the switched-off sending
+        c.sent(2)
+        c.says("answer", 3, answer, [item("details_answer", spec_check=fine if fixed else mismatch)])
+        later = c.step(4)
+        if fixed:
+            assert any(r["action"] == "counter_at_target" for r in later), [r["action"] for r in later]
+        else:
+            o = c.offer()
+            assert o["status"] == "escalated" and "still don't match" in o["record"]["reason"], o["record"]["reason"]
+            assert not any(r["action"] == "counter_at_target" for r in later)
+
+
 def test_messages_quote_what_they_are_about(tmp_path):
     """26 Oct: a question about the offer quotes the trader's offer, not their last answer; a counter quotes where
     they stated the price it answers; a Grade A check quotes where they said Grade A."""

@@ -123,8 +123,10 @@ MINOR = {*replies.CHECKS, "qty"}  # DEC-084: details that never hold an offer ba
 
 
 def _lacking(r: dict, key: str) -> set[str]:
-    """What a question asked that the record still lacks: a minor detail, its own field; any other, the parts the
-    pricing still misses."""
+    """What a question asked that the record still lacks: a minor detail, its own field; the spec recheck, while the
+    specs still don't match the model (DEC-095); any other, the parts the pricing still misses."""
+    if key == "spec":
+        return {"spec"} if (r.get("spec_check") or {}).get("status") == "mismatch" else set()
     return {p for p in key.split("+") if (not r.get(p) if p in MINOR else p in _missing(r))}
 
 
@@ -821,7 +823,12 @@ class Conversation:
         idle = 0 if len(left) < len(keys) else (st.get("idle") or 0) + 1
         times = st.get("ask_times") or {}
         stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
-        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2)]
+        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2) or (k == "spec" and replied)]
+        if "spec" in ended:  # DEC-095: asked once; still not the model's specs: a person checks it
+            found = (o["record"].get("spec_check") or {}).get("mismatches") or []
+            self._hand_over(o["chat_id"], o, "the specs still don't match the model after a recheck: " + "; ".join(found),
+                            now, quote=replied[-1].message_id if replied else None)
+            return False
         if needed := [k for k in ended if not set(k.split("+")) <= MINOR]:  # the trader hears it was noted (DEC-062)
             why = "no reply" if not replied else f"asked {max(times.get(k, 1) for k in needed)} times, not answered"
             self._hand_over(o["chat_id"], o, f"asked for {plain.fields(','.join(needed))}: {why}", now,
@@ -1163,6 +1170,9 @@ class Conversation:
                 keys.append(key)
         if self.s.decide.get("ask_quantity") and not r.get("qty") and "qty" not in asked:
             keys.append("qty")
+        if ((getattr(self.s, "specs", None) or {}).get("recheck", True) and "spec" not in asked
+                and (r.get("spec_check") or {}).get("status") == "mismatch"):
+            keys.insert(0, "spec")  # DEC-095: the trader rechecks first, before any counter or recap; once
         return keys
 
     def _rank(self, key: str) -> int:
