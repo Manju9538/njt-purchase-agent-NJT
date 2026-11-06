@@ -307,6 +307,55 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
     assert row.status != "ask_njt" and row.target_grade_a_inr, (row.status, row.reason)
 
 
+def test_a_lot_row_with_only_a_model_is_priced_from_the_model(engine):
+    """DEC-092 (lots only): a row giving only its model gets its processor from NJT's table (the skill's), else from
+    one guess call, flagged for the buyer, and RAM and storage from the base config (8 GB, 256 GB SSD); a guess the
+    model isn't sure of leaves the row unpriced. A text offer with only a model is still asked (DEC-032)."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.extract import ExtractedItem, ModelGuess, ModelGuesses
+    from purchase_agent import pipeline as pl
+
+    pipe = pl.Pipeline(get_settings(), engine, llm=object())
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
+    blank = dict(item_index=0, raw_span="", references_previous=False, device_type="laptop", cpu_vendor=None,
+                 cpu_tier=None, cpu_gen=None, ram_gb=None, ram_type=None, storage_gb=None, storage_type=None,
+                 storage2_gb=None, storage2_type=None, screen_in=None, touch=None, gpu=None, working="unknown",
+                 condition_raw=None, condition_norm="unknown", battery_raw=None, display_raw=None, paint_raw=None,
+                 gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=5, price_text=None,
+                 price_kind="unknown", gst_terms="unknown", location=None, llm_confidence="high")
+    rows = [ExtractedItem(**blank, brand="Lenovo", model_raw="L490"),  # in NJT's table: i5, 8th
+            ExtractedItem(**blank, brand="Dell", model_raw="Latitude 7480"),  # not in it: guessed
+            ExtractedItem(**blank, brand="HP", model_raw="Notebook")]  # not enough to tell
+    asked = []
+
+    def guess(llm, models):
+        asked.extend(models)
+        return SimpleNamespace(parsed=ModelGuesses(models=[ModelGuess(index=1, cpu_tier="i5", cpu_gen=7, confidence="medium"),
+                                                           ModelGuess(index=2, cpu_tier=None, cpu_gen=None, confidence="low")]),
+                               from_cache=True, usage=None)
+
+    original = pl.guess_models
+    pl.guess_models = guess
+    try:
+        resolved = pipe._model_cpus(m, rows)
+    finally:
+        pl.guess_models = original
+    assert asked == ["Dell Latitude 7480 (laptop)", "HP Notebook (laptop)"]  # the table's model isn't asked
+    assert [(it.cpu_tier, it.cpu_gen, flag) for it, flag in resolved] == [
+        ("i5", 8, "cpu_from_model_table"), ("i5", 7, "cpu_guessed_from_model"), (None, None, "")]
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    table, guessed, unknown = (pipe.item(m, f"-d{n}", it, versions, listed=True) for n, (it, _) in enumerate(resolved))
+    assert table.quote_as_is_inr and guessed.quote_as_is_inr and unknown.quote_as_is_inr is None
+    assert {"ram_assumed", "storage_assumed"} <= set(table.flags.split(", "))  # the base config, said
+    assert table.labels.get("ram", "").startswith("8GB") and table.labels.get("storage") == "256SSD", table.labels
+    text = pipe.item(m, "-1", rows[0], versions)  # a text offer: asked, never assumed (DEC-032)
+    assert text.quote_as_is_inr is None and "cpu_tier" in text.missing
+
+
 def test_cp_additions_and_interim_mac_rule(engine):
     """GPU and touch add the template's rupee amounts to the CP; Mac and Chromebook scale the base CP
     by the template's factors (NJT's interim rule, DEC-033) and change nothing else. Switched off,

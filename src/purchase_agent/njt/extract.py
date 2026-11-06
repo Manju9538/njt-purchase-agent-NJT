@@ -211,6 +211,30 @@ def read_layout(llm: LLM, message: Message, preview: str) -> LLMResult[FileLayou
                      schema=FileLayout, prompt_version=LAYOUT_PROMPT_VERSION)
 
 
+MODELS_PROMPT_VERSION = "lot_models_v1"  # DEC-092: a lot row's processor from its model, when the row doesn't say
+MODELS_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{MODELS_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class ModelGuess(BaseModel):
+    index: int  # the model's number in the list given
+    cpu_tier: CpuTier | None
+    cpu_gen: int | None
+    confidence: Literal["low", "medium", "high"]
+
+
+class ModelGuesses(BaseModel):
+    models: list[ModelGuess]
+
+
+def guess_models(llm: LLM, models: list[str]) -> LLMResult[ModelGuesses]:
+    """DEC-092 (lots only, never a text offer): the processor each model most commonly shipped with, the lowest when
+    it came with several, as NJT's own lot quotations work it out. One call per lot, on its models with no processor;
+    every line priced this way says so, for the buyer to check."""
+    listed = "\n".join(f"{n}. {name}" for n, name in enumerate(models, start=1))
+    return llm.parse(instructions=MODELS_INSTRUCTIONS, input=f"MODELS:\n{listed}", schema=ModelGuesses,
+                     prompt_version=MODELS_PROMPT_VERSION)
+
+
 REPLY_PROMPT_VERSION = "reply_v2"  # v2: the trader's language (English or Hinglish), a person's tone (DEC-056)
 REPLY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{REPLY_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 

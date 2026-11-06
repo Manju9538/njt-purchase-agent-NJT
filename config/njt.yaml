@@ -247,6 +247,9 @@ documents:                            # stock lists sent as files, read into ite
     touch: false
     gpu_gb: 0                         # no dedicated graphics card: a lot that has them says so
     screen: blank                     # no screen adjustment (the template's blank), flagged screen_not_stated
+    ram_gb: 8                         # DEC-092, NJT's lot-quotation skill: a lot row with no RAM or storage stated is priced at the base config, 8 GB + 256 GB SSD, flagged
+    storage_gb: 256
+    storage_type: ssd
   source_sheet_marker: SRC            # in a workbook with several sheets, the one whose name holds this is the trader's original; only it is read
   max_output_tokens: 32000            # per document call: ~50 rows of items fit (gpt-6.1-sol allows 128k; text calls keep llm.max_output_tokens)
 
@@ -254,6 +257,36 @@ lots:                                 # DEC-091: a stock list sent as a file is 
   quotation_dir: data/out/quotations  # each lot's quotation workbook, named <trader>-<units>-dd-Mon-yyyy.xlsx
   quotation_folder_id: null           # NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
+  guess_cpu: true                     # DEC-092: a lot row's processor guessed from its model when NJT's table doesn't have it (one call per lot), flagged for the buyer; the guess the model isn't sure of is left out
+  model_cpu:                          # DEC-092, from NJT's lot-quotation skill: a model's processor (tier and generation, or the generation only) when a lot row doesn't say. A model that straddles two generations takes the lower. Add models here; a family word ("thinkpad") may be left out of the trader's text when the brand matches
+    "probook 430 g2": i5 4
+    "probook 440 g2": i5 4
+    "probook 430 g3": i5 6
+    "probook 440 g3": i5 6
+    "probook 430 g4": i5 7
+    "probook 440 g4": i5 7
+    "probook 440 g5": i5 7
+    "probook 440 g7": i5 10
+    "probook 440 g8": "11"
+    "240 g7": i5 8
+    "250 g7": i5 8
+    "340s g7": i5 10
+    "elitebook 830 g6": "8"
+    "zbook 14u g4": i5 7
+    "latitude 3480": i5 6
+    "latitude 3420": i3 11
+    "latitude 5400": i5 8
+    "latitude 5490": i5 8
+    "optiplex 3046": i5 6
+    "optiplex 3050": i5 6
+    "thinkpad l14": "10"
+    "thinkpad l440": i7 4
+    "thinkpad l450": i5 5
+    "thinkpad l480": i5 8
+    "thinkpad l490": i5 8
+    "thinkpad x280": i5 8
+    "thinkpad x390": i7 8
+    "thinkpad x13 gen 2": i5 11
 
 extraction:
   previous_messages_context: 16       # DEC-060: earlier messages shown to the LLM, the agent's own included; revisions like "17 final" need the original offer in view

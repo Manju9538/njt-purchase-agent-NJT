@@ -29,7 +29,7 @@ from purchase_agent.njt import lot_workbook, lots
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
-                                        FileLayout, extract, extract_document, read_layout)
+                                        FileLayout, extract, extract_document, guess_models, read_layout)
 from purchase_agent.njt.normalise import normalise
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
@@ -104,9 +104,10 @@ class Record(BaseModel):
     demand_hash: str = ""  # which To Purchase version it was matched against (njt/sources.py); "" without demand
 
 
-ASSUMABLE = {"working", "touch", "gpu_gb", "screen_in"}  # what a stock list's row may leave out (list_assumptions)
+# what a stock list's row may leave out (list_assumptions); the base config since DEC-092
+ASSUMABLE = {"working", "touch", "gpu_gb", "screen_in", "ram_gb", "storage_gb", "storage_type"}
 ASSUMED_FLAGS = {"working": "working_assumed", "touch": "touch_assumed", "gpu_gb": "gpu_assumed",
-                 "screen_blank": "screen_not_stated"}
+                 "screen_blank": "screen_not_stated", "ram_gb": "ram_assumed", "storage_gb": "storage_assumed"}
 UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
             "gst_terms": "unknown"}  # an item field's "not written", besides null
 READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence"}  # each reading's own: never carried
@@ -273,6 +274,7 @@ class Pipeline:
             return [Record(**own, status="document_unreadable", reason=f"{kind}: {e}")]
         records: list[Record] = []
         failed, notes, list_prices, kinds = 0, [], [], set()
+        read: list[tuple] = []  # every row, priced once the lot's models are resolved (DEC-092)
         for chunk in doc.chunks:
             try:
                 result = extract_document(self.llm, m, chunk, context, self.s.llm.document_model, d["max_output_tokens"])
@@ -295,14 +297,18 @@ class Pipeline:
                 merged = chunk.counts.get(row) if row else None  # one line for identical rows: its count is the quantity
                 if merged and it.qty in (None, 1):
                     it = it.model_copy(update={"qty": merged})
-                n = sum(r.item_index is not None for r in records) + 1
-                r = self.item(m, f"-d{n}", it, versions, listed=True)
-                rows_merged = len(chunk.members.get(row) or []) > 1 if chunk.members else bool(merged)
-                flags = ", ".join(filter(None, [r.flags, "identical_rows_merged" if rows_merged else ""]))
-                records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
-                                                    "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
+                read.append((chunk, it, versions, page, row, merged))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
+        cpus = self._model_cpus(m, [it for _, it, *_ in read])
+        for (chunk, _, versions, page, row, merged), (it, cpu_flag) in zip(read, cpus):
+            n = sum(r.item_index is not None for r in records) + 1
+            r = self.item(m, f"-d{n}", it, versions, listed=True)
+            rows_merged = len(chunk.members.get(row) or []) > 1 if chunk.members else bool(merged)
+            flags = ", ".join(dict.fromkeys(filter(None, [cpu_flag, *_split(r.flags),
+                                                          "identical_rows_merged" if rows_merged else ""])))
+            records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
+                                                "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
         items = sum(r.item_index is not None for r in records)
         if not items and failed:  # nothing read: one record, for a buyer to open the file (Escalations)
             why = "; ".join(r.reason for r in records)
@@ -368,10 +374,50 @@ class Pipeline:
     def _list_assumptions(self, q) -> dict:
         """What documents.list_assumptions fills in for a stock list's row that leaves it out."""
         a = self.s.documents.get("list_assumptions") or {}
-        fill = {k: a[k] for k in ("working", "touch", "gpu_gb") if a.get(k) is not None and getattr(q, k) is None}
+        fill = {k: a[k] for k in ("working", "touch", "gpu_gb", "ram_gb") if a.get(k) is not None and getattr(q, k) is None}
         if a.get("screen") == "blank" and q.screen_in is None:
             fill["screen_blank"] = True
+        if a.get("storage_gb") is not None and q.storage_gb is None:  # NJT's base config for a lot (DEC-092)
+            fill["storage_gb"] = a["storage_gb"]
+            if a.get("storage_type") and q.storage_type is None:
+                fill["storage_type"] = a["storage_type"]
         return fill
+
+    def _model_cpus(self, m: Message, items: list) -> list[tuple]:
+        """DEC-092 (lots only): each row's processor tier and generation, when it doesn't say, from its model: NJT's
+        table (lots.model_cpu) first, then one call on the lot's remaining models (lots.guess_cpu), the processor each
+        most commonly shipped with, the lowest when several. A guess the model isn't sure of is left out: the row
+        stays unpriced. (item, flag) per row, in order."""
+        cfg = getattr(self.s, "lots", None) or {}
+        out, pending = [], {}
+        for it in items:
+            flag = ""
+            if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw:
+                found = lots.model_cpu(cfg.get("model_cpu") or {}, it.brand, it.model_raw)
+                if found and (filled := _with_cpu(it, *found)) is not None:
+                    it, flag = filled, "cpu_from_model_table"
+            if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw and cfg.get("guess_cpu", True):
+                kind = f" ({it.device_type})" if it.device_type not in (None, "unknown") else ""
+                pending.setdefault(" ".join(filter(None, [it.brand, it.model_raw])) + kind, []).append(len(out))
+            out.append((it, flag))
+        if not pending or not self.llm:
+            return out
+        names = list(pending)
+        try:
+            result = guess_models(self.llm, names)
+        except Exception:
+            self.calls.append({"line": m.line_no, "source": "error"})
+            return out
+        self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
+                           **({} if result.from_cache else result.usage.__dict__)})
+        for g in result.parsed.models:
+            if g.confidence == "low" or not 1 <= g.index <= len(names) or not (g.cpu_tier or g.cpu_gen):
+                continue
+            for i in pending[names[g.index - 1]]:
+                it, flag = out[i]
+                if (filled := _with_cpu(it, g.cpu_tier, g.cpu_gen)) is not None:
+                    out[i] = (filled, "cpu_guessed_from_model")
+        return out
 
     def file(self, m: Message) -> Path | None:
         """The message's file on disk: stored on receipt (live, under the project) or next to an export."""
@@ -441,7 +487,7 @@ class Pipeline:
             missing = [f for f in missing if f not in ASSUMABLE]
             if priced.status == "incomplete":
                 again = self.sheet.price(q.model_copy(update=fill))
-                flags += [ASSUMED_FLAGS[k] for k in fill] + [f for f in again.flags if f not in flags]
+                flags += [ASSUMED_FLAGS[k] for k in fill if k in ASSUMED_FLAGS] + [f for f in again.flags if f not in flags]
                 if again.status == "priced":
                     grades, reference, assumed = _both_grades(again, cfg), True, again
                 elif again.status in ("ask_njt", "impossible_config"):  # the template can't price it even so
@@ -475,6 +521,22 @@ class Pipeline:
             missing=", ".join(missing), reason=priced.reason or "",
             flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels), labels=labels if listed else {},
         )
+
+
+def _with_cpu(it, tier: str | None, gen: int | None):
+    """The item with the processor tier and generation it lacked filled in (and the vendor they imply); None when
+    there was nothing to fill."""
+    update = {}
+    if it.cpu_tier is None and tier:
+        update["cpu_tier"] = tier
+    if it.cpu_gen is None and gen:
+        update["cpu_gen"] = gen
+    if not update:
+        return None
+    tier = update.get("cpu_tier") or it.cpu_tier
+    if it.cpu_vendor is None and tier:
+        update["cpu_vendor"] = "amd" if str(tier).startswith("ryzen") else "intel"
+    return it.model_copy(update=update)
 
 
 def _file_label(m: Message) -> str | None:

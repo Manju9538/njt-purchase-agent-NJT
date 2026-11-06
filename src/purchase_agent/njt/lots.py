@@ -27,9 +27,11 @@ KEY_ROLES = {"device_type", "brand", "model", "processor", "generation", "ram", 
 SENT_ROLES = KEY_ROLES | {"quantity", "price"}
 DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns, for the quotation's Details
 # What a lot line's price rests on besides what the list says, shown in words
-ASSUMED = ("working_assumed", "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed",
-           "device_from_model", "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed",
-           "storage_250_as_256_ssd", "gst_terms_assumed_cash")
+ASSUMED = ("cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
+           "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed", "device_from_model",
+           "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
+           "gst_terms_assumed_cash")
+GUESSED = "cpu_guessed_from_model"
 LAKH = 100_000
 
 
@@ -111,6 +113,11 @@ class QuoteLine:
     def priced(self) -> bool:
         return self.quote_as_is is not None or self.quote_grade_a is not None
 
+    @property
+    def guessed(self) -> bool:
+        """Its processor was guessed from the model (DEC-092): the buyer checks it."""
+        return "processor guessed" in self.assumed
+
 
 def _flags(r: dict) -> list[str]:
     return [f.strip() for f in (r.get("flags") or "").split(",") if f.strip()]
@@ -167,11 +174,13 @@ def summary(lines: list[QuoteLine], cash_factor: float, expected_units: int = 0)
     grade_a = sum((q.quote_grade_a or 0) * q.qty for q in priced)
     priced_units = sum(q.qty for q in priced)
     their = [(p, n) for q in lines for p, n in q.their]
+    guessed = [q for q in priced if q.guessed]
     return {"units": units, "lines": len(lines), "lines_not_priced": len(lines) - len(priced),
             "their_total": round(sum(p * n for p, n in their)), "their_units": sum(n for _, n in their),
             "units_not_priced": units - priced_units, "quote_as_is": round(as_is), "quote_grade_a": round(grade_a),
             "cash_as_is": round(as_is / cash_factor), "avg_as_is": round(as_is / priced_units) if priced_units else None,
             "units_fit": sum(q.fits for q in lines), "expected_units": expected_units,
+            "lines_guessed": len(guessed), "units_guessed": sum(q.qty for q in guessed),
             "units_match_file": not expected_units or expected_units == units}
 
 
@@ -183,6 +192,39 @@ def lot_ref(caption: str | None, file_name: str | None) -> str:
 
 def lakh(rupees: float | None) -> str:
     return f"{rupees / LAKH:,.2f} lakh" if rupees else ""
+
+
+# DEC-092: a lot row's processor from its model, as NJT's own lot quotations work it out
+FAMILY_BRAND = {"thinkpad": "lenovo", "latitude": "dell", "optiplex": "dell", "probook": "hp", "elitebook": "hp",
+                "zbook": "hp"}
+OTHER_FAMILIES = {"inspiron", "vostro", "precision", "xps", "ideapad", "thinkbook", "thinkcentre", "yoga", "pavilion",
+                  "envy", "spectre", "omen", "victus", "chromebook", "travelmate", "aspire", "expertbook", "vivobook"}
+_CPU_VALUE = re.compile(r"(?:(i[3579]|ryzen_[357])\s+)?(\d{1,2})")
+
+
+def _model_text(text: str) -> str:
+    text = re.sub(r"[^a-z0-9]+", " ", text.lower())
+    return re.sub(r"\bgen\s*(\d)", r"gen \1", text).strip()
+
+
+def model_cpu(table: dict[str, str], brand: str | None, model: str | None) -> tuple[str | None, int] | None:
+    """NJT's table (lots.model_cpu): the processor tier (or None) and generation for a model, or None. A key matches
+    as whole words; its family word ("thinkpad l490") may be left out when the brand is the family's and no other
+    family is named ("Lenovo L490"), never otherwise ("Inspiron 5490" is not a "Latitude 5490")."""
+    text = _model_text(f"{brand or ''} {model or ''}")
+    if not text:
+        return None
+    families = set(FAMILY_BRAND) | OTHER_FAMILIES
+    for key, value in (table or {}).items():
+        k = _model_text(key)
+        family, _, rest = k.partition(" ")
+        found = re.search(rf"\b{re.escape(k)}\b", text) or (
+            family in FAMILY_BRAND and rest and re.search(rf"\b{re.escape(rest)}\b", text)
+            and re.search(rf"\b{FAMILY_BRAND[family]}\b", text)
+            and not any(re.search(rf"\b{f}\b", text) for f in families - {family}))
+        if found and (cpu := _CPU_VALUE.fullmatch(str(value).strip().lower())):
+            return cpu.group(1), int(cpu.group(2))
+    return None
 
 
 # Phase 2: the lot's own facts, asked once with the list's holding reply, and what a trader says about the lot later

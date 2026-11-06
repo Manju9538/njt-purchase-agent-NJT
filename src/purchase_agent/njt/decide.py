@@ -242,6 +242,8 @@ def _lot_row(r: dict) -> dict:
               if lot["lines"] else "nothing read")
     if not lot.get("units_match_file", True):
         status += f"; the file holds {lot['expected_units']} units, the quotation {lot['units']}: check it"
+    if lot.get("lines_guessed"):  # DEC-092: the buyer checks these
+        status += f"; {lot['lines_guessed']} lines ({lot['units_guessed']} units) with the processor guessed from the model: check"
     if not file:
         status += "; the quotation file couldn't be written"
     return {

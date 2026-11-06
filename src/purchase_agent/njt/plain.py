@@ -31,6 +31,8 @@ FLAGS = {
     "caption_with_list": "offer in a list's caption", "pricing_rules_unconfirmed": "NJT's pricing rules not confirmed yet",
     "accepted_our_counter": "accepted our counter", "link_ambiguous": "can't tell which offer",
     "price_out_of_range": "price looks wrong", "impossible_config": "CPU and RAM don't go together",
+    "cpu_from_model_table": "processor from NJT's model table", "cpu_guessed_from_model": "processor guessed from the model: check",
+    "ram_assumed": "RAM not stated, base config assumed", "storage_assumed": "storage not stated, base config assumed",
     "touch_assumed": "touch not stated, assumed", "working_assumed": "working assumed", "gpu_assumed": "no graphics card assumed",
     "screen_not_stated": "screen size not stated", "device_type_assumed": "assumed to be a laptop",
     "identical_rows_merged": "repeated rows counted together", "media_download_failed": "file not downloaded yet",
