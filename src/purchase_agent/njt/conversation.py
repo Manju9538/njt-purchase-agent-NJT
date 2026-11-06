@@ -59,7 +59,7 @@ from purchase_agent.config import Settings, get_secrets
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core.store import Store
-from purchase_agent.njt import guardrails, plain, replies
+from purchase_agent.njt import guardrails, lots, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.vocabulary import CpuTier
 from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
@@ -336,6 +336,9 @@ class Conversation:
     def take(self, m: Message, records: list[dict]) -> list[dict]:
         """A trader message's records, each offer item filed in its thread. Returns the records as saved."""
         self._cancel(m.chat_id, "the trader wrote again")
+        lot = self._open_lot(m)
+        if lot and self._for_lot(m, records, lot):  # about the chat's lot: on the lot's row, never an offer (DEC-091)
+            records = self._lot_note(m, records, lot)
         # A stock list's items never take an answer or revision: a buyer handles the list (DEC-026, DEC-043)
         pool = [o for o in self.store.offers(m.chat_id, LINKABLE) if o["record"]["message_id"] != m.message_id
                 and not _listed(o)]
@@ -390,7 +393,8 @@ class Conversation:
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         if not (until and datetime.fromisoformat(until) > m.sent_at) and (
-                m.attachment_kind in DOCUMENTS or text_list or any(r.get("tab") == ESCALATIONS for r in out)):
+                m.attachment_kind in DOCUMENTS or text_list or any(r.get("tab") == ESCALATIONS for r in out)
+                or any(r.get("outcome") == "lot_note" for r in out)):  # about a lot: "noted" (DEC-091)
             self.store.set_hold(m.chat_id, "list" if m.attachment_kind in DOCUMENTS or text_list else "offer",
                                 m.message_id)  # "noted" or "got the list": after the quiet window (step)
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and not asks and replies.GREETING.match(m.text or "") \
@@ -1077,7 +1081,55 @@ class Conversation:
         if last and not [r for r in sent if datetime.fromisoformat(r["created_at"]) > datetime.fromisoformat(last["created_at"])]:
             return False  # a burst: nothing went since that one, so it covers this one too (DEC-082)
         text = replies.pick(texts, self.lang(chat, now), self._seed(chat))
-        return bool(self._out(chat, [], action, None, text, now, reply_to=None if kind == "greeting" else reply_to))
+        lot = next((r for r in self.store.records_for(reply_to) if r.get("lot")), None) if kind == "list" and reply_to else None
+        facts = []
+        if lot and mode(self.s, "lot_facts") != "off" and not lot["lot"].get("asked_at"):
+            # DEC-091: the lot's facts its caption didn't give, asked once, in the same message
+            said = " ".join(filter(None, [(self.store.get_message(reply_to) or Message.model_construct(text="")).text,
+                                          lot["lot"].get("list_price")]))
+            facts = [f for f in lots.FACTS if f not in lots.stated(said)]
+            text = replies.lot_hold(facts, self.lang(chat, now), self._seed(chat))
+        sent = self._out(chat, [], action, None, text, now, reply_to=None if kind == "greeting" else reply_to)
+        if sent and lot and facts:
+            self.store.save_records([{**lot, "lot": {**lot["lot"], "asked": facts, "asked_at": now.isoformat()}}])
+        return bool(sent)
+
+    def _open_lot(self, m: Message) -> dict | None:
+        """DEC-091: the chat's latest lot from the last lots.open_days days (its own record), if any."""
+        days = (getattr(self.s, "lots", None) or {}).get("open_days", 14)
+        for x in reversed(self.store.chat_messages(m.chat_id, m.sent_at, 60)):
+            if m.sent_at - x.sent_at > timedelta(days=days):
+                break
+            if x.attachment_kind in DOCUMENTS and x.message_id != m.message_id:
+                if own := next((r for r in self.store.records_for(x.message_id) if r.get("lot")), None):
+                    return own
+        return None
+
+    def _for_lot(self, m: Message, records: list[dict], lot: dict) -> bool:
+        """DEC-091: a message about the chat's lot, not an offer: it names no device, and it quotes the lot or our
+        reply to it, or says lakhs, "lot" or a lot fact, or (no other offer open) comes while the lot's questions are
+        recent. A new list is a lot of its own; a device named is an offer as ever."""
+        if m.attachment_kind in DOCUMENTS:
+            return False
+        if any(r.get("item_index") is not None and ((r.get("extracted") or {}).get("model_raw")
+                                                    or (r.get("extracted") or {}).get("cpu_tier")) for r in records):
+            return False
+        if m.reply_to and (m.reply_to == lot["message_id"]
+                           or (self.store.outgoing_by_id(m.reply_to) or {}).get("action") == "list_hold"):
+            return True
+        if lots.about_lot(m.text or ""):
+            return True
+        asked = lot["lot"].get("asked_at")
+        window = timedelta(hours=self.s.decide.get("ask_timeout_hours", 12))
+        return bool(asked and m.sent_at - datetime.fromisoformat(asked) < window
+                    and not self.store.offers(m.chat_id, LINKABLE))
+
+    def _lot_note(self, m: Message, records: list[dict], lot: dict) -> list[dict]:
+        """DEC-091: the trader's message on the lot's row (latest, their price for the lot, GST terms, full lot or
+        part); this message's records tied to the lot, so they make no offer and no sheet row of their own."""
+        self.store.save_records([{**lot, "lot": lots.noted(lot["lot"], m.text or "", m.sent_at.isoformat())}])
+        why = f"about the lot {lot['lot'].get('lot_ref') or lot['record_id']}"
+        return [{**r, "lot_id": lot["record_id"], "outcome": "lot_note", "tab": OFFERS_LOG, "reason": why} for r in records]
 
     def lang(self, chat: str, now: datetime) -> str:
         """The language the agent writes in for this chat (DEC-056): the Traders tab's language column, else

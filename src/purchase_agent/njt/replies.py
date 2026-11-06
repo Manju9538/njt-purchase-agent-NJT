@@ -208,6 +208,25 @@ def _all_flagged(records: list[dict], flag: str) -> bool:
 
 
 # DEC-084: every missing detail in one numbered message; a follow-up lists only what is still missing
+# DEC-091: a lot's own facts, asked once with the list's holding reply; never a price
+LOT_FACTS = {"gst": {"en": "Cash or with GST bill?", "hi": "Cash ya GST bill ke saath?"},
+             "location": {"en": "Where is the material?", "hi": "Maal kahan hai?"},
+             "full_lot": {"en": "Full lot only, or can we take part of it?",
+                          "hi": "Pura lot hi dena hai, ya kuch part bhi de sakte hain?"}}
+LOT_FACTS_HEAD = {"en": "Meanwhile, please share:", "hi": "Tab tak ye bata dijiye:"}
+
+
+def lot_hold(facts: list[str], lang: str = "en", seed: int = 0) -> str:
+    """DEC-091: "Got the list" and, in the same message, the lot's facts its caption didn't give, numbered."""
+    text = pick(LIST_HOLD, lang, seed)
+    if not facts:
+        return text
+    if len(facts) == 1:
+        return f"{text} {LOT_FACTS[facts[0]].get(lang, LOT_FACTS[facts[0]]['en'])}"
+    lines = [f"{n}. {LOT_FACTS[f].get(lang, LOT_FACTS[f]['en'])}" for n, f in enumerate(facts, start=1)]
+    return text + "\n" + LOT_FACTS_HEAD.get(lang, LOT_FACTS_HEAD["en"]) + "\n" + "\n".join(lines)
+
+
 ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:"},
             "hi": {"first": "Kuch details chahiye:", "again": "Ye bhi bata dijiye:"}}
 ONLY_FOR = {"en": " (for the {items})", "hi": " ({items} ke liye)"}

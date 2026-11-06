@@ -82,7 +82,9 @@ class Alerts:
         new = self.store.new_work()  # what no alert has named yet
         words = {"escalations": ("escalation", "escalations"), "questions": ("trader question", "trader questions"),
                  "drafts": ("reply to approve or send", "replies to approve or send"),
-                 "winning": ("new Winning offer to confirm", "new Winning offers to confirm")}
+                 "winning": ("new Winning offer to confirm", "new Winning offers to confirm"),
+                 "lots": ("new lot to quote", "new lots to quote"),
+                 "lot_notes": ("message about a lot", "messages about lots")}
         shown = [_plural(len(new[k]), *w) for k, w in words.items() if new[k]]
         if shown and self._send("digest", self.a["templates"]["digest"], [", ".join(shown), self._link()], now, sheet_switch):
             self.store.mark_alerted([(k, key) for k in words for key in new[k]])

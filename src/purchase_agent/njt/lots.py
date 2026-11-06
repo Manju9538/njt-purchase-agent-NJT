@@ -183,3 +183,64 @@ def lot_ref(caption: str | None, file_name: str | None) -> str:
 
 def lakh(rupees: float | None) -> str:
     return f"{rupees / LAKH:,.2f} lakh" if rupees else ""
+
+
+# Phase 2: the lot's own facts, asked once with the list's holding reply, and what a trader says about the lot later
+FACTS = ("gst", "location", "full_lot")  # asked in this order
+_GST = re.compile(r"\b(cash|gst|bill|billing|tax\s*paid|taxpaid|invoice)\b", re.I)
+_CASH = re.compile(r"\b(cash|without\s+gst|no\s+gst|bina\s+gst)\b", re.I)
+_FULL = re.compile(r"\b(full\s*lot|whole\s*lot|complete\s*lot|pura\s*lot|poora\s*lot|one\s*shot|all\s+together)\b", re.I)
+_PART = re.compile(r"\b(part|partial|partly|some\s+of|few\s+models|selected)\b", re.I)
+_PLACE = re.compile(r"\b(location|located|godown|warehouse|material\s+(?:is\s+)?(?:in|at)|maal\s+\w+\s+(?:mein|me|par|pe)|"
+                    r"pick\s*up\s+from|ready\s+(?:in|at))\b", re.I)
+_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|laks?|lacs?|l)\b", re.I)
+_LOT_WORD = re.compile(r"\b(lot|lots)\b", re.I)
+
+
+def stated(text: str) -> set[str]:
+    """The lot facts a text already gives: GST terms, where the stock is, full lot or part."""
+    found = set()
+    if _GST.search(text):
+        found.add("gst")
+    if _PLACE.search(text):
+        found.add("location")
+    if _FULL.search(text) or _PART.search(text):
+        found.add("full_lot")
+    return found
+
+
+def lot_amount(text: str) -> float | None:
+    """A price for a whole lot as traders write it: "49 laks", "26L", "1.2 crore"; rupees, or None."""
+    found = _AMOUNT.search(text or "")
+    if not found:
+        return None
+    scale = 10_000_000 if found.group(2).lower().startswith("cr") else LAKH
+    return float(found.group(1)) * scale
+
+
+def about_lot(text: str) -> bool:
+    """Words that tie a message to a lot when it names no device: a price in lakhs or crores, "lot", or one of the
+    lot's facts (GST terms, where it is, full lot or part)."""
+    return bool(lot_amount(text) or _LOT_WORD.search(text or "") or stated(text or ""))
+
+
+def noted(lot: dict, text: str, at: str) -> dict:
+    """The lot with what the trader just said: the latest message (short), their price for the lot when it names
+    one, GST terms and full lot or part when it says so. Nothing is inferred beyond the words."""
+    lot = dict(lot)
+    clean = re.sub(r"\s+", " ", text or "").strip()
+    lot["latest"] = f"{at[:16].replace('T', ' ')}: {clean[:200]}"
+    lot["notes"] = (lot.get("notes") or 0) + 1
+    if (amount := lot_amount(clean)) is not None:
+        terms = "cash" if _CASH.search(clean) else "with GST" if _GST.search(clean) else ""
+        lot["their_lot_price"] = round(amount)
+        lot["their_ask_text"] = f"{amount / LAKH:g} lakh" + (f", {terms}" if terms else "")
+    if _CASH.search(clean):
+        lot["gst_terms"] = "cash"
+    elif _GST.search(clean):
+        lot["gst_terms"] = "with GST"
+    if _FULL.search(clean) and not _PART.search(clean):
+        lot["full_lot"] = "full lot only"
+    elif _PART.search(clean):
+        lot["full_lot"] = "part: see their message"
+    return lot

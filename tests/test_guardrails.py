@@ -423,6 +423,43 @@ def item(intent="new_offer", **fields) -> dict:
             **fields}
 
 
+def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
+    """DEC-091: a stock list is one lot. Its rows make no offers; the list's holding reply asks, in the same message,
+    the lot's facts its caption didn't give (here not "full lot", which it did), and passes the guardrails. What the
+    trader says next about the lot (a price in lakhs, cash, where it is) goes on the lot's row, with "noted" and no
+    "which offer?"; a device named later is an offer as ever."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.guardrails import Context, Outgoing, problems
+
+    c = Chat(tmp_path)
+    m = Message(message_id="lot", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                sender_role="trader", direction="inbound", sent_at=c.start, text="Lot 238 full lot",
+                msg_type="document", attachment_kind="spreadsheet")
+    c.store.add_message(m)
+    lot = {**RECORD, "record_id": "lot-att", "message_id": "lot", "item_index": None, "attachment_kind": "spreadsheet",
+           "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
+           "lot": {"units": 500, "lines": 20, "lot_ref": "Lot 238 full lot", "list_price": ""}}
+    rows = [item(record_id="lot-d1", message_id="lot", lot_id="lot-att")]
+    c.store.save_records(c.talk.take(m, [lot, *rows]))
+    assert not c.store.offers(c.chat, ("open", "winning_pending_confirmation", "escalated"))  # no offers from its rows
+    hold = [r for r in c.step(2) if r["action"] == "list_hold"]
+    assert len(hold) == 1 and "Cash or with GST bill?" in hold[0]["text"] and "Where is the material?" in hold[0]["text"]
+    assert "Full lot only" not in hold[0]["text"] and "banned" not in (hold[0]["detail"] or ""), hold[0]["detail"]
+    assert c.store.records_for("lot")[0]["lot"]["asked"] == ["gst", "location"]
+
+    c.sent(3)
+    c.says("ask", 10, "49 laks cash. material in Bangalore", [item(intent="price_revision", their_price_inr=4900000.0,
+                                                                      extracted={"model_raw": None, "price_text": "49 laks"})])
+    saved = next(r for r in c.store.records_for("lot") if r.get("lot"))["lot"]
+    assert (saved["their_ask_text"], saved["gst_terms"]) == ("49 lakh, cash", "cash") and "Bangalore" in saved["latest"]
+    assert not c.store.offers(c.chat, ("open", "winning_pending_confirmation", "escalated"))  # no "which offer?"
+    after = c.step(12)
+    assert any(r["action"] == "offer_hold" for r in after) and not any(r["action"] == "which_offer" for r in after)
+
+    c.says("dell", 20, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])  # a device named: an offer
+    assert len(c.store.offers(c.chat, ("open",))) == 1
+
+
 def test_messages_quote_what_they_are_about(tmp_path):
     """26 Oct: a question about the offer quotes the trader's offer, not their last answer; a counter quotes where
     they stated the price it answers; a Grade A check quotes where they said Grade A."""

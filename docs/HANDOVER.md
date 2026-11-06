@@ -64,7 +64,7 @@ What the log tells you:
 | Winning | offers at or near target, waiting for a buyer to confirm | buyers mark them bought or dropped |
 | Lost | offers that ended | read |
 | Escalations | offers and messages a person must handle, with the reason and a suggested next step | buyers |
-| Lots | every stock list sent as a file, one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. The trader gets no price from the agent | buyers fill in decision, offer and notes |
+| Lots | every stock list sent as a file, one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language | NJT |

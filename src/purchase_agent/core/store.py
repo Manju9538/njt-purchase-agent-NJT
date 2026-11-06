@@ -333,7 +333,10 @@ class Store:
                 "questions": fresh("questions", "SELECT ask_id FROM asks WHERE status = 'needs_reply'"),
                 "drafts": fresh("drafts", "SELECT reply_id FROM outbox WHERE mode IN ('approve', 'suggest') "
                                           "AND status IN ('waiting', 'suggested', 'blocked')"),
-                "winning": fresh("winning", tab.format("Winning"))}
+                "winning": fresh("winning", tab.format("Winning")),
+                "lots": fresh("lots", tab.format("Lots")),  # DEC-091: a new lot to quote
+                "lot_notes": fresh("lot_notes", "SELECT record_id FROM records "
+                                                "WHERE json_extract(body, '$.outcome') = 'lot_note'")}
 
     def approvals_waiting(self) -> list[str]:
         """Drafts waiting for a buyer's approval that no alert has named yet (DEC-068)."""

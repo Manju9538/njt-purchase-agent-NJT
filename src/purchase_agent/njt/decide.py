@@ -103,7 +103,8 @@ TABS = (
     # DEC-091: one row per lot, quoted as a whole; its lines and units are in the quotation workbook
     Tab(LOTS, ("lot_id", "date", "trader", "trader_phone", "lot", "units", "config_lines", "quote_as_is_lakh",
                "cash_lakh", "quote_grade_a_lakh", "avg_per_unit", "units_not_priced", "units_fit_to_purchase",
-               "their_ask", "quotation", "file_link", "status"), ("decision", "our_offer", "notes")),
+               "their_ask", "gst_terms", "full_lot", "latest_from_trader", "quotation", "file_link", "status"),
+        ("decision", "our_offer", "notes")),
 )
 
 # Tabs the conversation layer keeps (spec §14), besides the records' tabs above
@@ -248,8 +249,11 @@ def _lot_row(r: dict) -> dict:
         "quote_as_is_lakh": _lakh(lot.get("quote_as_is")), "cash_lakh": _lakh(lot.get("cash_as_is")),
         "quote_grade_a_lakh": _lakh(lot.get("quote_grade_a")), "avg_per_unit": lot.get("avg_as_is"),
         "units_not_priced": lot["units_not_priced"], "units_fit_to_purchase": lot.get("units_fit"),
-        "their_ask": lot.get("list_price") or (f"{_lakh(lot['their_total'])} lakh: their prices x quantities "
-                                                f"({lot['their_units']} units)" if lot.get("their_total") else ""),
+        "their_ask": lot.get("their_ask_text") or lot.get("list_price") or (
+            f"{_lakh(lot['their_total'])} lakh: their prices x quantities ({lot['their_units']} units)"
+            if lot.get("their_total") else ""),
+        "gst_terms": lot.get("gst_terms") or "", "full_lot": lot.get("full_lot") or "",
+        "latest_from_trader": lot.get("latest") or "",
         "quotation": file if file.startswith("http") else (f"on the agent's machine: {file}" if file else ""),
         "file_link": r["media_ref"] if (r.get("media_ref") or "").startswith("http") else "no link yet",
         "status": status, "item": f"lot: {lot['units']} units in {lot['lines']} config lines",
