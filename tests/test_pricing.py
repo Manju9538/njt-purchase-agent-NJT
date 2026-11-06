@@ -355,6 +355,19 @@ def test_a_lot_row_with_only_a_model_is_priced_from_the_model(engine):
     text = pipe.item(m, "-1", rows[0], versions)  # a text offer: asked, never assumed (DEC-032)
     assert text.quote_as_is_inr is None and "cpu_tier" in text.missing
 
+    # DEC-093, as NJT's skill: storage the template lacks adds nothing (a text offer still goes to Ask NJT); an SSD
+    # of 240-270 GB counts as 256; the device type from the model's words
+    odd = rows[0].model_copy(update={"cpu_tier": "i5", "cpu_gen": 8, "cpu_vendor": "intel", "ram_gb": 8,
+                                     "storage_gb": 500, "storage_type": "ssd"})
+    row = pipe.item(m, "-d4", odd, versions, listed=True)
+    assert row.quote_as_is_inr and "storage_not_in_template" in row.flags, (row.status, row.reason)
+    assert pipe.item(m, "-2", odd, versions).status == "ask_njt"
+    near = pipe.item(m, "-d5", odd.model_copy(update={"storage_gb": 250}), versions, listed=True)
+    assert near.labels.get("storage") == "256SSD" and "storage_as_256_ssd" in near.flags
+    desk = ExtractedItem(**{**blank, "device_type": "unknown"}, brand="HP", model_raw="EliteDesk 800 G3")
+    (it, flag), = pipe._model_cpus(m, [desk])
+    assert it.device_type == "desktop" and "device_from_model_words" in flag
+
 
 def test_cp_additions_and_interim_mac_rule(engine):
     """GPU and touch add the template's rupee amounts to the CP; Mac and Chromebook scale the base CP

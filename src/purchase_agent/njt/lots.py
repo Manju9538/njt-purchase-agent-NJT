@@ -27,7 +27,8 @@ KEY_ROLES = {"device_type", "brand", "model", "processor", "generation", "ram", 
 SENT_ROLES = KEY_ROLES | {"quantity", "price"}
 DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns, for the quotation's Details
 # What a lot line's price rests on besides what the list says, shown in words
-ASSUMED = ("cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
+ASSUMED = ("device_from_model_words", "storage_not_in_template", "storage_as_256_ssd",
+           "cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
            "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed", "device_from_model",
            "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
            "gst_terms_assumed_cash")
@@ -192,6 +193,29 @@ def lot_ref(caption: str | None, file_name: str | None) -> str:
 
 def lakh(rupees: float | None) -> str:
     return f"{rupees / LAKH:,.2f} lakh" if rupees else ""
+
+
+# DEC-093: a lot row's device type from its model's words, NJT's lot-quotation skill's lists (nj_lib.classify_type)
+_DEVICE_WORDS = (
+    ("laptop", ("chromebook", "macbook")),
+    ("desktop", ("imac", "mac mini", "mac pro")),
+    ("laptop", ("laptop", "notebook", "thinkpad", "latitude", "elitebook", "probook", "inspiron", "vostro",
+                "ideapad", "zbook", "xps", "yoga", "carbon")),
+    ("aio", ("aio", "all in one", "all-in-one")),
+    ("desktop", ("desktop", "sff", "tower", "optiplex", "thinkcentre", "prodesk", "elitedesk", "workstation")),
+)
+
+
+def device_from_words(*texts: str | None) -> str | None:
+    """laptop, desktop or aio from a row's words (its brand, model, the sheet's name) as NJT's skill reads them;
+    None when they don't tell (a monitor isn't a computer: None too)."""
+    blob = " " + re.sub(r"\s+", " ", " ".join(t or "" for t in texts).lower()) + " "
+    if "monitor" in blob:
+        return None
+    for device, words in _DEVICE_WORDS:
+        if any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", blob) for w in words):
+            return device
+    return None
 
 
 # DEC-092: a lot row's processor from its model, as NJT's own lot quotations work it out

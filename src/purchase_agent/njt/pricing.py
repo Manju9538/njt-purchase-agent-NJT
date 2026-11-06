@@ -152,6 +152,8 @@ class PriceQuery(BaseModel):
     working: bool | None = None
     gpu_gb: int | None = None
     screen_blank: bool = False  # a missing screen priced with no adjustment (the template's blank), whatever missing_screen says
+    lot_rules: bool = False  # DEC-093, a lot's row priced as NJT's lot-quotation skill does: an SSD of 240-270 GB counts as
+    # 256; a storage size the template lacks adds nothing (flagged) instead of going to Ask NJT
 
 
 class PriceResult(BaseModel):
@@ -581,7 +583,17 @@ class PriceTemplate:
         if q.storage2_gb is not None:  # two drives: the template's combined row (DEC-051)
             storage = v.two_drives(device, (q.storage_gb, q.storage_type), (q.storage2_gb, q.storage2_type))
         else:
-            storage = v.storage(device, q.storage_gb, q.storage_type, rule_gen, cfg)
+            gb = q.storage_gb
+            if q.lot_rules and q.storage_type in ("ssd", "nvme") and gb is not None and 240 <= gb <= 270 and gb != 256:
+                gb = 256.0  # the skill's bucket (DEC-093)
+            storage = v.storage(device, gb, q.storage_type, rule_gen, cfg)
+            if gb != q.storage_gb and storage.label:
+                storage = Pick(label=storage.label, flags=(*storage.flags, "storage_as_256_ssd"))
+        if q.lot_rules and storage.missing == "storage_type" and q.storage_gb:  # the skill reads an untyped size as HDD
+            storage = v.storage(device, q.storage_gb, "hdd", rule_gen, cfg)
+            storage = Pick(label=storage.label, reason=storage.reason, flags=(*storage.flags, "storage_type_assumed"))
+        if q.lot_rules and storage.reason:  # the skill: a size its rate table lacks adds nothing (DEC-093)
+            storage = Pick(flags=(*storage.flags, "storage_not_in_template"))
         screen = touch = Pick()
         if device == "laptop":  # desktops have no screen in the template: screen and touch don't apply
             if q.screen_in is None:

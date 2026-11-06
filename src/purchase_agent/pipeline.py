@@ -300,12 +300,12 @@ class Pipeline:
                 read.append((chunk, it, versions, page, row, merged))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
-        cpus = self._model_cpus(m, [it for _, it, *_ in read])
+        cpus = self._model_cpus(m, [it for _, it, *_ in read], [chunk.sheet for chunk, *_ in read])
         for (chunk, _, versions, page, row, merged), (it, cpu_flag) in zip(read, cpus):
             n = sum(r.item_index is not None for r in records) + 1
             r = self.item(m, f"-d{n}", it, versions, listed=True)
             rows_merged = len(chunk.members.get(row) or []) > 1 if chunk.members else bool(merged)
-            flags = ", ".join(dict.fromkeys(filter(None, [cpu_flag, *_split(r.flags),
+            flags = ", ".join(dict.fromkeys(filter(None, [*_split(cpu_flag), *_split(r.flags),
                                                           "identical_rows_merged" if rows_merged else ""])))
             records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
                                                 "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
@@ -383,19 +383,25 @@ class Pipeline:
                 fill["storage_type"] = a["storage_type"]
         return fill
 
-    def _model_cpus(self, m: Message, items: list) -> list[tuple]:
+    def _model_cpus(self, m: Message, items: list, sheets: list[str] | None = None) -> list[tuple]:
         """DEC-092 (lots only): each row's processor tier and generation, when it doesn't say, from its model: NJT's
         table (lots.model_cpu) first, then one call on the lot's remaining models (lots.guess_cpu), the processor each
         most commonly shipped with, the lowest when several. A guess the model isn't sure of is left out: the row
         stays unpriced. (item, flag) per row, in order."""
         cfg = getattr(self.s, "lots", None) or {}
         out, pending = [], {}
-        for it in items:
+        for n, it in enumerate(items):
             flag = ""
+            if it.device_type in (None, "unknown"):  # DEC-093: laptop or desktop from the model's words (NJT's skill);
+                # words that don't tell: priced as a laptop, as the skill's builder prices its "Others"
+                if device := lots.device_from_words(it.brand, it.model_raw, (sheets or [""] * len(items))[n]):
+                    it, flag = it.model_copy(update={"device_type": device}), "device_from_model_words"
+                else:
+                    it, flag = it.model_copy(update={"device_type": "laptop"}), "device_type_assumed"
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw:
                 found = lots.model_cpu(cfg.get("model_cpu") or {}, it.brand, it.model_raw)
                 if found and (filled := _with_cpu(it, *found)) is not None:
-                    it, flag = filled, "cpu_from_model_table"
+                    it, flag = filled, ", ".join(filter(None, [flag, "cpu_from_model_table"]))
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw and cfg.get("guess_cpu", True):
                 kind = f" ({it.device_type})" if it.device_type not in (None, "unknown") else ""
                 pending.setdefault(" ".join(filter(None, [it.brand, it.model_raw])) + kind, []).append(len(out))
@@ -416,7 +422,7 @@ class Pipeline:
             for i in pending[names[g.index - 1]]:
                 it, flag = out[i]
                 if (filled := _with_cpu(it, g.cpu_tier, g.cpu_gen)) is not None:
-                    out[i] = (filled, "cpu_guessed_from_model")
+                    out[i] = (filled, ", ".join(filter(None, [flag, "cpu_guessed_from_model"])))
         return out
 
     def file(self, m: Message) -> Path | None:
@@ -462,6 +468,8 @@ class Pipeline:
         n = normalise(item, cfg)
         summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
         q = n.query
+        if listed:  # DEC-093: a lot's row priced as NJT's lot-quotation skill does (storage)
+            q = n.query = n.query.model_copy(update={"lot_rules": True})
         dm = self.demand.match(q.device_type, q.brand, q.model, q.cpu_tier, q.cpu_gen) if self.demand else None
         demand = dict(demand_match=dm.result if dm else "no_demand_data",
                       requirement_ref=self.demand.ref(dm.req_ids) if dm else "",
@@ -484,7 +492,8 @@ class Pipeline:
         if listed and (fill := self._list_assumptions(q)):
             # A stock list's row: what the list leaves out is assumed, never asked (TBC with NJT).
             # The targets that gives are for the buyer only: never compared with the trader's price, never sent.
-            missing = [f for f in missing if f not in ASSUMABLE]
+            filled = {*fill, *(['screen_in'] if fill.get('screen_blank') else [])}
+            missing = [f for f in missing if f not in filled]  # what wasn't filled still shows as missing
             if priced.status == "incomplete":
                 again = self.sheet.price(q.model_copy(update=fill))
                 flags += [ASSUMED_FLAGS[k] for k in fill if k in ASSUMED_FLAGS] + [f for f in again.flags if f not in flags]
