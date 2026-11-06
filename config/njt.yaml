@@ -63,6 +63,7 @@ pricing:
   condition_attribute_pricing: none   # battery/display/paint recorded only (TBC)
   plausible_unit_price_inr: [3000, 150000]
   price_shorthand_k_threshold: 1000   # a price below this in a price position is read as thousands, flagged price_scaled_k
+  price_kind_by_size_inr: [20000, 50000]  # DEC-094 (NJT, 6 Nov): a price that doesn't say per piece or for the lot: per piece below 20,000, for the lot above 50,000, asked between; null: always asked. What the trader wrote wins
 
 demand:
   source: to_purchase                 # DEC-030: To Purchase replaces Open Demand, read live through the Sheets API
@@ -76,7 +77,7 @@ demand:
 decide:
   large_lot_qty: 100                  # TBC
   large_lot_value_inr: 500000         # TBC
-  text_list_over_items: 15            # DEC-061: a text message offering more items than this is a stock list pasted as text, handled as a lot: priced in the sheet for the buyer, "got the list", no counters
+  text_list_over_items: 15            # DEC-061, DEC-094: a text message offering more items than this is a lot pasted as text: quoted on the Lots tab like a file, the list reply, no counters
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up
   max_ask_rounds: 3                  # DEC-084: question messages per offer; still missing after this many, a detail the price needs goes to a person, a minor one (Grade A checks, quantity) is noted as not answered
@@ -318,4 +319,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.37.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.38.0"               # on every record, with the model, prompt version and config hash

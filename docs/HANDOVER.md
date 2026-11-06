@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.37.0, 348 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.38.0, 348 tests passing).
 
 Installing and running it on a machine is in `DEPLOYMENT.md`.
 
@@ -64,7 +64,7 @@ What the log tells you:
 | Winning | offers at or near target, waiting for a buyer to confirm | buyers mark them bought or dropped |
 | Lost | offers that ended | read |
 | Escalations | offers and messages a person must handle, with the reason and a suggested next step | buyers |
-| Lots | every stock list sent as a file, one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
+| Lots | every lot (a stock list sent as a file, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language | NJT |
@@ -86,6 +86,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
+| `pricing.price_kind_by_size_inr` | 20000, 50000 | a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the second, asked between (NJT's rule) |
 | `decide.max_asks`, `max_ask_rounds`, `max_idle_replies` | 2, 3, 2 | when the questions stop |
 | `decide.ask_timeout_hours`, `lost_after_hours` | 12, 48 | no answer to a question: a person; no reply after a counter: Lost |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |
@@ -93,7 +94,7 @@ Every rule is a setting, with a comment saying what it does.
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
 | `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
-| `versions.pipeline_version` | 0.37.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.38.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 

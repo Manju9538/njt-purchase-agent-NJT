@@ -69,12 +69,22 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         price, price_flags = parse_price(item.price_text, cfg.price_shorthand_k_threshold)
         flags += price_flags
     unit = lot = None
-    if item.price_kind == "lot":
+    kind = item.price_kind
+    if kind == "unknown" and price is not None and item.qty != 1 and cfg.price_kind_by_size_inr:
+        # DEC-094 (NJT): the message doesn't say; a small price is per piece, a large one for the lot, between: asked
+        per_piece_below, lot_above = cfg.price_kind_by_size_inr
+        if price < per_piece_below:
+            kind = "per_unit"
+            flags.append("per_piece_from_price_size")
+        elif price > lot_above:
+            kind = "lot"
+            flags.append("lot_price_from_price_size")
+    if kind == "lot":
         lot = price
         if lot is not None and item.qty:
             unit = lot / item.qty
             flags.append("unit_from_lot")
-    elif item.price_kind == "per_unit" or item.qty == 1:  # one piece: per piece and lot are the same
+    elif kind == "per_unit" or item.qty == 1:  # one piece: per piece and lot are the same
         unit = price
     elif price is not None:  # per piece or for the lot? Ask, don't assume (DEC-032)
         missing.append("price_kind")

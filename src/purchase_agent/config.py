@@ -106,6 +106,9 @@ class PricingConfig(BaseModel):
     upgrade_policy: Literal["full_value", "cap_at_requirement"] = "full_value"
     condition_attribute_pricing: Literal["none"] = "none"
     plausible_unit_price_inr: tuple[int, int] = (3000, 150000)
+    # DEC-094: a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the
+    # second, asked between them; null switches it off (always asked)
+    price_kind_by_size_inr: tuple[int, int] | None = (20000, 50000)
     price_shorthand_k_threshold: int = 1000
 
 

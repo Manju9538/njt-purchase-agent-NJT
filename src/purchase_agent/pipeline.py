@@ -229,13 +229,33 @@ class Pipeline:
         # Record ids use the item's position, not the LLM's item_index, so they can't collide.
         over = self.s.decide.get("text_list_over_items")
         text_list = not list_items and bool(over) and len(ex.items) > over
-        caption = [self.item(m, f"-{n}", item, versions, lot=text_list) for n, item in enumerate(ex.items, start=1)]
-        if text_list:
-            # a stock list pasted as text: a lot, handled as a list (DEC-061)
-            caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, TEXT_LIST]))}) for r in caption]
+        batch = not list_items and any(normalise(it, self.s.pricing).lot_price_inr is not None for it in ex.items)
+        if text_list or batch:  # a lot pasted as text, or priced as a whole: quoted on the Lots tab (DEC-061, DEC-094)
+            return records + self._text_lot(m, ex.items, versions, text_list)
+        caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
             caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, "caption_with_list"]))}) for r in caption]
         return records + caption
+
+    def _text_lot(self, m: Message, items: list, versions: dict, text_list: bool) -> list[Record]:
+        """DEC-094: a lot written as text (a list of more than text_list_over_items items, or a price for the whole
+        batch): its own lot record, with its rows priced as a file lot's are (the list's assumptions, the processor
+        from the model, NJT's storage and device rules) and quoted on the Lots tab; the trader gets no price."""
+        own = dict(**self._base(m, "-lot"))
+        rows = []
+        for n, (it, flag) in enumerate(self._model_cpus(m, items), start=1):
+            r = self.item(m, f"-{n}", it, versions, listed=True)
+            flags = ", ".join(dict.fromkeys(filter(None, [*_split(flag), *_split(r.flags), TEXT_LIST if text_list else ""])))
+            rows.append(r.model_copy(update={"flags": flags, "lot_id": own["record_id"]}))
+        lines = lots.quote_lines([r.model_dump() for r in rows])
+        totals = lots.summary(lines, self.s.pricing.cash_gst_factor)
+        whole = [it.price_text for it in items if it.price_text and normalise(it, self.s.pricing).lot_price_inr is not None]
+        lot = {**totals, "lot_ref": lots.lot_ref(m.text, None), "list_price": "; ".join(dict.fromkeys(whole)),
+               "quotation": self._quotation(m, lines, totals, None, None)}
+        reason = (f"text: {'a list of ' + str(len(items)) + ' items' if text_list else 'a price for the whole lot'}; "
+                  f"quoted as a lot: {totals['units']} units in {totals['lines']} lines"
+                  + (f", {totals['units_not_priced']} units not priced" if totals["units_not_priced"] else ""))
+        return [Record(**own, **versions, status="lot_quoted", reason=reason[:300], lot=lot), *rows]
 
     def document(self, m: Message, context: list[Message]) -> list[Record] | None:
         """A stock list sent as a PDF or spreadsheet (spec §13): every row an item, priced and routed like a text
@@ -365,7 +385,7 @@ class Pipeline:
         title = f"{trader} - {totals['units']} units - received {m.sent_at:%d %b %Y} - quotes per unit, GST included"
         try:
             lot_workbook.write(path, title=title, lines=lines, totals=totals, cash_factor=self.s.pricing.cash_gst_factor,
-                               raw=doc.sheets, layout=layout, basis=basis)
+                               raw=doc.sheets if doc else {}, layout=layout, basis=basis)
         except Exception as e:  # the lot is recorded either way; its row says the file is missing
             print(f"quotation not written: {type(e).__name__}: {e}")
             return ""
@@ -436,12 +456,11 @@ class Pipeline:
                 return p
         return None
 
-    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
-             lot: bool = False) -> Record:
+    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         """One offer item's record, before decide(). The eval also runs gold items through here. `listed`: a row of a
-        stock list file; `lot`: one of a text message's many items (DEC-061). Both keep both grades' targets."""
+        lot, a file's or a text's (DEC-091, DEC-094): both grades' targets, the list's assumptions, NJT's lot rules."""
         try:
-            return self._price_item(m, suffix, item, versions, listed, lot)
+            return self._price_item(m, suffix, item, versions, listed)
         except Exception as e:
             return self._failed(m, suffix, "pricing", e, intent=versions["intent"], asks=versions.get("asks", []), model=versions["model"],
                                 prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
@@ -462,8 +481,7 @@ class Pipeline:
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
         return rec.model_copy(update={"flags": ", ".join(filter(None, [rec.flags, "details_carried_over"]))})
 
-    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
-                    lot: bool = False) -> Record:
+    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         cfg = self.s.pricing
         n = normalise(item, cfg)
         summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
@@ -503,7 +521,7 @@ class Pipeline:
                     priced = again
         if priced.status == "priced":
             basis, target, tflags = target_for(priced, n.condition, cfg)
-            if listed or lot:  # a lot's row: both grades, for the buyer only (DEC-045, DEC-090)
+            if listed:  # a lot's row: both grades, for the buyer only (DEC-045, DEC-090)
                 grades = _both_grades(priced, cfg)
             flags += tflags
             quote = priced.targets[basis].quote_inr if basis else None

@@ -150,6 +150,32 @@ DEMAND = Demand.from_rows([  # invented rows in the sheet's own spellings; the n
 
 
 
+@pytest.mark.parametrize("text, kind, qty, unit, lot, note", [
+    ("17500", "unknown", 10, 17500, None, "per_piece_from_price_size"),  # below 20,000: per piece (NJT, DEC-094)
+    ("8.5 lakh", "unknown", 50, 17000, 850000, "lot_price_from_price_size"),  # above 50,000: the lot's
+    ("35000", "unknown", 10, None, None, "price_kind"),  # between: asked
+    ("60000", "per_unit", 2, 60000, None, ""),  # what the trader wrote wins
+    ("35000", "unknown", 1, 35000, None, ""),  # one piece: the same either way
+])
+def test_per_piece_or_lot_from_the_price(text, kind, qty, unit, lot, note):
+    """DEC-094 (NJT, 6 Nov): a price that doesn't say per piece or for the lot is read from its size; between the
+    two it is asked. Code decides, from pricing.price_kind_by_size_inr; the model only reports what was written."""
+    from purchase_agent.config import get_settings
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.njt.normalise import normalise
+
+    item = ExtractedItem(item_index=0, raw_span="", references_previous=False, device_type="laptop", brand="Dell",
+                         model_raw="5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
+                         storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=14,
+                         touch=False, gpu=None, working="working", condition_raw=None, condition_norm="as_is",
+                         battery_raw=None, display_raw=None, paint_raw=None, gpu_gb=0, paint_check=None,
+                         screen_check=None, battery_check=None, qty=qty, price_text=text, price_kind=kind,
+                         gst_terms="cash", location=None, llm_confidence="high")
+    n = normalise(item, get_settings().pricing)
+    assert (n.unit_price_inr, n.lot_price_inr) == (unit, lot)
+    assert (note in n.flags or note in n.missing) if note else not {"price_kind"} & set(n.missing)
+
+
 def test_a_lot_is_one_row_quoted_as_a_whole():
     """DEC-091: a stock list is one lot. Its rows become quotation lines, one per brand, model, config and seller
     grade, the same config written two ways landing on one line; the totals are each line's quote x quantity at As

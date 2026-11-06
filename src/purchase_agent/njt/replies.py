@@ -216,9 +216,10 @@ LOT_FACTS = {"gst": {"en": "Cash or with GST bill?", "hi": "Cash ya GST bill ke 
 LOT_FACTS_HEAD = {"en": "Meanwhile, please share:", "hi": "Tab tak ye bata dijiye:"}
 
 
-def lot_hold(facts: list[str], lang: str = "en", seed: int = 0) -> str:
-    """DEC-091: "Got the list" and, in the same message, the lot's facts its caption didn't give, numbered."""
-    text = pick(LIST_HOLD, lang, seed)
+def lot_hold(facts: list[str], lang: str = "en", seed: int = 0, base: dict | None = None) -> str:
+    """DEC-091: "Got the list" ("Noted" for a price for a whole lot written as text, DEC-094) and, in the same
+    message, the lot's facts the trader's message didn't give, numbered."""
+    text = pick(base or LIST_HOLD, lang, seed)
     if not facts:
         return text
     if len(facts) == 1:

@@ -130,7 +130,8 @@ NOTES = {
     LOST: "Offers that ended without a deal: the trader declined, didn't reply, or wanted more than we offered. Read only.",
     ESCALATIONS: "Offers and messages a person must handle, with the reason and a suggested next step. Assign a buyer; "
                  "tick resolved when it's done.",
-    LOTS: "Every stock list a trader sent as a file, one row per lot, quoted as a whole: NJT's quote As Is (GST "
+    LOTS: "Every lot a trader offered (a stock list file, a message listing more than 15 items, or one price for "
+          "the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST "
           "included), its cash equivalent and the Grade A quote, in lakhs. The quotation file has a line per config "
           "and a row per unit; switch a line to Grade A there. The trader gets no price from the agent: fill in "
           "your decision and offer, then reply yourself.",
@@ -257,7 +258,8 @@ def _lot_row(r: dict) -> dict:
         "gst_terms": lot.get("gst_terms") or "", "full_lot": lot.get("full_lot") or "",
         "latest_from_trader": lot.get("latest") or "",
         "quotation": file if file.startswith("http") else (f"on the agent's machine: {file}" if file else ""),
-        "file_link": r["media_ref"] if (r.get("media_ref") or "").startswith("http") else "no link yet",
+        "file_link": r["media_ref"] if (r.get("media_ref") or "").startswith("http")
+        else ("no link yet" if r.get("attachment_kind") else ""),  # a lot written as text has no file (DEC-094)
         "status": status, "item": f"lot: {lot['units']} units in {lot['lines']} config lines",
         "summary": f"lot: {lot['units']} units",
     }

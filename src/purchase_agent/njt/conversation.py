@@ -394,7 +394,7 @@ class Conversation:
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         if not (until and datetime.fromisoformat(until) > m.sent_at) and (
                 m.attachment_kind in DOCUMENTS or text_list or any(r.get("tab") == ESCALATIONS for r in out)
-                or any(r.get("outcome") == "lot_note" for r in out)):  # about a lot: "noted" (DEC-091)
+                or any(r.get("outcome") == "lot_note" or r.get("lot") for r in out)):  # a lot, or about one (DEC-091, DEC-094)
             self.store.set_hold(m.chat_id, "list" if m.attachment_kind in DOCUMENTS or text_list else "offer",
                                 m.message_id)  # "noted" or "got the list": after the quiet window (step)
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and not asks and replies.GREETING.match(m.text or "") \
@@ -1081,14 +1081,15 @@ class Conversation:
         if last and not [r for r in sent if datetime.fromisoformat(r["created_at"]) > datetime.fromisoformat(last["created_at"])]:
             return False  # a burst: nothing went since that one, so it covers this one too (DEC-082)
         text = replies.pick(texts, self.lang(chat, now), self._seed(chat))
-        lot = next((r for r in self.store.records_for(reply_to) if r.get("lot")), None) if kind == "list" and reply_to else None
+        lot = (next((r for r in self.store.records_for(reply_to) if r.get("lot")), None)
+               if kind in ("list", "offer") and reply_to else None)  # a lot, a file's or a text's (DEC-094)
         facts = []
         if lot and mode(self.s, "lot_facts") != "off" and not lot["lot"].get("asked_at"):
             # DEC-091: the lot's facts its caption didn't give, asked once, in the same message
             said = " ".join(filter(None, [(self.store.get_message(reply_to) or Message.model_construct(text="")).text,
                                           lot["lot"].get("list_price")]))
             facts = [f for f in lots.FACTS if f not in lots.stated(said)]
-            text = replies.lot_hold(facts, self.lang(chat, now), self._seed(chat))
+            text = replies.lot_hold(facts, self.lang(chat, now), self._seed(chat), texts)
         sent = self._out(chat, [], action, None, text, now, reply_to=None if kind == "greeting" else reply_to)
         if sent and lot and facts:
             self.store.save_records([{**lot, "lot": {**lot["lot"], "asked": facts, "asked_at": now.isoformat()}}])
@@ -1100,7 +1101,7 @@ class Conversation:
         for x in reversed(self.store.chat_messages(m.chat_id, m.sent_at, 60)):
             if m.sent_at - x.sent_at > timedelta(days=days):
                 break
-            if x.attachment_kind in DOCUMENTS and x.message_id != m.message_id:
+            if x.message_id != m.message_id and x.direction == "inbound":  # a file's lot, or a text's (DEC-094)
                 if own := next((r for r in self.store.records_for(x.message_id) if r.get("lot")), None):
                     return own
         return None
@@ -1109,7 +1110,7 @@ class Conversation:
         """DEC-091: a message about the chat's lot, not an offer: it names no device, and it quotes the lot or our
         reply to it, or says lakhs, "lot" or a lot fact, or (no other offer open) comes while the lot's questions are
         recent. A new list is a lot of its own; a device named is an offer as ever."""
-        if m.attachment_kind in DOCUMENTS:
+        if m.attachment_kind in DOCUMENTS or any(r.get("lot") for r in records):  # a new lot of its own
             return False
         if any(r.get("item_index") is not None and ((r.get("extracted") or {}).get("model_raw")
                                                     or (r.get("extracted") or {}).get("cpu_tier")) for r in records):

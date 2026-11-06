@@ -328,10 +328,15 @@ def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, 
     store.close()
 
 
-@pytest.mark.parametrize("items, listed", [(15, False), (16, True)])
-def test_a_long_text_list_is_a_lot(monkeypatch, items, listed):
-    """DEC-061: a text message offering more than decide.text_list_over_items items
-    is a stock list pasted as text, each item marked text_stock_list, handled as a list; 15 or fewer are offers."""
+@pytest.mark.parametrize("items, price, kind, listed, lot", [
+    (15, "17.5", "per_unit", False, False),  # 15 items: offers
+    (16, "17.5", "per_unit", True, True),  # more: a lot pasted as text
+    (1, "8.5 lakh", "unknown", False, True),  # one price, no per-piece or lot word, above 50,000: the lot's (NJT)
+    (1, "17500", "unknown", False, False)])  # below 20,000: per piece, an offer
+def test_a_long_text_list_is_a_lot(monkeypatch, tmp_path, items, price, kind, listed, lot):
+    """DEC-061, DEC-094: a text message offering more than decide.text_list_over_items items, or a price for the
+    whole batch (written, or read from its size), is a lot: its own lot record on the Lots tab, its items tied to it
+    (a list's marked text_stock_list); 15 or fewer items priced each are offers."""
     from types import SimpleNamespace
 
     from purchase_agent import pipeline
@@ -343,16 +348,24 @@ def test_a_long_text_list_is_a_lot(monkeypatch, items, listed):
                 cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None, storage_gb=256, storage_type=None,
                 storage2_gb=None, storage2_type=None, screen_in=14, touch=False, gpu=None, working="working",
                 condition_raw=None, condition_norm="as_is", battery_raw=None, display_raw=None, paint_raw=None,
-                gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=10,
-                price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high")
+                gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=50 if items == 1 else 10,
+                price_text=price, price_kind=kind, gst_terms="cash", location=None, llm_confidence="high")
     monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(item_index=i, **item) for i in range(items)], asks=[]),
         from_cache=True, model="stub", prompt_version="stub", usage=None))
     stub = SimpleNamespace(sheet_hash="stub", price=lambda query: PriceResult(status="incomplete"))
     m = Message(message_id="m1", source="live", chat_id="1", chat_name="t", sender="t", sender_role="trader",
                 direction="inbound", sent_at=NOW, text="a long list", msg_type="text")
-    records = pipeline.Pipeline(get_settings(), stub, llm=None).process(m, [])
-    assert len(records) == items and all(("text_stock_list" in r.flags) == listed for r in records), [r.flags for r in records]
+    s = get_settings()
+    s = s.model_copy(update={"lots": {**s.lots, "quotation_dir": str(tmp_path)}})
+    records = pipeline.Pipeline(s, stub, llm=None).process(m, [])
+    rows = [r for r in records if r.item_index is not None]
+    assert len(rows) == items and all(("text_stock_list" in r.flags) == listed for r in rows), [r.flags for r in rows]
+    own = [r for r in records if r.lot]
+    assert [(r.status, r.tab) for r in own] == ([("lot_quoted", "Lots")] if lot else [])
+    assert all(r.lot_id == (own[0].record_id if lot else "") for r in rows)
+    if lot and items == 1:
+        assert own[0].lot["list_price"] == "8.5 lakh" and "lot_price_from_price_size" in rows[0].flags
 
 
 @pytest.mark.parametrize("name, change, sent, trader, confirmed, auto", GATES, ids=[g[0] for g in GATES])
