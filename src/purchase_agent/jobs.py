@@ -112,6 +112,7 @@ class Jobs:
                  drive: DriveFolder | None = None) -> None:
         self.s, self.store, self.ch, self._pipe = s, store, ch, pipe
         self.drive = drive  # media.store gdrive: stored files are copied to the media folder, and the sheet links those (S9)
+        self.quotations = quotation_folder(s)  # DEC-091: each lot's quotation copied to NJ Quotations, when set
         self.talk = Conversation(s, store, ch)
         self.talk.drafter = lambda m, context: draft_reply(self.pipe.llm, m, context)  # plain questions (DEC-046)
         self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
@@ -151,6 +152,7 @@ class Jobs:
             records += self._save(self._inbound(m))
         records += self.retry_media()
         records += self.upload_media()
+        records += self.upload_quotations()
         self.took["reading"] = (time.monotonic() - mark - self.took.get("load NJT's files", 0)
                                 - self.took.get("waiting for the sheet", 0))
         mark = time.monotonic()
@@ -338,6 +340,28 @@ class Jobs:
             updated += [Record(**r) for r in self.store.records_for(m.message_id)]
         return self._save(updated)
 
+    def upload_quotations(self) -> list[Record]:
+        """DEC-091: copy each lot's quotation workbook to NJ Quotations (lots.quotation_folder_id) and put its link on
+        the lot's row. A failed copy is tried again next run; the row says the file is on the agent's machine."""
+        if not self.quotations:
+            return []
+        folder = ROOT / ((getattr(self.s, "lots", None) or {}).get("quotation_dir") or "data/out/quotations")
+        updated = []
+        for r in self.store.quotations_to_upload():
+            name = r["lot"]["quotation"]
+            path = folder / name
+            if not path.exists():
+                continue
+            try:
+                link = self.quotations.upload(name, path.read_bytes(), MIME_BY_EXTENSION.get(".xlsx",
+                                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            except Exception:
+                self.counts["quotation uploads failed"] += 1
+                continue
+            self.counts["quotations copied to NJ Quotations"] += 1
+            updated.append(Record(**{**r, "lot": {**r["lot"], "quotation": link, "quotation_file": name}}))
+        return self._save(updated)
+
     def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
         """DEC-060: the conversation linked r, an answer or revision, to this offer: r laid over the offer as it was
         read, priced again, and matched to the push it answers as on arrival. None when r already holds it all."""
@@ -522,6 +546,17 @@ def media_folder(s: Settings) -> DriveFolder | None:
     if not key:
         raise SystemExit("media.store is gdrive but GOOGLE_SA_JSON isn't set in .env")
     return DriveFolder(Path(key) if Path(key).is_absolute() else ROOT / key, m["gdrive_folder_id"])
+
+
+def quotation_folder(s: Settings) -> DriveFolder | None:
+    """DEC-091: NJ Quotations on Drive, for each lot's quotation, when lots.quotation_folder_id is set. Never on the
+    fake: the simulator's invented lots don't go to NJT's folder. The service account must be able to add files
+    there (a member of the shared drive holding it: a service account can't own files in a person's My Drive)."""
+    folder = (getattr(s, "lots", None) or {}).get("quotation_folder_id")
+    key = get_secrets().google_sa_json
+    if not folder or s.channel["provider"] == "fake" or not key:
+        return None
+    return DriveFolder(Path(key) if Path(key).is_absolute() else ROOT / key, folder)
 
 
 def read_sheet(sheet: GoogleSheet, talk: Conversation) -> list[dict]:

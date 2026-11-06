@@ -34,6 +34,7 @@ Share these with the service account's email (it ends in `iam.gserviceaccount.co
 | The agent sheet ("NJT Purchase Agent", or a copy NJT owns) | Editor |
 | The master quotation sheet, the ROCE quotation template, and the To Purchase sheet | Viewer |
 | The shared-drive folder for photos and PDFs | Content manager |
+| NJ Quotations, where each lot's quotation workbook is filed | Content manager (it must sit in a shared drive: a service account can't own files in a person's My Drive) |
 
 The service account used during the pilot has this access. NJT's own service account needs the same, and the pilot's one can then be removed.
 
@@ -68,6 +69,7 @@ The settings file holds every rule and switch. These are the ones to set or chec
 | `pricing.rules_confirmed` | on: counters within the agreed limits may go without a buyer's tick | off until NJT signs off the pricing rules |
 | `alerts.enabled`, `alerts.recipients` | WhatsApp alerts to buyers | off until the alert templates are approved and the handler is confirmed |
 | `pushes.enabled` | requirement pushes and follow-ups | off until the templates are approved |
+| `lots.quotation_folder_id` | NJ Quotations' id (from its link): each lot's quotation is copied there and linked on the Lots tab | once the service account can add files to it; until then quotations stay in `data/out/quotations` |
 
 Each setting's comment in the file says what it does.
 

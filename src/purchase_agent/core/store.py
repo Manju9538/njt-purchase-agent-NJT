@@ -373,6 +373,12 @@ class Store:
     def add_upload(self, message_id: str, link: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO uploads VALUES (?, ?, ?)", (message_id, link, _now()))
 
+    def quotations_to_upload(self) -> list[dict]:
+        """Records of lots whose quotation file is on this machine only, not yet copied to Drive (DEC-091)."""
+        return [json.loads(r["body"]) for r in self.db.execute(
+            "SELECT body FROM records WHERE COALESCE(json_extract(body, '$.lot.quotation'), '') != '' "
+            "AND json_extract(body, '$.lot.quotation') NOT LIKE 'http%'")]
+
     def upload_link(self, message_id: str) -> str | None:
         row = self.db.execute("SELECT link FROM uploads WHERE message_id = ?", (message_id,)).fetchone()
         return row["link"] if row else None

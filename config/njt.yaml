@@ -252,7 +252,7 @@ documents:                            # stock lists sent as files, read into ite
 
 lots:                                 # DEC-091: a stock list sent as a file is one lot, quoted as a whole for the buyer
   quotation_dir: data/out/quotations  # each lot's quotation workbook, named <trader>-<units>-dd-Mon-yyyy.xlsx
-  quotation_folder_id: null           # NJ Quotations on Drive, once the service account can add files there (phase 3)
+  quotation_folder_id: null           # NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
 
 extraction:
