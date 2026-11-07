@@ -30,8 +30,8 @@ pricing:
   master_path: "data/raw/pricing/roce/Master Quotation Sheet.xlsx"  # local copy (13 Oct), used until a version from Drive is vetted, or with sources.read_from: local. NJT's main sheet (DEC-033): selling prices, K, C, RAM/storage rates, GST %
   template_path: "data/raw/pricing/roce/NJ Quotation Template - ROCE.xlsx"  # the formula, quote settings, generations and RAM by DDR type. Private test copies in roce/oracles/
   sheet_dir: data/raw/pricing/legacy/ # legacy engine only: the old vendor Proposal Form (DEC-019)
-  master_sheet_id: "1qpnwn4GmeeGnVFde1BGXE0vfeOFAOVrg"    # An .xlsx in NJT's Drive: read by download (Drive API), not the Sheets API
-  template_sheet_id: "1rzp6QNjCjSOzONty3Rl8vv0-vulKhR3f"  # An .xlsx in NJT's Drive, as above
+  master_sheet_id: "1qsW-9WX5eOJd6_nIZJ3OUf4PRje_S7S4njLzwqTga0I"  # DEC-097 (7 Nov): NJT's master, now a Google Sheet, exported as .xlsx when edited. Was the .xlsx 1qpnwn4GmeeGnVFde1BGXE0vfeOFAOVrg
+  template_sheet_id: "1rzp6QNjCjSOzONty3Rl8vv0-vulKhR3f"  # An .xlsx in NJT's Drive: read by download (Drive API), not the Sheets API
   rules_confirmed: false              # false → every priced offer flagged pricing_rules_unconfirmed
   tolerance_pct: 5                    # DEC-024
   target_includes_gst: true           # NJT, 13 Oct: the quote includes GST
@@ -335,4 +335,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.40.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.41.0"               # on every record, with the model, prompt version and config hash

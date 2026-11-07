@@ -19,7 +19,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 
 1. **Infobip** sends the message to the agent's webhook through a Cloudflare tunnel. The webhook stores it in a few milliseconds and answers Infobip at once.
 2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`; stock lists `document_v6`). It returns the items and their fields; it never sets a price.
-3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target.
+3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target.
 4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range", and a Priority column once NJT adds one). An offer NJT doesn't need hears "we don't need this right now".
 5. **Outcome and tab:** incomplete, Winning (at or near target), above the band (counter), or a person (Escalations) for what the agent can't handle.
 6. **Conversation** (`njt/conversation.py`), once the trader has been quiet for a moment:
@@ -98,7 +98,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
-| `versions.pipeline_version` | 0.40.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.41.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 

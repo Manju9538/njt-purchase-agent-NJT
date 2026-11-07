@@ -95,7 +95,7 @@ N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not W
 ## Safety
 
 - **Formula check at load.** The first laptop row and the first desktop row in Summary must hold the formulas `pricing.py` mirrors (LibreOffice's `FALSE()` spelling is accepted). If NJT changes them, loading stops with `SheetChanged`. Missing named ranges, non-numeric settings, and master headers, K, C or GST rows that can't be found stop it too.
-- **Which files.** The engine reads `pricing.master_path` and `pricing.template_path`, and every result records a `sheet_hash` of both. Private test copies go in `data/raw/pricing/roce/oracles/`; superseded copies in `roce/archive/`.
+- **Which files.** The engine reads the last vetted versions from NJT's Drive (`njt/sources.py`), else `pricing.master_path` and `pricing.template_path`, and every result records a `sheet_hash` of both. The master is a Google Sheet since 7 Nov: when it is edited it is exported as .xlsx and checked like any new version (every master buy price reproduced), and kept only if a value the engine reads changed; the template is an uploaded .xlsx, downloaded when its checksum changes. Private test copies go in `data/raw/pricing/roce/oracles/`; superseded copies in `roce/archive/`.
 
 ## Not proven by the test rows
 

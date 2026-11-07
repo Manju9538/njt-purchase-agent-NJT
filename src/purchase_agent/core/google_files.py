@@ -21,6 +21,8 @@ from gspread.utils import DateTimeOption, ValueRenderOption
 READ_ONLY = ("https://www.googleapis.com/auth/drive.readonly",
              "https://www.googleapis.com/auth/spreadsheets.readonly")
 DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
+GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 # Adding a file to a folder the app didn't create takes the full Drive scope; what the account may touch is
 # set by sharing: a member of the media folder's shared drive, a viewer of NJT's source files.
@@ -43,6 +45,12 @@ class GoogleFiles:
         if hashlib.md5(data).hexdigest() != md5:
             raise OSError(f"the download of Drive file {file_id} doesn't match its checksum")
         return data
+
+    def export_xlsx(self, file_id: str) -> bytes:
+        """A Google Sheet as an .xlsx: its formulas with their last computed values (Drive's files.export, read-only
+        scope; exports are limited to 10 MB: Google's Drive API reference, checked 7 Nov 2026). The bytes differ on
+        every export, so a Sheet's version is told by its modifiedTime, not a checksum."""
+        return self.gc.http_client.request("get", f"{DRIVE_FILES}/{file_id}/export", params={"mimeType": XLSX}).content
 
     def tab(self, sheet_id: str, tab: str) -> list[list]:
         """A Google Sheet tab from A1: numbers as numbers, dates as the sheet shows them."""

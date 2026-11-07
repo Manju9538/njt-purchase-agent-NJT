@@ -3,8 +3,10 @@
     uv run python -m purchase_agent.njt.sources            # check now: fetch and vet anything new
     uv run python -m purchase_agent.njt.sources --retry    # also re-check versions refused before
 
-- The master quotation sheet and the ROCE template are .xlsx files in NJT's Drive: a changed
-  checksum means a new version, which is downloaded. The To Purchase tab of Purchase Plan &
+- The ROCE template is an .xlsx file in NJT's Drive: a changed checksum means a new version, which
+  is downloaded. The master quotation sheet is a Google Sheet since 7 Nov (DEC-097): when its last
+  edit time changes it is exported as .xlsx and checked, and kept as a new version only if a value
+  the engine reads changed (NJT edits its other tabs often). The To Purchase tab of Purchase Plan &
   inventory is a Google Sheet: the tab is read and compared with the last snapshot.
 - Every version is kept in sources.versions_dir, named by date and checksum, never overwritten.
   current.json there says which versions are in use, keeps a history of every version used (by the
@@ -35,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core.google_files import GoogleFiles
+from purchase_agent.core.google_files import GOOGLE_SHEET, GoogleFiles
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate, SheetChanged, sheet_hash
 
@@ -175,21 +177,34 @@ def _refresh_pricing(s: Settings, files: GoogleFiles, state: dict) -> list[str]:
     cfg = s.pricing
     in_use = dict(zip(("template", "master"), pricing_paths(s)))
     candidate, new, notes = dict(in_use), [], []
+    exported: dict[str, str] = {}  # DEC-097: Google Sheets exported this check, {name: "file id@modifiedTime"}
+    seen = state.setdefault("drive_modified", {})
     for name, file_id in (("template", cfg.template_sheet_id), ("master", cfg.master_sheet_id)):
         if not file_id:
             continue
         meta = files.meta(file_id)
         md5 = meta.get("md5Checksum")
-        if not md5:  # turned into a Google Sheet: it would need the Sheets API instead of a download
-            notes.append(f"pricing: the {name} on Drive is now a {meta.get('mimeType')}, not an uploaded file, "
-                         f"so it isn't read; the {name} in use stays")
-            continue
-        if in_use[name].exists() and _md5(in_use[name]) == md5:
-            continue
-        path = _folder(s) / name / f"{meta['modifiedTime'][:16].replace(':', '')}Z_{md5[:8]}.xlsx"
-        if not path.exists():
+        stamp = f"{file_id}@{meta.get('modifiedTime')}"
+        if meta.get("mimeType") == GOOGLE_SHEET:  # exported as .xlsx, when it has been edited since the last look
+            if seen.get(name) == stamp:
+                continue
+            data = files.export_xlsx(file_id)
+            md5 = hashlib.md5(data).hexdigest()
+            path = _folder(s) / name / f"{meta['modifiedTime'][:16].replace(':', '')}Z_{md5[:8]}.xlsx"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(files.download(file_id, md5))
+            path.write_bytes(data)
+            exported[name] = stamp
+        elif not md5:  # neither an uploaded file nor a Google Sheet
+            notes.append(f"pricing: the {name} on Drive is a {meta.get('mimeType')}, which isn't read; the {name} in "
+                         f"use stays")
+            continue
+        else:
+            if in_use[name].exists() and _md5(in_use[name]) == md5:
+                continue
+            path = _folder(s) / name / f"{meta['modifiedTime'][:16].replace(':', '')}Z_{md5[:8]}.xlsx"
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(files.download(file_id, md5))
         candidate[name] = path
         new.append(f"{name} ({meta['name']}, saved as {path.name})")
     if not new:
@@ -198,6 +213,7 @@ def _refresh_pricing(s: Settings, files: GoogleFiles, state: dict) -> list[str]:
     refused = state.setdefault("rejected", {})
     key = f"{_md5(candidate['template'])}+{_md5(candidate['master'])}@{s.pipeline_version}"
     if key in refused:
+        seen.update(exported)
         return _warn(state, "pricing", notes + [f"pricing: the new {what} failed its checks before ({refused[key]}); "
                                                 f"the last good version stays (--retry checks it again)"], True)
     try:
@@ -217,9 +233,17 @@ def _refresh_pricing(s: Settings, files: GoogleFiles, state: dict) -> list[str]:
         problems += [f"now taken from the template: {d}" for d in engine.differences
                      if FROM_TEMPLATE in d and d not in was]
     if problems:
+        seen.update(exported)  # the file's fault: not exported again until it is edited
         refused[key] = "; ".join(problems[:3])[:300]
         return _warn(state, "pricing", notes + [f"pricing: the new {what} is NOT used, {len(problems)} problem(s): "
                                                 + "; ".join(problems[:5]) + ". The last good version stays."], True)
+    seen.update(exported)
+    if (before and exported and len(exported) == len(new) and _inputs(before) == _inputs(engine)
+            and before.master_grid()[0] == grid):  # an edit elsewhere in the Sheet: no new version
+        for name in exported:
+            candidate[name].unlink(missing_ok=True)
+        return _warn(state, "pricing", notes + [f"pricing: the {', '.join(exported)} on Drive was edited, but no value "
+                                                f"the engine reads changed; the version in use stays"], bool(notes))
     unpriced = [d for d in engine.differences if "only in the master" in d]
     moved = (f"{_changes(before.master_grid()[0], grid)} {_inputs_moved(_inputs(before), _inputs(engine))}"
              if before else "No earlier version to compare with.")
