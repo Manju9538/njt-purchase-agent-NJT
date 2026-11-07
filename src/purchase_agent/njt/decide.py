@@ -152,9 +152,11 @@ NOTES = {
                "is running (updated at least every 5 minutes).",
 }
 TRADERS = ("name", "phone", "opted_in", "opted_in_at", "pilot", "agent_enabled", "lot_seller", "notes",
-           "auto_counter", "language")  # people keep it; auto_counter: this trader's counters may go on their own
+           "auto_counter", "language", "laptop", "desktop", "mac", "chromebook", "aio")  # people keep it; auto_counter: this trader's counters may go on their own
 # (DEC-046); language: english or hinglish fixes the replies' language for this trader, blank follows them (DEC-056)
-TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter")
+ITEM_GROUPS = ("laptop", "desktop", "mac", "chromebook", "aio")  # DEC-096: what a trader deals in, for requirement messages
+TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
+TRADER_DROPDOWNS = {"language": ["english", "hinglish"]}  # DEC-096: picked, not typed
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
 

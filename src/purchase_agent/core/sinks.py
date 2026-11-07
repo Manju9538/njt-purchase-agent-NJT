@@ -156,14 +156,17 @@ class GoogleSheet:
         self._tabs[new] = ws
         return True
 
-    def prepare(self, tabs: Sequence[tuple[str, Sequence[str], bool, Sequence[str], str]]) -> list[str]:
-        """Set a spreadsheet up before anything is written: each (tab, header, keyed, checkbox columns, note) in this
-        order, the note on the first row (merged across, italic) and the header on header_row, bold and frozen, the
-        row key hidden on keyed tabs, checkboxes where people tick. A tab whose header is still on row 1 (made before
-        notes) gets rows inserted above it. Tabs and rows already there are kept; an empty default tab ("Sheet1") is
-        removed. Returns what it did."""
+    def prepare(self, tabs: Sequence[tuple]) -> list[str]:
+        """Set a spreadsheet up before anything is written: each (tab, header, keyed, checkbox columns, note[,
+        dropdowns, column notes]) in this order, the note on the first row (merged across, italic) and the header on
+        header_row, bold and frozen, the row key hidden on keyed tabs, checkboxes where people tick, dropdowns
+        ({column: choices}) where they pick one, and a note on each header cell saying what the column holds ({column:
+        text}). A tab whose header is still on row 1 (made before notes) gets rows inserted above it; columns a tab
+        lacks are added at the end of its header. Tabs and rows already there are kept; an empty default tab
+        ("Sheet1") is removed. Returns what it did."""
         done, requests, h = [], [], self.h
-        for tab, header, keyed, ticks, note in tabs:
+        for tab, header, keyed, ticks, note, *more in tabs:
+            dropdowns, column_notes = (more + [{}, {}])[:2]
             try:
                 ws = self._ws(tab)
             except gspread.WorksheetNotFound:
@@ -177,6 +180,17 @@ class GoogleSheet:
                 values = ws.get_all_values()
             if len(values) < h or not any(values[h - 1]):
                 ws.update([list(header)], f"A{h}")
+                current = list(header)
+            else:  # columns added since the tab was made go at the end of its header
+                current = [c for c in values[h - 1]]
+                while current and not current[-1]:
+                    current.pop()
+                if lacking := [c for c in header if c not in current]:
+                    if len(current) + len(lacking) > ws.col_count:
+                        ws.add_cols(len(current) + len(lacking) - ws.col_count)
+                    ws.update([lacking], rowcol_to_a1(h, len(current) + 1))
+                    current += lacking
+                    done.append(f"{tab}: added {', '.join(lacking)}")
             if keyed:
                 ws.hide_columns(0, 1)
             if note and h > 1:  # in the first visible column: a keyed tab's column A is hidden
@@ -196,9 +210,19 @@ class GoogleSheet:
                                 "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}},
                                 "fields": "userEnteredFormat.textFormat.bold"}},
                 *({"setDataValidation": {
-                    "range": {"sheetId": ws.id, "startRowIndex": h, "startColumnIndex": list(header).index(c),
-                              "endColumnIndex": list(header).index(c) + 1},
-                    "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}} for c in ticks)]
+                    "range": {"sheetId": ws.id, "startRowIndex": h, "startColumnIndex": current.index(c),
+                              "endColumnIndex": current.index(c) + 1},
+                    "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}} for c in ticks if c in current),
+                *({"setDataValidation": {
+                    "range": {"sheetId": ws.id, "startRowIndex": h, "startColumnIndex": current.index(c),
+                              "endColumnIndex": current.index(c) + 1},
+                    "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": v} for v in choices]},
+                             "showCustomUi": True, "strict": True}}} for c, choices in dropdowns.items() if c in current),
+                *({"updateCells": {
+                    "range": {"sheetId": ws.id, "startRowIndex": h - 1, "endRowIndex": h,
+                              "startColumnIndex": current.index(c), "endColumnIndex": current.index(c) + 1},
+                    "rows": [{"values": [{"note": text}]}], "fields": "note"}} for c, text in column_notes.items()
+                  if c in current)]
         order = {tab: n for n, (tab, *_) in enumerate(tabs)}
         for ws in self.book.worksheets():
             if ws.title in order:

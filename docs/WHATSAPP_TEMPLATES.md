@@ -1,15 +1,15 @@
-# WhatsApp message templates (ready for NJT to approve, 24 Oct)
+# WhatsApp message templates (reworked to NJT's review, 7 Nov)
 
-Business-initiated messages need Meta-approved templates. That covers pushes, follow-ups, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are created on the pilot number in NJT's Infobip account and approved by Meta, so the wording needs NJT's OK first.
+Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number in NJT's Infobip account and approved by Meta.
 
-Rewritten 24 Oct in the same short, plain tone as the agent's replies (DEC-056): the way NJT's buyers write on WhatsApp.
+Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 14:00 and 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
 
 Notes for submission:
-- **Category:** Meta assigns utility or marketing at review. Requirement pushes will probably be classed as marketing, which is priced higher (our inference). Record whatever Meta assigns.
-- **Variables:** keep each one on a single line. Meta rejects newlines and long runs of spaces inside variables (re-verify at setup).
-- **Language:** English (`en`). A template goes before the trader has written, so their language isn't known yet; short English is clear to every trader. Once they reply, the agent answers in their language (DEC-056). A Hinglish version can be added later as its own template.
+- **Category:** Meta decides at review and treats anything unclear as marketing; a line such as "aaj kuch units close karte hain" is promotional. Submitting as `MARKETING` avoids a rejection that would delay going live; marketing is the dearer category. Record whatever Meta assigns (`pushes.categories`).
+- **Language:** `en`. The text is Hinglish in Latin script, which is common for Indian businesses under `en`; if Meta objects, it can be resubmitted.
+- **Variables:** never at the very start or end of the text, never two side by side, and far fewer than the fixed words (Meta's rules as providers describe them). Each value stays on one line: no line breaks, no long runs of spaces.
 - Meta asks for sample values when you submit, so examples are given below. They are invented.
-- No em dashes, no emojis, no prices in pushes.
+- No em dashes, no emojis, no prices.
 
 ---
 
@@ -21,32 +21,42 @@ NJT staff post this in their existing trader groups or send it from their own ph
 
 A wa.me link with prefilled text makes this one tap: `https://wa.me/91XXXXXXXXXX?text=Hi`
 
-## 1. `njt_requirement_push`
+## 1. `njt_daily_requirements` (every day at 10:00)
+
+The day's open requirements, to every opted-in trader whose item groups match them (laptop, desktop, Mac, Chromebook, all-in-one).
 
 Body:
-> Hi {{1}}, we're buying: {{2}}. Send model, config, condition (Grade A or as-is), qty and your rate.
+> Good morning {{1}} ji! Aaj ki requirements: {{2}}. Stock ho to model, config, condition (Grade A ya as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!
 
 Footer: `Reply STOP to stop these messages`
 
-Quick-reply buttons: `Have stock` · `No stock` · `Stop messages`
+Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 
 | Variable | Meaning | Sample |
 |---|---|---|
 | {{1}} | trader name | Ramesh |
-| {{2}} | one-line requirement summary | Dell/HP i5 8th/10th 50 pcs \| HP 840 G5/G6 i5 40 pcs \| +2 more, reply LIST |
+| {{2}} | one-line requirement list | Dell/HP i5 8th/10th 50 pcs \| HP 840 G5/G6 i5 40 pcs \| +2 more, reply LIST |
 
-When the trader replies (any button or text), the window opens. If the summary left requirements out ("+N more"), the agent then sends the full list as free text, once; a trader can also write "LIST" any time (DEC-042).
+When the trader replies (any button or text), the window opens. If the list left requirements out ("+N more"), the agent then sends the full list as free text, once; a trader can also write "LIST" any time (DEC-042).
 
-## 2. `njt_requirement_followup`
+## 2. `njt_new_requirements` (at 14:00 and 17:00, only when there is something new)
 
-Sent once, `follow_up_after_hours` after a push, only if the trader hasn't messaged since.
+Only the requirements added to To Purchase since the last message to that trader, or marked High Priority there; none at all when there are none. High Priority lines come first, marked `Urgent`.
 
 Body:
-> Hi {{1}}, any stock for this? {{2}}. If yes, send your rate and qty.
+> Hi {{1}} ji, {{2}}! Nayi requirement: {{3}}. Stock ho to rate aur qty bhejiye, jaldi close karna hai.
 
 Footer: `Reply STOP to stop these messages`
 
-Quick-reply buttons: `Have stock` · `No stock` · `Stop messages`
+Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
+
+| Variable | Meaning | Sample |
+|---|---|---|
+| {{1}} | trader name | Ramesh |
+| {{2}} | the time of day's greeting | good afternoon (14:00), good evening (17:00) |
+| {{3}} | one-line list of what's new | Urgent: HP 840 G6 i5 8th 30 pcs \| Lenovo T480 i5 8th 20 pcs |
+
+The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the next morning's list is the reminder. It stays out of the submission unless NJT wants it.
 
 ## 3. `njt_offer_followup`
 

@@ -51,8 +51,9 @@ from purchase_agent.core.store import Event, Store
 from purchase_agent.njt import plain, po_tracking, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
+from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
-                                       TRADER_TICKS, TRADERS, route)
+                                       TRADER_DROPDOWNS, TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply, interpret
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -596,7 +597,8 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
             (AUTONOMY.name, AUTONOMY.columns, True, ()),
             (po_tracking.PO_TRACKING.name, po_tracking.PO_TRACKING.columns, True, ()),
             (CONTROL.name, (*CONTROL.columns, *CONTROL.buyer_columns), True, ("sending_enabled",))]
-    done += sheet.prepare([(*t, NOTES.get(t[0], "")) for t in tabs])
+    dropdowns = {"Traders": TRADER_DROPDOWNS}
+    done += sheet.prepare([(*t, NOTES.get(t[0], ""), dropdowns.get(t[0], {}), COLUMN_NOTES.get(t[0], {})) for t in tabs])
     if not sheet.rows(CONTROL.name):
         sheet.upsert(CONTROL.name, [{"control": "agent", "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
         done.append("Control row added, sending off")
