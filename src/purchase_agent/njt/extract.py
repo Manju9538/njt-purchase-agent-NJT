@@ -267,6 +267,31 @@ def interpret(llm: LLM, question: str, fields: dict[str, str], replies: list[str
                      schema=Interpretation, prompt_version=INTERPRET_PROMPT_VERSION).parsed
 
 
+PROFILE_PROMPT_VERSION = "trader_profile_v1"  # DEC-098: what a trader says about their own business
+PROFILE_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROFILE_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class ProfileChange(BaseModel):
+    kind: Literal["not_dealing", "only_deals_in", "also_deals_in", "out_of_business"]
+    groups: list[Literal["laptop", "desktop", "mac", "chromebook", "aio"]]  # empty for out_of_business
+    summary: str
+
+
+class TraderProfile(BaseModel):
+    changes: list[ProfileChange]  # empty when the message says nothing lasting about the trader's business
+
+
+def read_profile(llm: LLM, message: Message, context: list[Message], pushed: str | None) -> LLMResult[TraderProfile]:
+    """DEC-098: whether a trader's message (one with no offer) says what they don't, only or also deal in, or that
+    they have left the business. One small call; njt/profiles.py decides what changes on the Traders tab."""
+    lines = [_line(m) for m in context[-4:]]
+    if pushed:
+        lines.append(f"(NJT's latest requirement list to this trader: {pushed})")
+    text = "\n".join(lines) or "(none)"
+    return llm.parse(instructions=PROFILE_INSTRUCTIONS, input=f"RECENT MESSAGES:\n{text}\n\nTRADER'S MESSAGE:\n{message.text}",
+                     schema=TraderProfile, prompt_version=PROFILE_PROMPT_VERSION)
+
+
 def draft_reply(llm: LLM, message: Message, context: list[Message]) -> LLMResult[DraftReply]:
     """A short reply to a trader's plain question (DEC-046): a draft, checked by njt/guardrails.py (no digits, no
     banned phrases) and approved by a buyer while autonomy.llm_reply is approve. Never a price."""

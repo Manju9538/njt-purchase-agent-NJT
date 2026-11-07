@@ -48,13 +48,13 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import plain, po_tracking, replies, sources
+from purchase_agent.njt import plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
                                        TRADER_DROPDOWNS, TRADER_TICKS, TRADERS, route)
-from purchase_agent.njt.extract import draft_reply, interpret
+from purchase_agent.njt.extract import draft_reply, interpret, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.pushes import Pushes
@@ -397,6 +397,7 @@ class Jobs:
                        for r in records]
         if self.s.channel["provider"] == "fake" and not m.message_id.startswith(FAKE_IDS):
             return records  # not the fake's: recorded, but the agent never talks to it (Hard rules 1, 5)
+        records = self._profile(m, records)
         try:
             dicts = self.pushes.on_message(m, [r.model_dump() for r in records], self.pipe.demand, self.now)
             return [Record(**r) for r in self.talk.take(m, dicts)]
@@ -404,6 +405,32 @@ class Jobs:
             self.counts["conversation failed"] += 1
             return [r.model_copy(update={"flags": _with_flag(r.flags, f"conversation_failed: {type(e).__name__}")})
                     for r in records]
+
+    def _profile(self, m: Message, records: list[Record]) -> list[Record]:
+        """DEC-098: a trader's text with no offer, saying what they don't, only or also deal in, or that they have
+        left the business: the Traders tab is updated (item groups, or agent_enabled off) with a dated note, at the
+        next sheet write; this pass already acts on it. A failed read changes nothing."""
+        if (not self.s.pushes.get("profile_updates") or m.direction != "inbound" or not (m.text or "").strip()
+                or m.sender_role in ("njt", "agent", "system") or (m.sender or "").startswith("forwarded_by:")
+                or any(r.item_index is not None for r in records) or not any(r.intent in profiles.INTENTS for r in records)):
+            return records
+        phone = _digits(m.sender_phone or m.chat_id)
+        try:
+            push = self.pushes.push_for(m)
+            result = read_profile(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, 4),
+                                  push["summary"] if push else None)
+        except Exception:
+            self.counts["trader profile read failed"] += 1
+            return records
+        trader = self.talk.traders.get(phone)
+        fields, note = profiles.changes_for(trader, result.parsed.changes, self.now)
+        if not note:
+            return records
+        self.store.add_trader_update(m.message_id, phone, self.now.isoformat(), fields, note, result.prompt_version)
+        if trader is not None:
+            trader.update(fields)  # an agent turned off doesn't answer this message either
+        self.counts["trader profile updated"] += 1
+        return [r.model_copy(update={"flags": _with_flag(r.flags, "trader_profile_updated")}) for r in records]
 
     def _fetch(self, m: Message) -> tuple[Message, bool]:
         """Download and store the message's file. (message, False) when it is still only at the provider."""
@@ -745,6 +772,13 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
             sheet.append("Traders", {"phone": f"+{o['phone']}", "opted_in": False, "notes": note})  # so NJT sees it
         print(f"sheet tab Traders: …{o['phone'][-4:]} opted out")
         store.mark_opt_outs_synced([o["phone"]])
+    for u in store.unsynced_trader_updates():  # DEC-098: what traders said about their business, with a dated note
+        note = u["note"]
+        if not sheet.set_where("Traders", "phone", lambda v, phone=u["phone"]: _digits(v) == phone,
+                               {**u["fields"], "notes": lambda old, note=note: f"{old}; {note}" if old else note}):
+            sheet.append("Traders", {"phone": f"+{u['phone']}", **u["fields"], "notes": note})
+        print(f"sheet tab Traders: …{u['phone'][-4:]} updated from their message")
+        store.mark_trader_updates_synced([u["message_id"]])
     asks = store.unsynced_asks()  # DEC-046: questions only a person can answer
     shown = [a for a in asks if a["status"] in ASK_STATUS
              and (s.channel["provider"] != "fake" or a["message_id"].startswith(FAKE_IDS))]

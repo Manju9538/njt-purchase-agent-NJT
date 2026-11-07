@@ -125,6 +125,15 @@ CREATE TABLE IF NOT EXISTS push_runs (
     slot TEXT PRIMARY KEY,             -- DEC-096: a scheduled requirement message's day and time, "2026-11-07 10:00"
     ran_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trader_updates (
+    message_id TEXT PRIMARY KEY,       -- the message that said it
+    phone TEXT NOT NULL,               -- digits
+    at TEXT NOT NULL,
+    fields TEXT NOT NULL,              -- JSON: the trader-list cells to set
+    note TEXT NOT NULL,                -- the dated note added to the row
+    prompt_version TEXT,
+    synced_at TEXT                     -- when the trader list was updated
+);
 CREATE TABLE IF NOT EXISTS opt_outs (
     phone TEXT PRIMARY KEY,            -- digits
     at TEXT NOT NULL,
@@ -580,6 +589,18 @@ class Store:
     def opted_out(self) -> dict[str, str]:
         """Who sent STOP, and when."""
         return {r[0]: r[1] for r in self.db.execute("SELECT phone, at FROM opt_outs")}
+
+    def add_trader_update(self, message_id: str, phone: str, at: str, fields: dict, note: str, prompt_version: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO trader_updates (message_id, phone, at, fields, note, prompt_version) "
+                        "VALUES (?, ?, ?, ?, ?, ?)", (message_id, phone, at, json.dumps(fields), note, prompt_version))
+
+    def unsynced_trader_updates(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM trader_updates WHERE synced_at IS NULL ORDER BY at").fetchall()
+        return [{**dict(r), "fields": json.loads(r["fields"])} for r in rows]
+
+    def mark_trader_updates_synced(self, message_ids: list[str]) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        self.db.executemany("UPDATE trader_updates SET synced_at = ? WHERE message_id = ?", [(now, i) for i in message_ids])
 
     def unsynced_opt_outs(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM opt_outs WHERE synced_at IS NULL")]

@@ -224,6 +224,7 @@ pushes:                               # requirement pushes
   slot_window_minutes: 90             # a slot missed by more than this (the agent was off) is skipped, never sent late
   untagged_get_all: true              # a trader with no item group ticked gets every group's requirements
   new_only_priority: false            # true: the midday messages carry only High Priority requirements
+  profile_updates: true               # DEC-098: a trader saying they don't deal in a group, or have left the business, updates the Traders tab with a dated note
   brands: []                          # only requirements for these brands; empty: every brand
   daily_cap: 200                      # keep under Meta's unverified-business limit (~250/day; re-check at setup)
   follow_up_after_hours: 24
@@ -239,7 +240,9 @@ pushes:                               # requirement pushes
     requirement_follow_up: njt_requirement_followup  # not used while max_follow_ups is 0
     offer_follow_up: njt_offer_followup  # drafted; not used yet (a counter's follow-up outside the window)
   language: en
-  categories: {}                      # template name → utility / marketing, as Meta assigns at review (stored per send, for cost)
+  categories:                         # template name → utility / marketing, as Meta assigns at review (stored per send, for cost)
+    njt_daily_requirements: marketing # approved by Meta 7 Nov
+    njt_new_requirements: marketing   # approved by Meta 7 Nov
   rates_inr: {}                       # category → ₹ per template, from Meta's India rate card at setup: each send's cost is logged
 
 documents:                            # stock lists sent as files, read into items
@@ -335,4 +338,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.41.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.42.0"               # on every record, with the model, prompt version and config hash
