@@ -69,7 +69,7 @@ What the log tells you:
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all) | NJT |
-| Pushes | requirement messages sent: at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, High Priority rows first and marked Urgent; each trader only the item groups ticked for them | read |
+| Pushes | requirement messages sent: at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, High Priority rows first and marked (Urgent); each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once | NJT |

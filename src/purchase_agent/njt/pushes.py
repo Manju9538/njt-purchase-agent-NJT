@@ -6,7 +6,7 @@
 
 When (DEC-096). With pushes.enabled, the timer jobs send them on pushes.schedule (India time): at 10:00 the
 day's list (njt_daily_requirements); at 14:00 and 17:00 only what each trader hasn't had today, High Priority
-first and marked Urgent (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
+first and marked (Urgent) (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
 day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it. Each trader gets only
 the item groups ticked for them on the Traders tab (laptop, desktop, mac, chromebook, aio); none ticked: all.
 
@@ -153,7 +153,7 @@ class Pushes:
 
     def for_trader(self, wanted: list[Requirement], trader: dict, kind: str, now: datetime) -> list[tuple[str, str]]:
         """DEC-096: (requirement id, line) for one trader: the requirements of the groups they deal in, High Priority
-        first and marked Urgent; for the midday messages ("new"), only those not sent to them today, or only the urgent
+        first and marked (Urgent); for the midday messages ("new"), only those not sent to them today, or only the urgent
         ones with pushes.new_only_priority."""
         mine = [r for r in wanted if r.group in self.groups(trader)]
         mine.sort(key=lambda r: not r.priority)
@@ -162,7 +162,7 @@ class Pushes:
             mine = [r for r in mine if requirement_line(r) not in seen]
             if self.p.get("new_only_priority"):
                 mine = [r for r in mine if r.priority]
-        return [(r.req_id, ("Urgent: " if r.priority else "") + requirement_line(r)) for r in mine]
+        return [(r.req_id, ("(Urgent) " if r.priority else "") + requirement_line(r)) for r in mine]
 
     def scheduled(self, demand: Demand | None, now: datetime) -> None:
         """DEC-096: the requirement messages on their schedule (pushes.schedule, India time): each slot once a day,

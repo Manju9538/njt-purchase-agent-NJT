@@ -41,7 +41,7 @@ When the trader replies (any button or text), the window opens. If the list left
 
 ## 2. `njt_new_requirements` (at 14:00 and 17:00, only when there is something new)
 
-Only the requirements added to To Purchase since the last message to that trader, or marked High Priority there; none at all when there are none. High Priority lines come first, marked `Urgent`.
+Only the requirements added to To Purchase since the last message to that trader, or marked High Priority there; none at all when there are none. High Priority lines come first, marked `(Urgent)`.
 
 Body:
 > Hi {{1}} ji, {{2}}! Nayi requirement: {{3}}. Stock ho to rate aur qty bhejiye, jaldi close karna hai.
@@ -54,7 +54,7 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 |---|---|---|
 | {{1}} | trader name | Ramesh |
 | {{2}} | the time of day's greeting | good afternoon (14:00), good evening (17:00) |
-| {{3}} | one-line list of what's new | Urgent: HP 840 G6 i5 8th 30 pcs \| Lenovo T480 i5 8th 20 pcs |
+| {{3}} | one-line list of what's new | (Urgent) HP 840 G6 i5 8th 30 pcs \| Lenovo T480 i5 8th 20 pcs |
 
 The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the next morning's list is the reminder. It stays out of the submission unless NJT wants it.
 
