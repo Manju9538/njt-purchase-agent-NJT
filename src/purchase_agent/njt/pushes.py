@@ -196,9 +196,20 @@ class Pushes:
                 out.append(trader)
         return out
 
+    def reached(self, now: datetime) -> set[str]:
+        """The traders sent a template in the last 24 hours."""
+        return set(self.store.template_recipients_since((now - timedelta(hours=24)).isoformat()))
+
     def room(self, now: datetime) -> int:
-        """Templates still allowed in the last 24 hours (pushes.daily_cap)."""
-        return max(0, self.p["daily_cap"] - self.store.templates_since((now - timedelta(hours=24)).isoformat()))
+        """How many more different traders may get a template now (pushes.daily_cap): Meta's messaging limit counts
+        different people in a rolling 24 hours, so another message to a trader reached already uses none (DEC-101)."""
+        return max(0, self.p["daily_cap"] - len(self.reached(now)))
+
+    def first_contact(self, phone: str, now: datetime) -> bool:
+        """DEC-101: the number has never messaged this trader and they have never written to it: their first message
+        is the intro template (pushes.templates.intro), which says whose number this is."""
+        return not self.store.chat_messages(phone, now + timedelta(seconds=1), 1) and not self.store.pushes(
+            "chat_id = ? AND status IN ('sent', 'sending', 'unconfirmed')", (phone,))
 
     # --- sending ----------------------------------------------------------------------------------------
 
@@ -212,30 +223,41 @@ class Pushes:
         if not wanted:
             self._count("no open requirements")
             return []
-        template = self.p["templates"][kind]
-        room, made = self.room(now), []
-        for trader in self.recipients(now):
-            if len(made) >= room:
+        template, intro = self.p["templates"][kind], self.p["templates"].get("intro")
+        reached, made = self.reached(now), []
+        room = max(0, self.p["daily_cap"] - len(reached))
+        last = self.store.template_recipients_since()
+        # when there is room, traders never reached come first, then the longest ago (DEC-101). With more traders
+        # than the cap and messages every day, the same traders stay in the rolling 24 hours: the cap must be set
+        # above the trader count (NJT's Meta tier), not used to share messages out
+        for trader in sorted(self.recipients(now), key=lambda t: last.get(guardrails._digits(t.get("phone")), "")):
+            phone = guardrails._digits(trader.get("phone"))
+            if phone not in reached and room < 1:
                 self._count("left for later: daily cap")
                 continue
             lines = self.for_trader(wanted, trader, kind, now)
             if not lines:
                 self._count(f"{kind}: nothing for this trader")
                 continue
+            first = bool(intro) and self.first_contact(phone, now)
             text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
             plain_lines = {r.req_id: requirement_line(r) for r in wanted}
             models = [r.model_text for r in wanted if r.req_id in ids]
-            phone = guardrails._digits(trader.get("phone"))
-            category = (self.p.get("categories") or {}).get(template)
+            use = intro if first else template
+            category = (self.p.get("categories") or {}).get(use)
             row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone, "trader": _one_line(trader.get("name")),
-                   "req_ids": ids, "lines": [plain_lines[i] for i in ids], "summary": text, "more": more, "template": template,
-                   "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category), "kind": kind,
+                   "req_ids": ids, "lines": [plain_lines[i] for i in ids], "summary": text, "more": more, "template": use,
+                   "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category),
+                   "kind": "intro" if first else kind,
                    "greeting": greeting(now), "label_numbers": sorted(guardrails.label_numbers(models)),
                    "status": "dry_run", "created_at": now.isoformat()}
             if not dry_run:
                 self.store.add_push({**row, "status": "waiting"})
-                self._send(row, "status", ("waiting",), template, now)
+                self._send(row, "status", ("waiting",), use, now)
                 row["status"] = self.store.pushes("push_id = ?", (row["push_id"],))[0]["status"]
+            if phone not in reached:
+                room -= 1
+                reached.add(phone)
             made.append(row)
         return made
 
@@ -244,9 +266,10 @@ class Pushes:
         name = self.p.get("greet_as") or row["trader"] or "there"  # "Sir" for everyone: saved names carry notes
         follow = column != "status"
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
+        intro = row.get("kind") == "intro" or row.get("template") == self.p["templates"].get("intro")
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))
-        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
-            name=name, summary=row["summary"], greeting=hello)
+        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.INTRO_PREVIEW if intro else replies.NEW_PREVIEW if new
+                   else replies.PUSH_PREVIEW).format(name=name, summary=row["summary"], greeting=hello)
         context = self.talk._context(row["chat_id"], now)
         context.label_numbers = set(row.get("label_numbers") or [])
         action = "requirement_follow_up" if follow else "requirement_push"
@@ -306,7 +329,7 @@ class Pushes:
             trader = self.talk.traders.get(row["chat_id"]) or {}
             if self._opted_out(row["chat_id"], trader):
                 continue
-            if self.room(now) < 1:
+            if row["chat_id"] not in self.reached(now) and self.room(now) < 1:
                 self._count("follow-ups left for later: daily cap")
                 return
             self._send(row, "follow_up", (None,), self.p["templates"]["requirement_follow_up"], now)
@@ -439,7 +462,7 @@ def main() -> None:
     text, ids, more = summary(pushes.lines(demand), s.pushes["max_requirements_per_push"], s.pushes["summary_max_chars"])
     print(f"summary ({len(ids)} requirements shown, {more} left out; no prices):\n  {text or '(no open requirements)'}")
     on = get_secrets().agent_sending_enabled and talk.sending_enabled
-    print(f"kill switch: sending {'on' if on else 'OFF'}; templates left in the last 24 h: {pushes.room(now)}")
+    print(f"kill switch: sending {'on' if on else 'OFF'}; new traders who may still get a template (24 h): {pushes.room(now)}")
     rows = pushes.push(demand, now, dry_run=args.dry_run, kind=args.kind)
     sent = [r for r in rows if r["status"] == "sent"]
     print(f"Traders tab: {len(talk.traders)} traders; " + (f"would go to {len(rows)}" if args.dry_run else f"sent to {len(sent)} of {len(rows)}"))

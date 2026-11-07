@@ -569,11 +569,14 @@ class Store:
         return [{**dict(r), "req_ids": json.loads(r["req_ids"]), "lines": json.loads(r["lines"] or "[]"),
                  "label_numbers": json.loads(r["label_numbers"] or "[]")} for r in rows]
 
-    def templates_since(self, since: str) -> int:
-        """Templates sent since a time, pushes and follow-ups together (Meta counts a rolling 24 hours)."""
-        return self.db.execute("SELECT (SELECT COUNT(*) FROM pushes WHERE status = 'sent' AND sent_at >= ?) + "
-                               "(SELECT COUNT(*) FROM pushes WHERE follow_up = 'sent' AND follow_up_at >= ?)",
-                               (since, since)).fetchone()[0]
+    def template_recipients_since(self, since: str = "") -> dict[str, str]:
+        """The chats sent a template (a push or its follow-up, sent or maybe sent) since a time, each with its latest
+        send: Meta's messaging limit counts different people in a rolling 24 hours (DEC-101)."""
+        rows = self.db.execute(
+            "SELECT chat_id, MAX(t) FROM (SELECT chat_id, COALESCE(sent_at, created_at) AS t FROM pushes "
+            "WHERE status IN ('sent', 'unconfirmed') UNION ALL SELECT chat_id, follow_up_at FROM pushes "
+            "WHERE follow_up IN ('sent', 'unconfirmed')) WHERE t >= ? GROUP BY chat_id", (since,)).fetchall()
+        return {r[0]: r[1] for r in rows}
 
     def unsynced_pushes(self) -> list[dict]:
         return self.pushes("synced_at IS NULL AND status != 'dry_run'")

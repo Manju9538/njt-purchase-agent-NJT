@@ -69,7 +69,7 @@ What the log tells you:
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
-| Pushes | requirement messages sent: at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, High Priority rows first and marked (Urgent); each trader only the item groups ticked for them | read |
+| Pushes | requirement messages sent: a trader's first message from the number is the introduction with the day's list (`njt_intro_requirements`); at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, High Priority rows first and marked (Urgent); each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once | NJT |
@@ -97,10 +97,11 @@ Every rule is a setting, with a comment saying what it does.
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
 | `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
+| `pushes.daily_cap` | 200 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
-| `versions.pipeline_version` | 0.44.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.45.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 

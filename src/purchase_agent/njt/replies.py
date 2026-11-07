@@ -339,6 +339,8 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
 # DEC-096: the requirement templates as approved (docs/WHATSAPP_TEMPLATES.md), for the outbox and the guardrails
 PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock ho to model, config, condition (Grade A ya "
                 "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
+INTRO_PREVIEW = ("Namaste {name} ji! Ye NewJaisa ka naya purchase number hai, please save kar lijiye. Aaj ki requirements: "
+                 "{summary}. Stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye.")  # DEC-101
 NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
 FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
 REQUIREMENT_LIST = {"en": "We're buying these right now:\n{lines}\nSend model, config, condition (Grade A or as-is), qty and your rate.",

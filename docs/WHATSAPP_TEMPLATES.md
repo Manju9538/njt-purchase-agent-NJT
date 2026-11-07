@@ -21,6 +21,22 @@ NJT staff post this in their existing trader groups or send it from their own ph
 
 A wa.me link with prefilled text makes this one tap: `https://wa.me/91XXXXXXXXXX?text=Hi`
 
+## 0a. `njt_intro_requirements` (a trader's first message from this number)
+
+Sent by the agent instead of the 10:00 or midday template when the number has never messaged the trader and the trader has never written to it, so the first message says whose number this is. Later messages use the templates below.
+
+Body:
+> Namaste {{1}} ji! Ye NewJaisa ka naya purchase number hai, please save kar lijiye. Aaj ki requirements: {{2}}. Stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye.
+
+Footer: `Reply STOP to stop these messages`
+
+Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
+
+| Variable | Meaning | Sample |
+|---|---|---|
+| {{1}} | the greeting name (`pushes.greet_as`, "Sir") | Ramesh |
+| {{2}} | one-line requirement list | Dell/HP i5 8th/10th 50 pcs \| HP 840 G5/G6 i5 40 pcs \| +2 more, reply LIST |
+
 ## 1. `njt_daily_requirements` (every day at 10:00)
 
 The day's open requirements, to every opted-in trader whose item groups match them (laptop, desktop, Mac, Chromebook, all-in-one).
