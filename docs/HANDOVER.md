@@ -99,7 +99,8 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
-| `versions.pipeline_version` | 0.43.0 | on every record, with the model, prompt and config hash |
+| `telemetry.*` | on, with `TELEMETRY_TOKEN` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
+| `versions.pipeline_version` | 0.44.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 

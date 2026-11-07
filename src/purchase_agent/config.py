@@ -156,6 +156,7 @@ class Secrets(BaseSettings):
     infobip_api_key: SecretStr | None = None  # NJT's Infobip API key (Phase II); any value for the fake
     webhook_secret: SecretStr | None = None  # the Basic-auth password Infobip sends with webhooks; without it all are refused
     agent_sending_enabled: bool = False  # the kill switch's .env half (AGENT_SENDING_ENABLED); the Control tab is the other
+    telemetry_token: SecretStr | None = None  # DEC-100: the developers' Axiom ingest token; without it nothing is logged there
 
 
 @lru_cache(maxsize=1)

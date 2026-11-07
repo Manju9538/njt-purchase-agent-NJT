@@ -58,6 +58,7 @@ import httpx
 from purchase_agent.config import Settings, get_secrets
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
+from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, lots, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
@@ -661,7 +662,10 @@ class Conversation:
             return
         if chat != "*" and not self._live(chat, now):  # DEC-099: an intro or a check-in, not a buyer taking over
             self._count("buyer messages to a quiet chat: no takeover")
+            telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=False, why="quiet chat")
             return
+        telemetry.emit("takeover", chat=telemetry.chat_key(chat if chat != "*" else None), taken=True,
+                       why="every chat: the echo named none" if chat == "*" else "live chat")
         self.store.set_takeover(chat, (now + timedelta(hours=self.s.guardrails["takeover_pause_hours"])).isoformat())
         self.store.clear_holds(None if chat == "*" else chat)  # the buyer answers instead
         self._cancel(None if chat == "*" else chat, "a person took over the chat", everything=True)
@@ -1347,6 +1351,8 @@ class Conversation:
                "created_at": now.isoformat(), "label_numbers": sorted(guardrails.label_numbers(label_models or [])),
                "reply_to": reply_to or (sent[0] if len(sent := [*{o["record"]["message_id"] for o in offers}]) == 1 else None)}
         self.store.add_outgoing(row)
+        telemetry.emit("reply", chat=telemetry.chat_key(chat), reply_id=row["reply_id"], action=action, mode=how,
+                       status=row["status"], offers=len(offers), detail=detail, text=text)
         for o in offers:
             self._save(o, waiting="draft", reply_id=row["reply_id"], pending=(pending or {}).get(o["offer_id"]) or wait)
         self._count(f"{action} ({how})")
@@ -1416,6 +1422,8 @@ class Conversation:
         if problems:
             self.store.update_outgoing(row["reply_id"], status="blocked", detail=_keep(row, "blocked: " + "; ".join(problems))[:500])
             self._count("blocked by the guardrails")
+            telemetry.emit("reply_blocked", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
+                           action=row["action"], problems=problems)
             return False
         if not self.store.claim(row["reply_id"], UNSENT):
             return False  # another run has it, or it already went
@@ -1424,11 +1432,15 @@ class Conversation:
         except httpx.HTTPStatusError as e:  # Infobip answered no: it didn't go
             self.store.update_outgoing(row["reply_id"], status="failed", detail=f"refused: {e.response.status_code}")
             self._count("send refused")
+            telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
+                           action=row["action"], error=f"refused: {e.response.status_code}")
             return False
         except Exception as e:  # no answer: it may or may not have gone; a person checks before it is resent
             self.store.update_outgoing(row["reply_id"], status="unconfirmed",
                                        detail=f"no answer from the provider ({type(e).__name__}): check before resending")
             self._count("send unconfirmed")
+            telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
+                           action=row["action"], error=f"unconfirmed: {type(e).__name__}")
             return False
         self._sent(row, text, provider_id, now)
         return True
@@ -1437,6 +1449,8 @@ class Conversation:
         """What a sent message starts: the offers now wait on the trader's answer."""
         self.store.update_outgoing(row["reply_id"], status="sent", provider_message_id=provider_id, sent_at=now.isoformat(),
                                    detail=_keep(row, "") or None, edited_text=text if text != row["text"] else None)
+        telemetry.emit("reply_sent", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"], action=row["action"],
+                       mode=row.get("mode"), edited=text != row["text"], text=text)
         self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"],
                                        chat_name=row["phone"], sender="NJT agent", sender_role="agent",
                                        direction="outbound", sent_at=now, text=text, msg_type="text"))

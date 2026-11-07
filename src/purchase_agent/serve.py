@@ -33,7 +33,8 @@ from pathlib import Path
 import uvicorn
 
 from purchase_agent import jobs
-from purchase_agent.config import ROOT, Settings, get_settings
+from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
+from purchase_agent.core import telemetry
 from purchase_agent.webhook import subscriptions
 from purchase_agent.webhook.app import ARRIVALS, app
 
@@ -182,6 +183,11 @@ def main() -> None:
         sys.stdout = sys.stderr = _Both(terminal, open(args.log, "a", encoding="utf-8", buffering=1))
         print(f"{_now()} logging to {args.log.resolve()}", flush=True)
     s = get_settings()
+    token = get_secrets().telemetry_token
+    if telemetry.start(s, token.get_secret_value() if token else None):  # DEC-100: what is printed goes there too
+        sys.stdout = telemetry.Tee(sys.stdout)
+        sys.stderr = sys.stdout if args.log else telemetry.Tee(sys.stderr)
+        print(f"{_now()} telemetry: on (Axiom dataset {s.telemetry['dataset']})", flush=True)
     c = s.serve
     print(f"{_now()} serving: provider {s.channel['provider']}, webhook on {c.get('host', '127.0.0.1')}:{c.get('port', 8000)}, "
           f"jobs on each new message and every {c.get('jobs_every_seconds', 30)} s"

@@ -339,5 +339,14 @@ eval:
     follow_up: 10                     # short: "17 final", "same in 16gb", ok / done / nahi
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
+telemetry:                            # DEC-100: the developers' own log of what the agent does, in Axiom; never the client's sheet
+  enabled: true                       # also needs base_url and TELEMETRY_TOKEN in .env; only a running agent (serve, jobs) sends, never tests or the fake
+  base_url: https://us-east-1.aws.edge.axiom.co  # the Axiom organisation's edge deployment (EU: https://eu-central-1.aws.edge.axiom.co)
+  dataset: njt-agent
+  service: njt-purchase-agent
+  flush_seconds: 10                   # events go in one batch this often
+  max_queue: 20000                    # events kept while Axiom can't be reached; the oldest go first
+  include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
+
 versions:
-  pipeline_version: "0.43.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.44.0"               # on every record, with the model, prompt version and config hash

@@ -25,6 +25,7 @@ For whoever at NJT will run the agent on NJT's own machine. Updated 2 Nov 2026 f
 | Infobip API key that may send WhatsApp messages and manage subscriptions (`subscriptions:manage`) | NJT's Infobip account | `.env`: `INFOBIP_API_KEY` |
 | A Google service account and its JSON key | Google Cloud console: create a project, a service account, then a key (JSON). Enable the Google Sheets API and the Google Drive API | the JSON file stays outside the code folder; its path goes in `.env`: `GOOGLE_SA_JSON` |
 | A webhook password: a long random string you make up | you | `.env`: `WEBHOOK_SECRET` |
+| The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` |
 | A Cloudflare account, with a domain added to it (Cloudflare: "Before you publish an application through your tunnel, you must add a website to Cloudflare") | dash.cloudflare.com | the tunnel and its public address (section 5) |
 
 Share these with the service account's email (it ends in `iam.gserviceaccount.com`):
