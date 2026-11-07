@@ -240,7 +240,7 @@ class Pushes:
 
     def _send(self, row: dict, column: str, from_states: tuple, template: str, now: datetime) -> bool:
         """A template through the guardrails, under its own id (the push id, "-f" for the follow-up)."""
-        name = row["trader"] or "there"
+        name = self.p.get("greet_as") or row["trader"] or "there"  # "Sir" for everyone: saved names carry notes
         follow = column != "status"
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))

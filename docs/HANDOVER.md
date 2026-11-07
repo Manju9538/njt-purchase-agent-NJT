@@ -95,7 +95,8 @@ Every rule is a setting, with a comment saying what it does.
 | `autonomy.*` | see file | per message kind: off, suggest, approve or auto |
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
-| `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
+| `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
+| `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
 | `versions.pipeline_version` | 0.42.0 | on every record, with the model, prompt and config hash |
@@ -153,5 +154,5 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 - Group chats, voice notes (stored and linked, not transcribed) and images (linked, not read).
 - The pilot report.
-- Requirement messages and buyer alerts are built but off until NJT's WhatsApp templates are approved.
+- Buyer alerts are built but off until their WhatsApp templates are approved.
 - Every column header in the agent's sheet has a note saying what the column holds (hover over it).
