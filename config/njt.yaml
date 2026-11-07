@@ -216,19 +216,27 @@ media:
   real_data_folder_id: null           # NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
 
 pushes:                               # requirement pushes
-  enabled: false                      # pushes go only when this is true and NJT runs the command (never on a timer)
+  enabled: false                      # requirement messages go only when this is true: on the schedule below, or when NJT runs the command
+  schedule:                           # DEC-096 (NJT, 7 Nov): India time; each once a day, within slot_window_minutes of its time
+    - {at: "10:00", kind: daily}      # the morning list, njt_daily_requirements
+    - {at: "14:00", kind: new}        # what each trader hasn't had today, urgent first, njt_new_requirements
+    - {at: "17:00", kind: new}
+  slot_window_minutes: 90             # a slot missed by more than this (the agent was off) is skipped, never sent late
+  untagged_get_all: true              # a trader with no item group ticked gets every group's requirements
+  new_only_priority: false            # true: the midday messages carry only High Priority requirements
   brands: []                          # only requirements for these brands; empty: every brand
   daily_cap: 200                      # keep under Meta's unverified-business limit (~250/day; re-check at setup)
   follow_up_after_hours: 24
-  max_follow_ups: 1
+  max_follow_ups: 0                   # DEC-096: the next morning's list is the reminder
   max_requirements_per_push: 5
   list_resend_hours: 24               # DEC-046: a question in words ("koi requirement?") gets the full list at most this often; "LIST" always
   summary_max_chars: 300
   stop_words: ["stop", "stop messages", "unsubscribe", "band karo", "mat bhejo"]  # a message that is one of these (any case) opts the trader out; "stop messages" is the push's button
   list_words: ["list"]                # a message that is one of these gets the full requirement list (within the window)
   templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
-    requirement_push: njt_requirement_push
-    requirement_follow_up: njt_requirement_followup
+    daily: njt_daily_requirements     # DEC-096: the 10:00 list
+    new: njt_new_requirements         # DEC-096: 14:00 and 17:00
+    requirement_follow_up: njt_requirement_followup  # not used while max_follow_ups is 0
     offer_follow_up: njt_offer_followup  # drafted; not used yet (a counter's follow-up outside the window)
   language: en
   categories: {}                      # template name → utility / marketing, as Meta assigns at review (stored per send, for cost)
@@ -327,4 +335,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.39.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.40.0"               # on every record, with the model, prompt version and config hash

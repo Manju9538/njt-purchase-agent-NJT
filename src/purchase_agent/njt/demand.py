@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,7 +25,14 @@ import openpyxl
 
 from purchase_agent.njt.vocabulary import Cpu, all_of, clean, demand_cpu, device_kind, model_key, offer_cpu
 
-DEVICES = {"laptops": "laptop", "desktops": "desktop"}  # "Item_group"; other groups (monitors) never match
+DEVICES = {"laptops": "laptop", "desktops": "desktop", "laptop": "laptop", "desktop": "desktop", "macs": "laptop",
+           "mac": "laptop", "macbooks": "laptop", "chromebooks": "laptop", "chromebook": "laptop", "aio": "desktop",
+           "all in one": "desktop", "all-in-one": "desktop"}  # "Item_group"; other groups (monitors) never match
+# DEC-096: NJT renamed columns on 7 Nov ("Model" to "e.g Model", "Price Range" to "Purchase Price Range"): read either;
+# a Priority column, once NJT adds one, marks the requirements to send first (and in the midday messages)
+ALIASES = {"e.g model": "Model", "e.g. model": "Model", "eg model": "Model", "purchase price range": "Price Range",
+           "high priority": "Priority", "high_priority": "Priority", "priority": "Priority"}
+PRIORITY_YES = {"high", "yes", "y", "urgent", "true", "1", "high priority", "p1"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +50,8 @@ class Requirement:
     created_at: str | None = None
     text: str = ""  # the row as written, for records: row numbers shift when NJT edits the tab
     model_text: str = ""  # the Model cell as NJT wrote it, for push summaries
+    group: str = ""  # DEC-096: laptop, desktop, mac, chromebook or aio: which traders its requirement message goes to
+    priority: bool = False  # DEC-096: marked High Priority in To Purchase
 
 
 class DemandMatch(NamedTuple):
@@ -87,7 +97,22 @@ def requirement(n: int, row: dict, model_sources: Iterable[str]) -> Requirement:
         created_at=added.isoformat() if isinstance(added, datetime) else (_text(added) or None),
         text="; ".join(f"{c}: {v}" for c in SHOWN if (v := _text(row.get(c)).strip())),
         model_text=_text(row.get("Model")).strip(),
+        group=_group(DEVICES.get(clean(_text(row.get("Item_group")))), row),
+        priority=clean(_text(row.get("Priority"))) in PRIORITY_YES,
     )
+
+
+def _group(device: str | None, row: dict) -> str:
+    """DEC-096: the item group a requirement's message goes to: a Chromebook, a Mac (Apple, MacBook, iMac) or an
+    all-in-one by its words, else its Item_group's laptop or desktop."""
+    words = " ".join(_text(row.get(c)) for c in ("Item_group", "Brand", "Model", "Processor")).lower()
+    if "chromebook" in words:
+        return "chromebook"
+    if re.search(r"\b(apple|macbook|imac|mac mini)\b", words):
+        return "mac"
+    if re.search(r"\b(aio|all[ -]in[ -]one)\b", words):
+        return "aio"
+    return device or ""
 
 
 def _any_fits(r: Requirement, cpu: Cpu | None) -> bool | None:
@@ -119,7 +144,7 @@ def _grid_rows(grid: Iterable[Sequence], seen: dict) -> Iterable[tuple[int, dict
                 header = {}
                 seen["header"] = True
                 for i, name in enumerate(names):
-                    header.setdefault(name, i)
+                    header.setdefault(ALIASES.get(name.lower(), name), i)
             continue
         row = {name: values[i] if i < len(values) else None for name, i in header.items()}
         if row.get("Brand") or row.get("Processor"):
@@ -130,6 +155,7 @@ def _csv_rows(path: Path) -> Iterable[tuple[int, dict]]:
     with path.open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
+            row = {ALIASES.get((k or "").strip().lower(), k): v for k, v in row.items()}
             if row.get("Brand") or row.get("Processor"):
                 yield reader.line_num, row
 

@@ -121,6 +121,10 @@ CREATE TABLE IF NOT EXISTS pushes (
     follow_up_cost_inr REAL,
     delivery TEXT                      -- the push's latest report: delivered / seen / undelivered
 );
+CREATE TABLE IF NOT EXISTS push_runs (
+    slot TEXT PRIMARY KEY,             -- DEC-096: a scheduled requirement message's day and time, "2026-11-07 10:00"
+    ran_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS opt_outs (
     phone TEXT PRIMARY KEY,            -- digits
     at TEXT NOT NULL,
@@ -546,6 +550,10 @@ class Store:
         cur = self.db.execute(f"UPDATE pushes SET {column} = 'sending', synced_at = NULL WHERE push_id = ? AND ({cond})",
                               (push_id, *known))
         return cur.rowcount == 1
+
+    def claim_push_run(self, slot: str, at: str) -> bool:
+        """DEC-096: a scheduled run, once: False when it has already been run (or another process took it)."""
+        return self.db.execute("INSERT OR IGNORE INTO push_runs (slot, ran_at) VALUES (?, ?)", (slot, at)).rowcount == 1
 
     def pushes(self, where: str = "1", args: tuple = ()) -> list[dict]:
         rows = self.db.execute(f"SELECT * FROM pushes WHERE {where} ORDER BY created_at", args)

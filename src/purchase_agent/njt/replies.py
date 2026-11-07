@@ -336,7 +336,10 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
 
 # --- pushes (B3, spec §12): the templates' wording lives in Meta (docs/WHATSAPP_TEMPLATES.md); these previews are
 # what the outbox and the Pushes tab record. The free-text replies below are sent inside the 24-hour window.
-PUSH_PREVIEW = "Hi {name}, we're buying: {summary}. Send model, config, condition (Grade A or as-is), qty and your rate."
+# DEC-096: the requirement templates as approved (docs/WHATSAPP_TEMPLATES.md), for the outbox and the guardrails
+PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock ho to model, config, condition (Grade A ya "
+                "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
+NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
 FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
 REQUIREMENT_LIST = {"en": "We're buying these right now:\n{lines}\nSend model, config, condition (Grade A or as-is), qty and your rate.",
                     "hi": "Abhi humein ye chahiye:\n{lines}\nModel, config, condition (Grade A ya as-is), qty aur rate bhejiye."}

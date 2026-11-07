@@ -20,7 +20,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 1. **Infobip** sends the message to the agent's webhook through a Cloudflare tunnel. The webhook stores it in a few milliseconds and answers Infobip at once.
 2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`; stock lists `document_v6`). It returns the items and their fields; it never sets a price.
 3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target.
-4. **Demand:** the item is matched against the To Purchase tab. An offer NJT doesn't need hears "we don't need this right now".
+4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range", and a Priority column once NJT adds one). An offer NJT doesn't need hears "we don't need this right now".
 5. **Outcome and tab:** incomplete, Winning (at or near target), above the band (counter), or a person (Escalations) for what the agent can't handle.
 6. **Conversation** (`njt/conversation.py`), once the trader has been quiet for a moment:
    - missing details: all in one numbered message, each answer checked, the next message only what is left;
@@ -48,7 +48,7 @@ From the code folder, in a terminal:
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | Play an invented conversation on the fake Infobip, nothing sent | `uv run python -m purchase_agent.simulate` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
-| Requirement pushes, preview only (off until the templates are approved) | `uv run python -m purchase_agent.njt.pushes --dry-run` |
+| Requirement messages, preview only (off until the templates are approved) | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list), `--kind new` (the 14:00 and 17:00 message) |
 | Run the tests | `uv run pytest` |
 
 Run one copy only: a second one can't take the port and stops. `--quick-tunnel` gets a new public address on every start and points Infobip at it itself; for a machine that should run unattended, use the permanent tunnel and Task Scheduler (`DEPLOYMENT.md` §5–6). The log never holds message text or phone numbers.
@@ -68,8 +68,8 @@ What the log tells you:
 | Lots | every lot (a stock list sent as a file, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` until the NJ Quotations folder is set. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
-| Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language | NJT |
-| Pushes | requirement pushes sent | read |
+| Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all) | NJT |
+| Pushes | requirement messages sent: at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, High Priority rows first and marked Urgent; each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once | NJT |
@@ -96,7 +96,9 @@ Every rule is a setting, with a comment saying what it does.
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id` | local, none | `gdrive` and a shared-drive folder: photos and files are copied there and linked in the sheet |
 | `pushes.enabled`, `alerts.enabled` | off | on once NJT's WhatsApp templates are approved |
-| `versions.pipeline_version` | 0.39.0 | on every record, with the model, prompt and config hash |
+| `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
+| `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
+| `versions.pipeline_version` | 0.40.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -149,7 +151,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
-- Cross-checking a trader's specs on the web, as a flag for the buyer, is planned.
 - Group chats, voice notes (stored and linked, not transcribed) and images (linked, not read).
 - The pilot report.
-- Requirement pushes and buyer alerts are built but off until NJT's WhatsApp templates are approved.
+- Requirement messages and buyer alerts are built but off until NJT's WhatsApp templates are approved.
+- Every column header in the agent's sheet has a note saying what the column holds (hover over it).

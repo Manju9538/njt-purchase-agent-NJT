@@ -163,6 +163,7 @@ class Jobs:
         self.talk.step(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
+            self.pushes.scheduled(self.pipe.demand, now)  # DEC-096: 10:00, 14:00, 17:00
         records += self._save([Record(**r) for r in self.talk.changed.values()])
         self.talk.changed.clear()
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
