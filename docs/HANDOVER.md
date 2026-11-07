@@ -99,14 +99,14 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only High Priority rows |
-| `versions.pipeline_version` | 0.42.0 | on every record, with the model, prompt and config hash |
+| `versions.pipeline_version` | 0.43.0 | on every record, with the model, prompt and config hash |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
 ## 6. Rules that never change
 
 These are enforced in code and covered by tests:
-- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (a buyer's own reply pauses the agent in that chat for 12 hours).
+- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (a buyer's own reply from the WhatsApp Business app pauses the agent in that chat for 12 hours; a buyer's message into a quiet chat, one where the trader hasn't written for 24 hours and has nothing open, such as an introduction, doesn't: `conversation.echo_takeover_hours`).
 - **Never commits NJT:** no message may accept, order, pay or promise delivery; banned phrases are blocked (`guardrails.banned_phrases`).
 - **Prices come from code, never from the model:** a message with a price must be a counter or a recap, say "subject to confirmation", and stay at or below the walk-away. A lot never gets a price.
 - **Coverage is 100%:** every trader message gets a record; every offer item gets a row with an outcome.

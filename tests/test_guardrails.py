@@ -1424,3 +1424,27 @@ def test_alert_quiet_hours(at, inside):
 
     hours, minutes = map(int, at.split(":"))
     assert quiet(NOW.replace(hour=hours, minute=minutes), ["21:00", "08:00"]) == inside
+
+
+@pytest.mark.parametrize("name, wrote_hours_ago, open_offer, taken", [
+    ("a quiet chat: an intro from the app", None, False, False),
+    ("the trader wrote two days ago", 48, False, False),
+    ("the trader wrote two hours ago", 2, False, True),
+    ("an open offer from two days ago", 48, True, True),
+])
+def test_a_buyers_message_takes_over_only_a_live_chat(tmp_path, name, wrote_hours_ago, open_offer, taken):
+    """DEC-099 (7 Nov): a buyer's message from the Business app pauses the agent only in a live chat; an intro to a
+    quiet chat ("this is NJT's new number, please save it") leaves the agent working there."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    if wrote_hours_ago is not None:
+        c.says("t", -wrote_hours_ago * 60, *(("Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()]) if open_offer else
+                                             ("Hi sir", [{"item_index": None, "intent": "other", "outcome": "not_an_offer",
+                                                          "tab": "Offers Log"}])))
+    echo = Message(message_id="echo", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="business app",
+                   sender_role="staff", direction="echo", sent_at=c.start, text="Namaste, NJT's new number, please save it",
+                   msg_type="text")
+    c.store.add_message(echo)
+    c.talk.on_echo(echo, c.start)
+    assert (c.store.takeover_until(c.chat) is not None) == taken, name

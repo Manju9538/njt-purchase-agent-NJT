@@ -104,6 +104,7 @@ conversation:                         # the per-chat state machine
   quiet_partial_seconds: 15           # DEC-068: after half an answer to a joint question ("A" to "Grade A or as-is? And are all pieces working?")
   quiet_short_seconds: 5            # DEC-066: after a complete message (a full answer, an offer with model, price and quantity, a new price after our counter, acceptance or decline, a greeting or a question) the agent answers once the trader has been quiet this long; reading takes ~4-6 s, so ~5-8 s in all
   unknown_echo: pause_all             # an echo whose chat can't be told pauses every chat for takeover_pause_hours (DEC-039: the echo's format is unknown)
+  echo_takeover_hours: 24             # DEC-099: a buyer's message from the Business app takes a chat over only if the trader wrote there within this many hours, or has an offer or question open; null: every one takes over
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
   hold_same_kind_minutes: 10          # DEC-058: holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
@@ -339,4 +340,4 @@ eval:
     chat: 8                           # everything else: greetings, payment, pickup, questions
 
 versions:
-  pipeline_version: "0.42.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.43.0"               # on every record, with the model, prompt version and config hash

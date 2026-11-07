@@ -659,6 +659,9 @@ class Conversation:
         chat = m.chat_id or ("*" if self.s.conversation["unknown_echo"] == "pause_all" else "")
         if not chat:
             return
+        if chat != "*" and not self._live(chat, now):  # DEC-099: an intro or a check-in, not a buyer taking over
+            self._count("buyer messages to a quiet chat: no takeover")
+            return
         self.store.set_takeover(chat, (now + timedelta(hours=self.s.guardrails["takeover_pause_hours"])).isoformat())
         self.store.clear_holds(None if chat == "*" else chat)  # the buyer answers instead
         self._cancel(None if chat == "*" else chat, "a person took over the chat", everything=True)
@@ -670,6 +673,19 @@ class Conversation:
             else:
                 self.store.update_ask(a["ask_id"], status="buyer_replied", action="a buyer replied")
         self._count("takeovers")
+
+    def _live(self, chat: str, now: datetime) -> bool:
+        """DEC-099: whether a buyer's message from the Business app takes the chat over: the trader wrote there within
+        conversation.echo_takeover_hours, or an offer or a question of theirs is open. A message into a quiet chat
+        ("this is NJT's new number, please save it") is kept as context and the agent carries on; the buyer's next
+        message, once the trader has answered, takes over. Without the setting every echo takes over."""
+        hours = self.s.conversation.get("echo_takeover_hours")
+        if hours is None:
+            return True
+        last = self.store.last_inbound_at(chat)
+        if last and now - datetime.fromisoformat(last) <= timedelta(hours=hours):
+            return True
+        return bool(self.store.offers(chat, ACTIVE) or self.store.asks(chat, ("open", "replying", "needs_reply")))
 
     def on_status(self, message_id: str, status: str, error: str | None, now: datetime) -> None:
         """A delivery report on a message we sent (by Infobip's id, or our own client id)."""
