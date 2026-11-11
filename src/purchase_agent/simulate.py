@@ -62,7 +62,8 @@ def main() -> None:
         raise SystemExit("the simulator runs on the fake only (channel.provider: fake)")
     s = base.model_copy(update={"channel": {**base.channel, "allowed_test_recipients": [f"+{TRADER}"]},
                                 "pushes": {**base.pushes, "enabled": True, "max_requirements_per_push": 2,
-                                           "schedule": [], "max_follow_ups": 1}})  # the scenario sends by hand
+                                           "schedule": [], "max_follow_ups": 1},
+                                "media": {**base.media, "store": "local"}})  # the scenario sends by hand; its invented files stay off NJT's Drive
     if args.alerts:  # this process only: alerts on, to an invented buyer who is allowlisted like the invented trader
         s = s.model_copy(update={"alerts": {**s.alerts, "enabled": True, "recipients": [BUYER]},
                                  "channel": {**s.channel, "allowed_test_recipients": [f"+{TRADER}", BUYER]}})

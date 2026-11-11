@@ -211,10 +211,10 @@ alerts:                               # DEC-049: WhatsApp alerts to NJT's buyers
   language: en
 
 media:
-  store: local                        # gdrive for the pilot: every stored file copied to a Google Drive folder, the sheet links the copy. local: kept on the server only (no link buyers can open)
+  store: gdrive                       # since 11 Nov (DEC-103). gdrive for the pilot: every stored file copied to a Google Drive folder, the sheet links the copy. local: kept on the server only (no link buyers can open)
   local_dir: data/media/              # the server's copy, which the agent reads lists from
-  gdrive_folder_id: null              # a folder in a SHARED drive with the service account as a member (Content manager): a service account can't own files in anyone's My Drive (Google). The owner sets it
-  real_data_folder_id: null           # NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
+  gdrive_folder_id: "1j-u3e1qXOVblMCDXJUosvQskOg3QJzj-"  # DEC-103: Media in NJT's shared drive "NJT Quotations". A folder in a SHARED drive with the service account as a member (Content manager): a service account can't own files in anyone's My Drive (Google). The owner sets it
+  real_data_folder_id: "1j-u3e1qXOVblMCDXJUosvQskOg3QJzj-"  # DEC-103: the same folder. NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
 
 pushes:                               # requirement pushes
   enabled: true                       # on 7 Nov for NJT's test: requirement messages go on the schedule below (while serve runs), or when NJT runs the command; still only to traders ticked opted_in, agent_enabled and pilot
@@ -270,7 +270,7 @@ documents:                            # stock lists sent as files, read into ite
 
 lots:                                 # DEC-091: a stock list sent as a file is one lot, quoted as a whole for the buyer
   quotation_dir: data/out/quotations  # each lot's quotation workbook, named <trader>-<units>-dd-Mon-yyyy.xlsx
-  quotation_folder_id: null           # NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
+  quotation_folder_id: "1LgUVfjxPVNNb0HItgk3v1WzfNSfaDKny"  # DEC-103: Quotations in NJT's shared drive "NJT Quotations". NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
   guess_cpu: true                     # DEC-092: a lot row's processor guessed from its model when NJT's table doesn't have it (one call per lot), flagged for the buyer; the guess the model isn't sure of is left out
   model_cpu:                          # DEC-092, from NJT's lot-quotation skill: a model's processor (tier and generation, or the generation only) when a lot row doesn't say. A model that straddles two generations takes the lower. Add models here; a family word ("thinkpad") may be left out of the trader's text when the brand matches
@@ -350,4 +350,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.46.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.47.0"               # on every record, with the model, prompt version and config hash
