@@ -23,7 +23,7 @@ A wa.me link with prefilled text makes this one tap: `https://wa.me/91XXXXXXXXXX
 
 ## 0a. `njt_intro_requirements` (a trader's first message from this number)
 
-Sent by the agent instead of the 10:00 or midday template when the number has never messaged the trader and the trader has never written to it, so the first message says whose number this is. Later messages use the templates below.
+Approved by Meta. Not sent by the agent: its automatic use as a trader's first message was removed on 11 Nov and can be put back if needed. Kept here so the approved wording is on record.
 
 Body:
 > Namaste {{1}} ji! Ye NewJaisa ka naya purchase number hai, please save kar lijiye. Aaj ki requirements: {{2}}. Stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye.

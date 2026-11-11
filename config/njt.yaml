@@ -228,16 +228,15 @@ pushes:                               # requirement pushes
   new_only_priority: false            # true: the midday messages carry only High Priority requirements
   profile_updates: true               # DEC-098: a trader saying they don't deal in a group, or have left the business, updates the Traders tab with a dated note
   brands: []                          # only requirements for these brands; empty: every brand
-  daily_cap: 200                      # DEC-101: different traders sent a template in any 24 hours (Meta's messaging limit counts different people outside a customer-service window: 250 for a new business portfolio, then 2,000 and up; NJT's tier is in WhatsApp Manager). Set it above the number of traders: below it, the same traders keep the places, since the 10:00, 14:00 and 17:00 messages keep them in the rolling 24 hours
+  daily_cap: 1900                     # NJT (11 Nov): their messaging limit is not a problem. DEC-101: different traders sent a template in any 24 hours (Meta's messaging limit counts different people outside a customer-service window: 250 for a new business portfolio, then 2,000 and up; NJT's tier is in WhatsApp Manager). Set it above the number of traders: below it, the same traders keep the places, since the 10:00, 14:00 and 17:00 messages keep them in the rolling 24 hours
   follow_up_after_hours: 24
   max_follow_ups: 0                   # DEC-096: the next morning's list is the reminder
-  max_requirements_per_push: 5
+  max_requirements_per_push: 7       # DEC-102 (11 Nov): was 5
   list_resend_hours: 24               # DEC-046: a question in words ("koi requirement?") gets the full list at most this often; "LIST" always
-  summary_max_chars: 300
+  summary_max_chars: 700             # DEC-102: the list in one message; with the template's own text the message stays under Meta's 1,024 characters for a body. Was 300
   stop_words: ["stop", "stop messages", "unsubscribe", "band karo", "mat bhejo"]  # a message that is one of these (any case) opts the trader out; "stop messages" is the push's button
   list_words: ["list"]                # a message that is one of these gets the full requirement list (within the window)
   templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
-    intro: njt_intro_requirements     # DEC-101: a trader's first message from this number (says whose it is), with the day's list; null: none
     daily: njt_daily_requirements     # DEC-096: the 10:00 list
     new: njt_new_requirements         # DEC-096: 14:00 and 17:00
     requirement_follow_up: njt_requirement_followup  # not used while max_follow_ups is 0
@@ -246,7 +245,7 @@ pushes:                               # requirement pushes
   categories:                         # template name → utility / marketing, as Meta assigns at review (stored per send, for cost)
     njt_daily_requirements: marketing # approved by Meta 7 Nov
     njt_new_requirements: marketing   # approved by Meta 7 Nov
-    njt_intro_requirements: marketing # submitted as marketing 7 Nov: confirm on approval
+    njt_intro_requirements: marketing # approved by Meta; not sent by the agent since 11 Nov (DEC-101's first-message use removed)
   rates_inr: {}                       # category → ₹ per template, from Meta's India rate card at setup: each send's cost is logged
 
 documents:                            # stock lists sent as files, read into items
@@ -351,4 +350,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.45.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.46.0"               # on every record, with the model, prompt version and config hash

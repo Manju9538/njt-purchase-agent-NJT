@@ -205,12 +205,6 @@ class Pushes:
         different people in a rolling 24 hours, so another message to a trader reached already uses none (DEC-101)."""
         return max(0, self.p["daily_cap"] - len(self.reached(now)))
 
-    def first_contact(self, phone: str, now: datetime) -> bool:
-        """DEC-101: the number has never messaged this trader and they have never written to it: their first message
-        is the intro template (pushes.templates.intro), which says whose number this is."""
-        return not self.store.chat_messages(phone, now + timedelta(seconds=1), 1) and not self.store.pushes(
-            "chat_id = ? AND status IN ('sent', 'sending', 'unconfirmed')", (phone,))
-
     # --- sending ----------------------------------------------------------------------------------------
 
     def push(self, demand: Demand, now: datetime, dry_run: bool, kind: str = "daily") -> list[dict]:
@@ -223,7 +217,7 @@ class Pushes:
         if not wanted:
             self._count("no open requirements")
             return []
-        template, intro = self.p["templates"][kind], self.p["templates"].get("intro")
+        template = self.p["templates"][kind]
         reached, made = self.reached(now), []
         room = max(0, self.p["daily_cap"] - len(reached))
         last = self.store.template_recipients_since()
@@ -239,16 +233,15 @@ class Pushes:
             if not lines:
                 self._count(f"{kind}: nothing for this trader")
                 continue
-            first = bool(intro) and self.first_contact(phone, now)
             text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
             plain_lines = {r.req_id: requirement_line(r) for r in wanted}
             models = [r.model_text for r in wanted if r.req_id in ids]
-            use = intro if first else template
+            use = template
             category = (self.p.get("categories") or {}).get(use)
             row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone, "trader": _one_line(trader.get("name")),
                    "req_ids": ids, "lines": [plain_lines[i] for i in ids], "summary": text, "more": more, "template": use,
                    "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category),
-                   "kind": "intro" if first else kind,
+                   "kind": kind,
                    "greeting": greeting(now), "label_numbers": sorted(guardrails.label_numbers(models)),
                    "status": "dry_run", "created_at": now.isoformat()}
             if not dry_run:
@@ -266,10 +259,9 @@ class Pushes:
         name = self.p.get("greet_as") or row["trader"] or "there"  # "Sir" for everyone: saved names carry notes
         follow = column != "status"
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
-        intro = row.get("kind") == "intro" or row.get("template") == self.p["templates"].get("intro")
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))
-        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.INTRO_PREVIEW if intro else replies.NEW_PREVIEW if new
-                   else replies.PUSH_PREVIEW).format(name=name, summary=row["summary"], greeting=hello)
+        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
+            name=name, summary=row["summary"], greeting=hello)
         context = self.talk._context(row["chat_id"], now)
         context.label_numbers = set(row.get("label_numbers") or [])
         action = "requirement_follow_up" if follow else "requirement_push"
