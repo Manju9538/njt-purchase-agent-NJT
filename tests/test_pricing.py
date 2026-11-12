@@ -351,6 +351,49 @@ def test_a_lists_spec_searches_stay_within_the_cap(monkeypatch):
     assert searched == ["dell latitude 5490", "lenovo thinkpad t480"], searched
 
 
+def test_an_offer_whose_questions_ran_out_is_priced_on_what_is_assumed(engine, monkeypatch):
+    """DEC-117 (finish the flow, DEC-085): a detail the trader still hadn't given after two asks sent the offer to a
+    person. Now what has a safe default is assumed and priced, each assumption flagged: non-touch, no graphics card,
+    all pieces working, cash; no RAM and no SSD priced as none (the template's NO RAM and no-drive rows); the screen
+    from the model when its specs give one size, else 14". The price itself is never assumed."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import specs
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.pipeline import Pipeline
+
+    pipe = Pipeline(get_settings(), engine, llm=object())
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    bare = dict(item_index=1, raw_span="", references_previous=False, cpu_vendor="intel", ram_gb=None, ram_type=None,
+                storage_gb=None, storage_type=None, storage2_gb=None, storage2_type=None, screen_in=None, touch=None,
+                gpu=None, working="unknown", condition_raw="as is", condition_norm="as_is", battery_raw=None,
+                display_raw=None, paint_raw=None, gpu_gb=None, paint_check=None, screen_check=None, battery_check=None,
+                qty=20, price_text=None, price_kind="unknown", gst_terms="unknown", location=None, llm_confidence="high",
+                brand="Dell", device_type="laptop", model_raw="5490", cpu_tier="i5", cpu_gen=8)
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    asked = pipe.item(m, "-1", ExtractedItem(**bare), versions)
+    assert asked.status == "incomplete" and not asked.target_inr, asked.missing
+    fields = ["ram_gb", "storage_gb", "touch", "gpu_gb", "working", "screen_in", "gst_terms"]
+    got = pipe.assumed(m, asked.model_dump(), fields)
+    flags = set(got.flags.split(", "))
+    assert got.target_inr and got.missing == "price", (got.status, got.missing, got.reason)
+    assert {"ram_assumed_none", "storage_assumed_none", "touch_assumed", "gpu_assumed", "working_assumed",
+            "screen_assumed", "gst_terms_assumed_cash"} <= flags, flags
+    stated = pipe.item(m, "-2", ExtractedItem(**{**bare, "ram_gb": 8, "storage_gb": 256, "storage_type": "ssd", "touch": False,
+                                                 "gpu_gb": 0, "working": "working", "screen_in": 14.0, "gst_terms": "cash"}), versions)
+    assert stated.target_inr > got.target_inr  # no RAM, no SSD: priced below the same machine with them
+
+    class Found:  # the model's specs, as the web check cached them (DEC-095): one screen size
+        parsed = specs.ModelSpec(found=True, model="Latitude 5490", device_type="laptop", touch="optional", graphics="none",
+                                 processors=[], screen_sizes_in=[15.6], ram_types=["ddr4"], max_ram_gb=32, sources=[])
+    monkeypatch.setattr(specs, "lookup", lambda llm, name, cfg, cache_only=False: Found())
+    pipe.check_specs = True
+    screen = pipe.assumed(m, asked.model_dump(), ["screen_in"])
+    assert screen.extracted["screen_in"] == 15.6 and "screen_from_model" in screen.flags, screen.flags
+
+
 def test_a_lot_row_needs_no_brand(engine):
     """DEC-110 (a list whose only device column is a Model Name): NJT's lot-quotation skill prices a row without a
     make ("Derive Make from the model family"); the agent asked for the brand and left those rows unpriced. A lot's row

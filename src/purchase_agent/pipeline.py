@@ -110,6 +110,10 @@ class Record(BaseModel):
 ASSUMABLE = {"working", "touch", "gpu_gb", "screen_in", "ram_gb", "storage_gb", "storage_type"}
 ASSUMED_FLAGS = {"working": "working_assumed", "touch": "touch_assumed", "gpu_gb": "gpu_assumed",
                  "screen_blank": "screen_not_stated", "ram_gb": "ram_assumed", "storage_gb": "storage_assumed"}
+# DEC-117: what an offer's questions left unanswered after the asks, assumed (decide.assume_after_asks)
+AFTER_ASKS_FLAGS = {"touch": "touch_assumed", "gpu_gb": "gpu_assumed", "working": "working_assumed",
+                    "screen_in": "screen_assumed", "ram_gb": "ram_assumed_none", "storage_gb": "storage_assumed_none",
+                    "gst_terms": "gst_terms_assumed_cash"}
 UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
             "gst_terms": "unknown"}  # an item field's "not written", besides null
 READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence"}  # each reading's own: never carried
@@ -573,6 +577,40 @@ class Pipeline:
                         asks=r.get("asks") or [])
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
         return rec.model_copy(update={"flags": ", ".join(filter(None, [rec.flags, "details_carried_over"]))})
+
+    def assumed(self, m: Message, r: dict, fields: list[str]) -> Record | None:
+        """DEC-117 (finish the flow, DEC-085): an offer whose questions ran out, laid over the offer as it was read with
+        what decide.assume_after_asks gives each of these details (non-touch, no graphics card, working, cash; no RAM
+        and no SSD priced as none), the screen from the model when its specs give one size (else the config's), each
+        flagged; then priced and decided again. None when none of them has a default."""
+        before, values = r.get("extracted"), self.s.decide.get("assume_after_asks") or {}
+        update, flags = {}, []
+        for f in (f for f in fields if f in values and before):
+            if f == "screen_in" and (size := self._model_screen(before)):
+                update[f], flag = size, "screen_from_model"
+            else:
+                update[f], flag = values[f], AFTER_ASKS_FLAGS[f]
+            flags.append(flag)
+        if not update:
+            return None
+        versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
+                        asks=r.get("asks") or [])
+        item = ExtractedItem(**{**before, **update})
+        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions), True)
+        return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), *flags])))})
+
+    def _model_screen(self, item: dict) -> float | None:
+        """DEC-117: the model's screen size when its specs (the web check's cache, DEC-095) give exactly one."""
+        cfg = getattr(self.s, "specs", None) or {}
+        name = specs.model_name(canonical_brand(item.get("brand")) or item.get("brand"), item.get("model_raw"))
+        if not (self.check_specs and cfg.get("enabled") and self.llm and name):
+            return None
+        try:
+            spec = specs.lookup(self.llm, name, cfg, cache_only=True).parsed
+        except Exception:
+            return None
+        sizes = sorted(set(spec.screen_sizes_in or [])) if spec and spec.found else []
+        return sizes[0] if len(sizes) == 1 else None
 
     def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         cfg = self.s.pricing

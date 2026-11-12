@@ -290,6 +290,7 @@ class Conversation:
         self.drafter = None  # (message, context) → a DraftReply, or None: set by the jobs (an LLM call, DEC-046)
         self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
         self.carry = None  # (message, record, the offer's record) → the record laid over the offer, or None (DEC-060)
+        self.assume = None  # (record, details) → the record priced on what is assumed for them, or None (DEC-117)
         self.counts: dict[str, int] = {}
         ask_order = s.decide["ask_order"]
         self.pairs = {f: "+".join(group) for group in s.decide.get("ask_together") or [] for f in group}
@@ -942,8 +943,9 @@ class Conversation:
         for its meaning (DEC-076), or still open; what is still open is asked again in the next message, with whatever
         else the offer now needs (DEC-078). A question asked decide.max_asks times, or any once the asking is stuck
         (decide.max_ask_rounds messages, decide.max_idle_replies replies in a row that settled nothing, or no reply
-        within ask_timeout_hours), stops: a detail the price needs goes to a person (DEC-062); a minor one is noted as
-        not answered and the offer goes on. True while it still waits."""
+        within ask_timeout_hours), stops: a detail the price needs goes to a person (DEC-062), unless it has a safe
+        default or is the trader's price (DEC-117, finish the flow: assumed, or our price first); a minor one is noted
+        as not answered and the offer goes on. True while it still waits."""
         d = self.s.decide
         keys = [k for k in st["field"].split(",") if k]
         replied = self.store.inbound_since(o["chat_id"], st["since"])
@@ -956,22 +958,72 @@ class Conversation:
         idle = 0 if len(left) < len(keys) else (st.get("idle") or 0) + 1
         times = st.get("ask_times") or {}
         stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
-        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2) or (k == "spec" and replied)]
+        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2) or (k == "spec" and replied)
+                 or (k == "price" and st.get("price_first"))]  # DEC-117: they asked for our rate instead
         if "spec" in ended:  # DEC-095: asked once; still not the model's specs: a person checks it
             found = (o["record"].get("spec_check") or {}).get("mismatches") or []
             self._hand_over(o["chat_id"], o, "the specs still don't match the model after a recheck: " + "; ".join(found),
                             now, quote=replied[-1].message_id if replied else None)
             return False
-        if needed := [k for k in ended if not set(k.split("+")) <= MINOR]:  # the trader hears it was noted (DEC-062)
-            why = "no reply" if not replied else f"asked {max(times.get(k, 1) for k in needed)} times, not answered"
-            self._hand_over(o["chat_id"], o, f"asked for {plain.fields(','.join(needed))}: {why}", now,
-                            outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
-            return False
+        first = False
+        if needed := [k for k in ended if not set(k.split("+")) <= MINOR]:
+            if not (went := self._finish(o, needed)):  # the trader hears it was noted (DEC-062)
+                why = "no reply" if not replied else f"asked {max(times.get(k, 1) for k in needed)} times, not answered"
+                self._hand_over(o["chat_id"], o, f"asked for {plain.fields(','.join(needed))}: {why}", now,
+                                outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
+                return False
+            o, first = went  # DEC-117: assumed and priced, or our price first
         if minor := [k for k in ended if k not in needed]:  # noted as not answered: the offer goes on
             words = " / ".join(plain.fields(k) for k in minor)
             self._record(o, flags=_with_flag(o["record"].get("flags"), f"details_not_answered: {words}"))
-        self._save(o, waiting=None, idle=idle, asked=[k for k in o["state"]["asked"] if k not in left or k in minor])
+        self._save(o, waiting=None, idle=idle, asked=[k for k in o["state"]["asked"] if k not in left or k in minor
+                                                      or k in needed], **({"price_first": True} if first else {}))
         return False
+
+    def _finish(self, o: dict, ended: list[str]) -> tuple[dict, bool] | None:
+        """DEC-117 (finish the flow, DEC-085): questions that ran out, when every detail they still lack has a safe
+        default (decide.assume_after_asks) or is the trader's price (negotiation.price_first): the defaults assumed and
+        priced (a new version of the offer, through the pipeline), the price left for the agent to name first.
+        (the offer to go on with, whether the agent names its price first); None: a person (conversation.finish_flow
+        off, or a detail with no default)."""
+        if not self.s.conversation.get("finish_flow"):
+            return None
+        lacking = set().union(*(_lacking(o["record"], k) for k in ended))
+        price = "price" in lacking and self._price_first() != "off"
+        fill = sorted(p for p in lacking if p in (self.s.decide.get("assume_after_asks") or {}))
+        if lacking - set(fill) - ({"price"} if price else set()):
+            return None
+        if fill and not (o := self._assumed(o, fill)):
+            return None
+        return o, price
+
+    def _assumed(self, o: dict, fields: list[str]) -> dict | None:
+        """DEC-117: the offer priced on what is assumed for these details: a new version of it, the old one superseded,
+        as an answer read for its meaning is (DEC-076). None when it couldn't be priced so."""
+        new = self.assume(o["record"], fields) if self.assume else None
+        if not new or _missing(new) & set(fields):
+            return None
+        new = {**new, "record_id": f"{o['record']['record_id']}-assumed", "thread_id": o["thread_id"]}
+        self._save(o, SUPERSEDED)
+        version = {"offer_id": new["record_id"], "chat_id": o["chat_id"], "thread_id": o["thread_id"], "status": "",
+                   "record": new, "state": {**o["state"], "waiting": None}}
+        status = status_for(new)
+        self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
+        self._count("details assumed after the asks")
+        return version
+
+    def _price_first(self) -> str:
+        """DEC-117: when the agent names its price to a trader who gives none: after_asks (their rate asked
+        decide.max_asks times), when_asked (also as soon as they ask for ours), off (never: a person)."""
+        if not self.s.conversation.get("finish_flow"):
+            return "off"
+        return str(self.s.negotiation.get("price_first") or "off")
+
+    def _names_price(self, o: dict) -> bool:
+        """DEC-117: an open offer the agent prices first: only the trader's price missing, a target, not a lot."""
+        r = o["record"]
+        return bool(o["state"].get("price_first") and o["status"] == OPEN and r.get("outcome") == "incomplete"
+                    and _missing(r) == {"price"} and r.get("target_inr") and not self._lot(o))
 
     def _escalate(self, o: dict, outcome: str, reason: str) -> None:
         self._record(o, outcome=outcome, tab=ESCALATIONS, reason=reason)
@@ -1031,7 +1083,7 @@ class Conversation:
                 return
             break  # this ask couldn't go: nothing goes ahead of it
         asks_off = mode(self.s, "ask_missing") == "off"
-        for o in [o for o in open_ if o["record"].get("outcome") == "incomplete"]:
+        for o in [o for o in open_ if o["record"].get("outcome") == "incomplete" and not self._names_price(o)]:
             missing = _missing(o["record"])
             left = any((k := self._ask_key(f, missing)) and k not in o["state"]["asked"] for f in self.asks)
             if asks_off or not left:  # a question still to ask, for this offer or another, waits for its turn
@@ -1041,7 +1093,8 @@ class Conversation:
         for o in [o for o in open_ if o["record"].get("outcome") == "above_band" and self._lot(o) and not _listed(o)]:
             self._hand_over(chat, o, "above our price, with one price for the whole batch: a lot, so the agent sends no "
                                      "price; a buyer counters", now)  # a list's items stay with its buyer
-        above = [o for o in open_ if o["record"].get("outcome") == "above_band" and o["status"] == OPEN and not self._lot(o)]
+        above = [o for o in open_ if (o["record"].get("outcome") == "above_band" or self._names_price(o))
+                 and o["status"] == OPEN and not self._lot(o)]  # DEC-117: and no price of theirs, ours first
         steps = {o["offer_id"]: self._step(o) for o in above}
         for o in [o for o in above if steps[o["offer_id"]][1] == "person" or o["state"]["counters"] >= cap]:
             del steps[o["offer_id"]]  # still pushing after our best, or after our holds (DEC-063, DEC-086)
@@ -1059,7 +1112,8 @@ class Conversation:
                                                  else None) for o, p in lines],
                                                self.s.guardrails["subject_to_confirmation_text"], self.lang(chat, now),
                                                self._seed(chat), move),
-                               now, pending={o["offer_id"]: ("counter", None, (*p, steps[o["offer_id"]][0], self._comparable(o)))
+                               now, pending={o["offer_id"]: ("counter", None, (*p, steps[o["offer_id"]][0],
+                                                                         self._comparable(o) if o["record"].get("their_price_inr") else None))
                                              for o, p in lines}, how=how, detail=why,
                                reply_to=self._counter_quote([o for o, _ in lines])):
             return
@@ -1128,6 +1182,15 @@ class Conversation:
                     self._replying(a, rid, "asked for their best price")
                     return True
                 self._needs_reply(a, "no counter of ours waiting for it, or already asked once", now)
+            elif kind == "our_price" and (asking := self._asking_price(chat, a.get("about"))):
+                # DEC-117: "rate you tell" while the agent waits for theirs: part of the offer, not a person's
+                if self._price_first() == "when_asked":
+                    for o in asking:  # their rate is no longer asked: ours goes once nothing else is missing
+                        self._save(o, price_first=True)
+                    self.store.update_ask(a["ask_id"], status="answered", action="the agent's price answers it")
+                else:
+                    self.store.update_ask(a["ask_id"], status="with_offer",
+                                          action="the agent asks for their rate, and names its own once that goes unanswered")
             elif kind == "our_price":
                 cap = self.s.negotiation["max_agent_messages"]
                 if any(o["record"].get("outcome") == "above_band" and not self._lot(o) and o["state"]["counters"] < cap
@@ -1141,6 +1204,14 @@ class Conversation:
             else:
                 self._needs_reply(a, "only a person can answer this", now)
         return False
+
+    def _asking_price(self, chat: str, about: str | None) -> list[dict]:
+        """DEC-117: the chat's open offers whose price the agent is asking for (with finish_flow): the trader's own
+        question about our price belongs to them."""
+        if self._price_first() == "off":
+            return []
+        return [o for o in self.store.offers(chat, (OPEN,)) if "price" in _missing(o["record"]) and not self._lot(o)
+                and (not about or o["thread_id"] == about)]
 
     def _replying(self, a: dict, reply_id: str, what: str) -> None:
         self.store.update_ask(a["ask_id"], status="replying", reply_id=reply_id, action=what)
@@ -1305,6 +1376,8 @@ class Conversation:
         r, asked = o["record"], o["state"]["asked"]
         done = {p for k in asked for p in k.split("+")}
         missing = _missing(r) if o["status"] == OPEN else set()
+        if o["state"].get("price_first"):  # DEC-117: the agent names its price; theirs is no longer asked
+            missing.discard("price")
         keys: list[str] = []
         for field in self.order:
             if field in self.checks:

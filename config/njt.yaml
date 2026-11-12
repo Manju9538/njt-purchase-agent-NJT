@@ -81,6 +81,14 @@ decide:
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up
   max_ask_rounds: 3                  # DEC-084: question messages per offer; still missing after this many, a detail the price needs goes to a person, a minor one (Grade A checks, quantity) is noted as not answered
+  assume_after_asks:                 # DEC-117 (finish the flow, DEC-085; NJT's ask, 11 Nov): a detail still not given after the asks is assumed, flagged and named in our messages, instead of a person. A detail not listed here (the grade, the processor...) still goes to a person
+    touch: false                      # non-touch
+    gpu_gb: 0                         # no graphics card
+    working: working                  # all pieces working
+    screen_in: 14                     # inches, when the model's specs (the web check) don't give one size
+    ram_gb: 0                         # no RAM: the template's NO RAM row
+    storage_gb: 0                     # no SSD/HDD: the template's no-drive row
+    gst_terms: cash                   # the conservative one (DEC-054)
   max_idle_replies: 2                # DEC-084: replies in a row that settle none of our questions; then the asking stops, as above
   # DEC-034: questions to traders go one per message; only a linked pair shares one, never more than 2.
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
@@ -94,10 +102,12 @@ decide:
 negotiation:                          # TBC: all placeholders until NJT gives limits
   ladder: [0.95, 1.00, 1.05]          # DEC-083: counter n = target × ladder[n-1], in the trader's GST terms, rounded down to 100, never above the walk-away; a step up only after the trader came down, else our rate stays. 0.95 and 1.05 (the walk-away) are defaults (TBC)
   max_agent_messages: 5               # DEC-086: a ceiling on counter messages per offer, the 3 steps and up to 2 holds; a trader still pushing after our best, or after max_holds holds in a row, goes to a person with the negotiation (Escalations, DEC-063)
+  price_first: after_asks            # DEC-117 (TBC with NJT): an offer with no price of the trader's gets ours, on the ladder (its first step), once their rate was asked decide.max_asks times (after_asks); also as soon as they ask for ours (when_asked); never: a person (off). Needs conversation.finish_flow
   max_holds: 2                        # DEC-086: "our rate stays" in a row (the trader didn't come down) before a person; a hold uses no step. Asks don't count (DEC-034)
   walk_away_factor: null              # null → 1 + tolerance_pct/100
 
 conversation:                         # the per-chat state machine
+  finish_flow: true                   # DEC-085, DEC-117: an offer reaches a person once, when the agent has done all it can: details unanswered after the asks assumed (decide.assume_after_asks), its price named first (negotiation.price_first). false: a person after two asks, as DEC-078
   quiet_window_seconds: 30            # DEC-018, DEC-059: no outbound action until the trader has been silent this long, when more is likely coming (an offer without price or quantity, half an answer, a photo or file)
   greetings: true                     # DEC-067: the agent's first message to a trader each day opens with the time of day ("Good morning sir!"; "Hello sir!" before 05:00 and from 21:00 IST); after a long pause, its next message with "Hello sir!". Never a message of its own; no names
   greet_after_pause_hours: 4          # DEC-067: the pause after which the next message opens with "Hello sir!"
@@ -352,4 +362,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.60.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.61.0"               # on every record, with the model, prompt version and config hash

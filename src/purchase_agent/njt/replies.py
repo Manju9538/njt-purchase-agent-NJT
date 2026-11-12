@@ -101,6 +101,14 @@ COUNTER_MANY = {"first": {"en": ["Our rates, {confirmation}:"], "hi": ["Humare r
                 "best": {"en": ["Our best rates, {confirmation}:"], "hi": ["Humare best rates, {confirmation}:"]},
                 "hold": {"en": ["Our rates stay, {confirmation}:"], "hi": ["Humare rates wahi hain, {confirmation}:"]},
                 "revised": {"en": ["Our rates now, {confirmation}:"], "hi": ["Humare rates ab, {confirmation}:"]}}
+# DEC-117: what was assumed after the asks, named with our price (the GST terms show in the price itself)
+ASSUMING = {"en": "Assuming {what}.", "hi": "Ye maan ke: {what}."}
+ASSUMING_SHORT = {"en": "assuming", "hi": "maan ke:"}
+ASSUMED_WORDS = {"en": {"touch_assumed": "non-touch", "gpu_assumed": "no graphics card", "working_assumed": "all pieces working",
+                        "ram_assumed_none": "no RAM", "storage_assumed_none": "no SSD"},
+                 "hi": {"touch_assumed": "non-touch", "gpu_assumed": "graphics card nahi", "working_assumed": "saare pieces working",
+                        "ram_assumed_none": "RAM nahi", "storage_assumed_none": "SSD nahi"}}
+SCREEN_WORDS = {"en": '{size}" screen', "hi": '{size}" screen'}
 BEST_PRICE = {"en": ["What's your best price?", "What's the best you can do?"],  # DEC-046: never a price
               "hi": ["Aapka best rate kya hai?", "Best rate kya hoga?"]}
 # Holding and closing replies (DEC-056): "sir" / "ji" here only, never in questions; nothing that commits NJT
@@ -187,6 +195,7 @@ def label(record: dict) -> str:
     condition = CONDITIONS.get(record.get("condition") or "")
     words = [re.sub(r"^(i\d)-(\d+)$", r"\1 \2th", w) for w in summary.split() if "?" not in w]
     words = [w.replace("ryzen_", "Ryzen ").replace("_pro", " Pro") if w.startswith("ryzen_") else w for w in words]
+    words = [re.sub(r"/0$", "/no SSD", re.sub(r"^0/", "no RAM/", w)) if "/" in w else w for w in words]  # DEC-117
     return " ".join(words + ([condition] if condition else [])) or "your item"
 
 
@@ -313,6 +322,18 @@ def shorthand(price: float) -> str:
     return f"{p / 1000:g}k" if p % 100 == 0 else f"{p:,}"
 
 
+def assumed(record: dict, lang: str = "en") -> str:
+    """DEC-117: what the agent assumed for an offer after its questions ran out, in words ("non-touch, no graphics
+    card, 14" screen"); "" when nothing. The GST terms show in the price itself."""
+    flags = {f.strip() for f in (record.get("flags") or "").split(",")}
+    words = ASSUMED_WORDS.get(lang, ASSUMED_WORDS["en"])
+    out = [w for f, w in words.items() if f in flags]
+    screen = (record.get("extracted") or {}).get("screen_in")
+    if screen and flags & {"screen_assumed", "screen_from_model"}:
+        out.insert(0, SCREEN_WORDS[lang if lang in SCREEN_WORDS else "en"].format(size=f"{screen:g}"))
+    return ", ".join(out)
+
+
 def counter_prices(record: dict, gst_divisors: dict[str, float], factor: float, tolerance_pct: float,
                    walk_away_factor: float | None) -> tuple[float, float] | None:
     """(counter, walk-away) per piece in the trader's GST terms, from the cash target the ratio compares with: the
@@ -342,8 +363,10 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
         before = f"{shorthand(was[0])}/pc{words.get(was[1] or '', '')}"
         return SAME_RATE.get(lang, SAME_RATE["en"]).format(now=now, before=before)
     if len(lines) == 1:
-        return pick(COUNTERS.get(move, COUNTER_ONE), lang, seed).format(price=price(*lines[0]), confirmation=confirmation)
-    body = "\n".join(f"{label(line[0])}: {price(*line)}" for line in lines)
+        text = pick(COUNTERS.get(move, COUNTER_ONE), lang, seed).format(price=price(*lines[0]), confirmation=confirmation)
+        return f"{text} {ASSUMING[lang].format(what=what)}" if (what := assumed(lines[0][0], lang)) else text
+    body = "\n".join(f"{label(line[0])}: {price(*line)}" + (f" ({ASSUMING_SHORT[lang]} {what})" if (what := assumed(line[0], lang)) else "")
+                     for line in lines)
     return pick(COUNTER_MANY.get(move, COUNTER_MANY["first"]), lang, seed).format(confirmation=confirmation) + "\n" + body
 
 

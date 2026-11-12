@@ -119,6 +119,7 @@ class Jobs:
         self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
         self.pushes = Pushes(s, store, ch, self.talk)
         self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
+        self.talk.assume = self._assume  # details unanswered after the asks, assumed and priced (DEC-117)
         self.alerts = Alerts(s, store, ch)
         self.now = datetime.now(IST)
         self.window = s.extraction.previous_messages_context
@@ -381,6 +382,12 @@ class Jobs:
         out = rec.model_dump()
         push = self.pushes.push_for(m)
         return self.pushes.matched(push, [out], self.pipe.demand)[0] if push else out
+
+    def _assume(self, r: dict, fields: list[str]) -> dict | None:
+        """DEC-117: the offer priced on what is assumed for these details (Pipeline.assumed); None when it can't be."""
+        m = self.store.get_message(r["message_id"])
+        rec = self.pipe.assumed(m, r, fields) if m else None
+        return rec.model_dump() if rec else None
 
     def _prepare(self, m: Message) -> tuple[Message, bool]:
         """A trader message ready to read: marked when NJT staff forwarded it from a group (spec §11), its file

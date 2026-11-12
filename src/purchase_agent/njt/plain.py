@@ -39,6 +39,8 @@ FLAGS = {
     "ram_assumed": "RAM not stated, base config assumed", "storage_assumed": "storage not stated, base config assumed",
     "touch_assumed": "touch not stated, assumed", "working_assumed": "working assumed", "gpu_assumed": "no graphics card assumed",
     "screen_not_stated": "screen size not stated", "device_type_assumed": "assumed to be a laptop",
+    "ram_assumed_none": "RAM not given when asked twice: priced with none", "storage_assumed_none": "storage not given when asked twice: priced with none",
+    "screen_assumed": "screen size not given when asked twice: 14\" assumed", "screen_from_model": "screen size from the model's specs",
     "identical_rows_merged": "repeated rows counted together", "media_download_failed": "file not downloaded yet",
     "media_upload_pending": "file not copied to Drive yet", "requirement_models_not_checked": "model not checked",
     "b2b_model_differs": "model differs from the B2B order", "llm_low_confidence": "read with low confidence",

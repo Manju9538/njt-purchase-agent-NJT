@@ -1482,15 +1482,86 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
 def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_path):
     """DEC-062 (26 Oct): "display working fine", sent to "All pieces working?", didn't answer it, so the offer went
     to a person, but the trader heard nothing and sent the offer again. Now they hear it was noted, quoting their
-    reply. Since DEC-078 a question goes to a person when it was passed over twice: this one went twice."""
+    reply. Since DEC-078 a question goes to a person when it was passed over twice: this one went twice. Since
+    DEC-117 only a detail with no safe default does (the grade here): working, touch and the like are assumed."""
     c = Chat(tmp_path)
-    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="working")])
-    c.talk._save(c.offer(), waiting="ask", field="working", asked=["working"], ask_times={"working": 2},
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition", condition=None)])
+    c.talk._save(c.offer(), waiting="ask", field="condition", asked=["condition"], ask_times={"condition": 2},
                  since=(c.start + timedelta(minutes=1)).isoformat())
     c.says("reply", 3, "display working fine")  # read as no offer: the question isn't answered
     out = c.step(5)
     assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "unclear_after_ask"
     assert [(r["action"], r["reply_to"]) for r in out if r["action"].endswith("_hold")] == [("offer_hold", "reply")], out
+
+
+def test_after_two_asks_the_agent_assumes_and_names_its_price_first(tmp_path):
+    """DEC-117 (finish the flow, DEC-085; NJT's 11 Nov test: both offers went to a person after the rate was asked
+    twice, while the trader asked for ours): the details still missing after two asks that have a safe default are
+    assumed and priced (the pipeline, through the conversation's assume hook), and with no price of theirs the agent
+    names its own first, on the ladder's first step (DEC-083), naming what it assumed. Assumed: a buyer approves it."""
+    c = Chat(tmp_path)
+    seen = []
+
+    def assume(record: dict, fields: list[str]) -> dict:
+        seen.extend(fields)
+        return {**record, "status": "incomplete", "outcome": "incomplete", "missing": "price", "target_inr": 16000.0,
+                "extracted": {**record["extracted"], "touch": False, "gpu_gb": 0, "ram_gb": 0},
+                "flags": "touch_assumed, gpu_assumed, ram_assumed_none"}
+
+    c.talk.assume = assume
+    keys = ["price", "ram_gb", "touch", "gpu_gb"]
+    c.says("offer", 0, "Dell 5490 i5 8th 20 pcs", [item(outcome="incomplete", missing="price, ram_gb, touch, gpu_gb",
+                                                        their_price_inr=None, ratio=None, target_inr=None)])
+    c.talk._save(c.offer(), waiting="ask", field=",".join(keys), asked=keys, ask_times={k: 2 for k in keys},
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("reply", 3, "rate you tell")  # answers none of them, the second time
+    out = c.step(5)
+    assert c.offer()["status"] == "open" and sorted(seen) == ["gpu_gb", "ram_gb", "touch"], (c.offer()["status"], seen)
+    counter = [r for r in out if r["action"] == "counter_at_target"]
+    assert len(counter) == 1 and counter[0]["mode"] == "approve", out
+    text = counter[0]["text"]
+    assert "15.2k" in text and all(w in text for w in ("non-touch", "no graphics card", "no RAM")), text
+    assert not problems(msg(text, walk_aways={LABEL: 16800.0}), ctx()), text
+
+
+@pytest.mark.parametrize("price_first", ["after_asks", "when_asked"])
+def test_a_trader_asking_for_our_rate_is_part_of_the_offer(tmp_path, price_first):
+    """DEC-117: "rate you tell" while the agent waited for the trader's rate went to a person (Trader Questions) with
+    "let me check with the team". It belongs to the offer: with negotiation.price_first after_asks the agent asks
+    for their rate once more, and names its own when that goes unanswered too; when_asked, it names its own at once."""
+    c = Chat(tmp_path)
+    c.talk.s = c.s.model_copy(update={"negotiation": {**c.s.negotiation, "price_first": price_first}})
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", missing="price", their_price_inr=None,
+                                                              ratio=None)])
+    c.talk._save(c.offer(), waiting="ask", field="price", asked=["price"], ask_times={"price": 1},
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("ask", 3, "rate you tell", asks=("our_price",))
+    out = c.step(5)
+    assert not c.store.asks(c.chat, ("needs_reply",)) and not [r for r in out if r["action"] == "escalation_hold"], out
+    actions = [r["action"] for r in out]
+    if price_first == "when_asked":
+        assert "counter_at_target" in actions and "15.2k" in out[-1]["text"], out
+    else:
+        assert "counter_at_target" not in actions and _asks_for("price", out[-1]["text"]), out
+
+
+def test_asked_for_our_rate_the_agent_still_asks_what_else_it_needs(tmp_path):
+    """DEC-117, price_first when_asked: an offer missing its price and touch, the trader asking for our rate: no
+    person and never their rate again; the agent asks what else the price needs (touch), then names its own."""
+    c = Chat(tmp_path)
+    c.talk.s = c.s.model_copy(update={"negotiation": {**c.s.negotiation, "price_first": "when_asked"}})
+    bare = dict(outcome="incomplete", their_price_inr=None, ratio=None)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(missing="price, touch", **bare)])
+    c.talk._save(c.offer(), waiting="ask", field="price,touch", asked=["price", "touch"], ask_times={"price": 1, "touch": 1},
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("ask", 3, "rate you tell", asks=("our_price",))
+    out = c.step(5)
+    assert c.offer()["status"] == "open" and _asks_for("touch", out[-1]["text"]), out
+    assert not _asks_for("price", out[-1]["text"]), out[-1]["text"]
+    c.sent(6)
+    c.says("touch", 8, "non touch", [item("details_answer", missing="price", **bare)])
+    out = c.step(10)
+    assert out[-1]["action"] == "counter_at_target" and "15.2k" in out[-1]["text"], out
 
 
 def test_a_new_price_with_a_question_is_one_negotiation(tmp_path):
