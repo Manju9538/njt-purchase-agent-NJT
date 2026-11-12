@@ -138,6 +138,7 @@ autonomy:                             # off | suggest | approve | auto
   escalation_hold: auto               # DEC-046: a question only a person can answer gets a holding reply ("Sure sir, will check and get back to you"); by kind, DEC-058 (conversation.hold_same_kind_minutes)
   offer_hold: auto                    # DEC-056: an offer or photo that goes to a person: "Noted sir, will check and get back to you"
   lot_facts: auto                     # DEC-091: with the list's holding reply, the lot's facts its caption didn't give (cash or GST bill, where the material is, full lot or part), once
+  lot_quote: approve                  # DEC-116: NJT's price for a lot (the buyer's our_offer on the Lots tab, else NJT's As Is quote when every unit is priced), sent only once a buyer ticks approve; auto is read as approve
   list_hold: auto                     # DEC-056, DEC-058: a stock list: "Got the list, thanks sir. Will check and get back to you" (the one list reply that goes on its own)
   accepted_reply: auto                # DEC-056: the trader accepts our counter: "Thanks sir, will get back to you shortly" (commits nothing)
   declined_reply: auto                # DEC-056: the trader declines: "No problem sir, do share if anything else comes up"
@@ -351,4 +352,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.59.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.60.0"               # on every record, with the model, prompt version and config hash

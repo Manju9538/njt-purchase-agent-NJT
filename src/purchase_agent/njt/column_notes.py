@@ -95,7 +95,9 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "file_link": "The trader's original file.",
         "status": "How much of the lot is priced, and anything to check.",
         "decision": "Your decision on the lot.",
-        "our_offer": "The price NJT offers for the lot (you tell the trader; the agent never does).",
+        "our_offer": "NJT's offer for the full lot, in lakhs (10.5), in the trader's terms (gst_terms; GST included "
+                     "when empty), or add cash or GST (10.5 cash). The agent drafts it to the trader in Approve "
+                     "Replies; it goes when you tick approve. A new amount replaces a draft not yet sent.",
         "notes": "Your notes.",
     },
     "Approve Replies": {

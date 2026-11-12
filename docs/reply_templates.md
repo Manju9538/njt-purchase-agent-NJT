@@ -86,7 +86,14 @@ Three counters on a ladder (DEC-083): the first 5% below NJT's target, the secon
 | again, the trader now quoting other GST terms (DEC-063) | Our rate stays at 13.3k/pc incl. GST (same as 12.2k/pc + GST), subject to confirmation. | Humara rate 13.3k/pc GST ke saath (12.2k/pc + GST ke barabar) hi hai, subject to confirmation. |
 | several items | Our rates, subject to confirmation:<br>Dell Latitude 5490 i5 8th 8/256 14": 11.5k/pc + GST<br>HP EliteBook 840 G6 i5 8th 8/256 14": 12.7k/pc + GST. Later steps: "We can go up to these rates", "Our best rates", "Our rates stay", or "Our rates now" when the items moved differently | Humare rates, subject to confirmation:<br>… |
 
-"Subject to confirmation" stays in English in both: Hard rule 3 requires it, and traders use the phrase. Never for a lot (DEC-026, DEC-061): stock lists (a file, or more than 15 items pasted as text) and one price for the whole batch get questions only; a lot seller's normal offers are countered, each approved by a buyer.
+"Subject to confirmation" stays in English in both: Hard rule 3 requires it, and traders use the phrase. No counter for a lot (DEC-026, DEC-061): stock lists (a file, or more than 15 items pasted as text) and one price for the whole batch get questions, then the lot's own offer below once a buyer approves it; a lot seller's normal offers are countered, each approved by a buyer.
+
+**A lot's offer (DEC-116, `lot_quote`: approve; never on its own).** Drafted in Approve Replies at the buyer's `our_offer` on the Lots tab, or at NJT's As Is quote when every unit is priced and the trader doesn't already ask that or less; in the trader's terms (cash: the quote ÷ 1.09), rounded down to a thousand; quoting their list. Nothing above the drafted amount may go, edited or not.
+
+| | English | Hinglish |
+|---|---|---|
+| a lot | For your list of 120 pcs, our offer for the full lot is 12.43 lakh, as is, GST included, subject to confirmation. | Aapki 120 pcs ki list ke liye full lot ka humara offer 12.43 lakh hai, as is, GST included, subject to confirmation. |
+| a trader on cash | … is 11.4 lakh, as is, cash, subject to confirmation. | … 11.4 lakh hai, as is, cash, subject to confirmation. |
 
 ## Stock lists (B4; autonomy: `document_items`, so suggest)
 

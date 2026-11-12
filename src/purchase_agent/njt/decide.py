@@ -134,8 +134,9 @@ NOTES = {
     LOTS: "Every lot a trader offered (a stock list file, a message listing more than 15 items, or one price for "
           "the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST "
           "included), its cash equivalent and the Grade A quote, in lakhs. The quotation file has a line per config "
-          "and a row per unit; switch a line to Grade A there. The trader gets no price from the agent: fill in "
-          "your decision and offer, then reply yourself.",
+          "and a row per unit; switch a line to Grade A there. The agent offers the trader a price only once you "
+          "approve it in Approve Replies: NJT's As Is quote when every unit is priced, or the offer you enter in "
+          "our_offer.",
     "Approve Replies": "Messages the agent wrote that need a buyer's OK before they go: tick approve (edit the text first "
                        "if you like). A suggestion is for you to send yourself from the WhatsApp Business app.",
     "Trader Questions": "Questions from traders that only a person can answer. The agent has told the trader you'll get "
@@ -256,6 +257,13 @@ def _lot_row(r: dict) -> dict:
         status += f"; {lot['lines_guessed']} lines ({lot['units_guessed']} units) with the processor guessed from the model: check"
     if not file:
         status += "; the quotation file couldn't be written"
+    quote = lot.get("quote")  # DEC-116: NJT's price for the lot, to the trader once a buyer approves it
+    if quote and quote.get("sent_at"):
+        status += f"; our offer sent to the trader {quote['sent_at'][:16].replace('T', ' ')}: {quote['words']}"
+    elif quote:
+        status += f"; our offer for the trader ({quote['words']}) is in Approve Replies: tick approve to send it"
+    else:
+        status += "; to quote the trader, enter our_offer: the agent drafts the message for your approval"
     # DEC-109: the Offers Log's price columns hold a price per unit and every offer's target is in cash (the quote /
     # pricing.cash_gst_factor): for a lot, the averages over its priced units, in cash; the totals (GST in) in words
     priced_units = lot["units"] - lot["units_not_priced"]

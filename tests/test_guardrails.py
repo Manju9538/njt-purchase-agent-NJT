@@ -29,6 +29,7 @@ LABEL, LABEL2 = replies.label(RECORD), replies.label(OTHER)
 CONFIRM = get_settings().guardrails["subject_to_confirmation_text"]
 COUNTER = replies.counter([(RECORD, 16000)], CONFIRM)  # "Our rate for this is 16k/pc cash, subject to confirmation."
 COUNTER_HI = replies.counter([(RECORD, 16000)], CONFIRM, "hi")  # "Is pe humara rate 16k/pc cash hai, subject to confirmation."
+LOT_QUOTE = replies.lot_quote(120, 1_243_567, "gst", CONFIRM)  # DEC-116: "... 12.43 lakh ..., subject to confirmation."
 
 
 def ctx(**over) -> Context:
@@ -64,6 +65,11 @@ CASES = [
     ("price without 'subject to confirmation'", msg(f"For the {LABEL}, our price is 16k per piece."), ctx(), False),
     ("price in a question", msg(f"{LABEL}: can you do 16k?", "ask_missing"), ctx(), False),
     ("price for a lot (DEC-026)", msg(lot=True), ctx(), False),
+    ("a lot quote a buyer approved, at the lot's amount (DEC-116)",
+     msg(LOT_QUOTE, "lot_quote", walk=None, walk_aways={"lot": 1_243_567}, lot=True), ctx(), True),
+    ("a lot quote above the lot's amount", msg(LOT_QUOTE.replace("12.43", "12.9"), "lot_quote", walk=None,
+                                                walk_aways={"lot": 1_243_567}, lot=True), ctx(), False),
+    ("a lot quote with no amount to check it against", msg(LOT_QUOTE, "lot_quote", walk=None, lot=True), ctx(), False),
     ("commits NJT: confirmed", msg(f"Confirmed, send the {LABEL}"), ctx(), False),
     ("commits NJT: PO", msg("We will send the PO today", "acknowledge", walk=None), ctx(), False),
     ("commits NJT: po, in lower case", msg("send po kal", "acknowledge", walk=None), ctx(), False),
@@ -546,6 +552,78 @@ def test_the_same_list_sent_again_is_the_same_lot(tmp_path, again, same):
     if same:
         assert {r.get("lot_id") for r in c.store.records_for("again")} == {"first-att"}
         assert "sent again" in next(r for r in c.store.records_for("first") if r.get("lot"))["lot"]["latest"]
+
+
+def test_a_lot_is_quoted_to_the_trader_once_a_buyer_approves(tmp_path, monkeypatch):
+    """DEC-116: a lot's price went to no trader (DEC-026, DEC-091), so a list seller heard only "will get back to
+    you". NJT's price for a lot is drafted for a buyer in Approve Replies, never sent on its own: the buyer's offer
+    on the Lots row (our_offer, in lakhs, in the trader's terms) when there is one, else NJT's As Is quote in the
+    trader's terms when every unit is priced. It goes when a buyer ticks approve, quoting the list, and nothing above
+    that amount may go, edited or not. A list with units not priced waits for the buyer's offer; a new offer replaces
+    a draft not yet sent."""
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.decide import _lot_row
+
+    class Channel:
+        def send_text(self, phone, text, client_id=None, reply_to=None):
+            return f"wamid.{client_id}"
+
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+
+    def with_lot(c: Chat, **facts) -> None:
+        m = Message(message_id="lot", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                    sender_role="trader", direction="inbound", sent_at=c.start, text="", msg_type="document",
+                    attachment_kind="spreadsheet")
+        c.store.add_message(m)
+        lot = {**RECORD, "record_id": "lot-att", "message_id": "lot", "item_index": None, "attachment_kind": "spreadsheet",
+               "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
+               "lot": {"units": 120, "lines": 9, "lines_not_priced": 0, "units_not_priced": 0, "lot_ref": "stock_list.xlsx",
+                       "list_price": "", "quote_as_is": 1_243_567, "cash_as_is": 1_140_887, "quote_grade_a": 1_500_000,
+                       **facts}}
+        c.store.save_records(c.talk.take(m, [lot, item(record_id="lot-d1", message_id="lot", lot_id="lot-att")]))
+
+    def quotes(c: Chat, minute: float) -> list[dict]:
+        return [r for r in c.step(minute) if r["action"] == "lot_quote"]
+
+    def lot(c: Chat) -> dict:
+        return next(r for r in c.store.records_for("lot") if r.get("lot"))
+
+    c = Chat(tmp_path)
+    c.talk.ch, c.talk.sending_enabled = Channel(), True
+    with_lot(c, gst_terms="cash")
+    q = quotes(c, 2)
+    assert len(q) == 1 and q[0]["mode"] == "approve" and q[0]["reply_to"] == "lot", q
+    assert "11.4 lakh" in q[0]["text"] and "cash" in q[0]["text"] and CONFIRM in q[0]["text"], q[0]["text"]
+    assert "Approve Replies" in _lot_row(lot(c))["status"]
+    now = c.start + timedelta(minutes=3)
+    c.talk.drafts([], now)
+    assert quotes(c, 3)[0]["status"] == "waiting"  # never on its own
+    c.talk.drafts([{"reply_id": q[0]["reply_id"], "approve": "TRUE",
+                    "edited_text": q[0]["text"].replace("11.4 lakh", "12 lakh")}], now)
+    assert quotes(c, 3)[0]["status"] == "blocked"  # a buyer's edit above the amount doesn't go
+    c.talk.drafts([{"reply_id": q[0]["reply_id"], "approve": "TRUE"}], now)
+    assert quotes(c, 4)[0]["status"] == "sent" and len(quotes(c, 5)) == 1  # once
+    assert "sent to the trader" in _lot_row(lot(c))["status"]
+
+    cheaper = Chat(tmp_path / "cheaper")
+    with_lot(cheaper, gst_terms="cash", their_lot_price=1_000_000)  # 10 lakh cash: within NJT's quote, a buyer decides
+    assert not quotes(cheaper, 2)
+
+    part = Chat(tmp_path / "part")
+    with_lot(part, units_not_priced=14, lines_not_priced=2)
+    assert not quotes(part, 2)  # NJT's quote leaves 14 units out: no price for the full lot
+    part.talk.lot_offers = {"lot-att": "10.5"}
+    first = quotes(part, 3)
+    assert len(first) == 1 and "10.5 lakh" in first[0]["text"] and "GST included" in first[0]["text"], first
+    part.talk.lot_offers = {"lot-att": "10.8 lakh"}
+    part.step(4)
+    now_ = {r["reply_id"]: (r["status"], r["text"]) for r in part.store.outgoing(("waiting", "cancelled"), part.chat)
+            if r["action"] == "lot_quote"}
+    assert len(now_) == 2 and now_.pop(first[0]["reply_id"])[0] == "cancelled", now_
+    assert "10.8 lakh" in [*now_.values()][0][1], now_
 
 
 def test_specs_that_dont_match_the_model_are_rechecked_once(tmp_path):

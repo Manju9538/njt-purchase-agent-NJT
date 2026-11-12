@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -281,6 +282,7 @@ class Conversation:
     def __init__(self, s: Settings, store: Store, channel: Channel) -> None:
         self.s, self.store, self.ch = s, store, channel
         self.traders: dict[str, dict] = {}  # the Traders tab by phone digits (the job sets it each run)
+        self.lot_offers: dict[str, str] = {}  # the Lots tab's our_offer by lot id, as buyers wrote it (DEC-116; the job sets it)
         self.sending_enabled = False  # the Control tab's sending_enabled; False without a sheet (fail safe)
         self.sheet_read = False  # the job read the Control and Traders tabs this run
         self.busy: set[str] = set()  # chats whose newer message came in during this run, not read yet (DEC-072)
@@ -755,6 +757,74 @@ class Conversation:
             self._save(o, CLOSED, waiting=None, reply_id=None, pending=None)
             self._count("list rows from before lots closed")
 
+    def _lot_quotes(self, now: datetime) -> None:
+        """DEC-116: NJT's price for each open lot, drafted for a buyer in Approve Replies and sent only once one ticks
+        approve (autonomy.lot_quote; never on its own). The price is the buyer's offer on the Lots row when there is
+        one, else NJT's As Is quote when it covers every unit and the trader's ask isn't already within it. One draft
+        per price: a new price replaces a draft not yet sent; a price that went is not drafted again."""
+        how = mode(self.s, "lot_quote")
+        if how == "off":
+            return
+        how = "approve" if how == "auto" else how
+        days = (getattr(self.s, "lots", None) or {}).get("open_days", 14)
+        window = timedelta(hours=self.s.conversation["window_hours"])
+        for chat, rec in self.store.records_with("lot"):
+            lot = rec["lot"]
+            if now - datetime.fromisoformat(rec["sent_at"]) > timedelta(days=days):
+                continue
+            want, had = self._lot_price(rec["record_id"], lot), lot.get("quote")
+            if had and want and (had["amount"], had["terms"]) == want[:2]:
+                continue  # drafted already, sent or not
+            draft = self.store.outgoing_by_id(had["reply_id"]) if had and not had.get("sent_at") else None
+            unsent = draft if draft and draft["status"] in UNSENT else None
+            if not want:
+                if unsent:  # the buyer cleared their offer: the draft goes too
+                    self.store.update_outgoing(unsent["reply_id"], status="cancelled", detail="the offer for the lot was cleared")
+                    self.store.save_records([{**rec, "lot": {**lot, "quote": None}}])
+                continue
+            until, last = self.store.takeover_until(chat), self.store.last_inbound_at(chat)
+            if (until and datetime.fromisoformat(until) > now) or not last or now - datetime.fromisoformat(last) > window:
+                continue  # a person has the chat, or only a template could reach the trader now
+            if guardrails.recipient_problems(f"+{chat}", self._context(chat, now)):
+                continue
+            if unsent:
+                self.store.update_outgoing(unsent["reply_id"], status="cancelled", detail="replaced: a new offer for the lot")
+            amount, terms, by = want
+            text = replies.lot_quote(lot["units"], amount, terms, self.s.guardrails["subject_to_confirmation_text"],
+                                     self.lang(chat, now))
+            source = "your our_offer on the Lots tab" if by == "buyer" else "NJT's As Is quote"
+            row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": f"+{chat}",
+                   "offer_ids": [rec["record_id"]], "action": "lot_quote", "mode": how, "text": text,
+                   "status": "waiting" if how == "approve" else "suggested", "created_at": now.isoformat(),
+                   "detail": f"NJT's price for the lot ({source}): tick approve to send it", "label_numbers": [],
+                   "reply_to": rec["message_id"]}
+            self.store.add_outgoing(row)
+            telemetry.emit("reply", chat=telemetry.chat_key(chat), reply_id=row["reply_id"], action="lot_quote", mode=how,
+                           status=row["status"], offers=0, detail=row["detail"], text=text)
+            words = f"{math.floor(amount / 1000) / 100:g} lakh {replies.LOT_TERMS[terms]}"
+            self.store.save_records([{**rec, "lot": {**lot, "quote": {
+                "reply_id": row["reply_id"], "amount": amount, "terms": terms, "by": by, "cap": amount, "words": words,
+                "drafted_at": now.isoformat()}}}])
+            self._count(f"lot_quote ({how})")
+
+    def _lot_price(self, lot_id: str, lot: dict) -> tuple[float, str, str] | None:
+        """DEC-116: (rupees, terms, by) to offer for a lot: the buyer's our_offer (in their terms, else the trader's,
+        else GST included), else NJT's As Is quote in the trader's terms (cash: the quote / pricing.cash_gst_factor,
+        DEC-054) when it covers every unit and the trader's ask isn't at or below it; None otherwise."""
+        trader_terms = "cash" if lot.get("gst_terms") == "cash" else "gst"
+        if mine := lots.buyer_offer(self.lot_offers.get(lot_id, "")):
+            return mine[0], mine[1] or trader_terms, "buyer"
+        if (not lot.get("quote_as_is") or lot.get("units_not_priced") or lot.get("units_not_read")
+                or lot.get("units_match_file") is False):
+            return None
+        factor = self.s.pricing.cash_gst_factor
+        theirs = lot.get("their_lot_price") or lots.lot_amount(lot.get("list_price") or "")
+        if theirs and theirs * (factor if trader_terms == "cash" else 1) <= lot["quote_as_is"]:
+            return None  # they already ask NJT's price or less: a buyer decides
+        if trader_terms == "cash":
+            return lot.get("cash_as_is") or lot["quote_as_is"] / factor, "cash", "njt"
+        return lot["quote_as_is"], "gst", "njt"
+
     def _release(self, row: dict) -> list[dict]:
         """The offers a reply held, freed: nothing of it reached the trader."""
         held = [o for o in self.store.offers(row["chat_id"], ACTIVE) if o["state"]["reply_id"] == row["reply_id"]
@@ -770,6 +840,7 @@ class Conversation:
         send the next message."""
         self._replies_in_flight(now)
         self._close_rows_without_a_lot()
+        self._lot_quotes(now)
         open_asks = {a["chat_id"] for a in self.store.asks(None, ("open",))}
         holds = self.store.holds_due()
         for chat in sorted(set(self.store.chats_with_offers(ACTIVE)) | open_asks | set(holds)):
@@ -1472,8 +1543,13 @@ class Conversation:
         context = self._context(row["chat_id"], now)
         context.label_numbers = guardrails.label_numbers([replies.label(o["record"]) for o in offers]) | set(
             json.loads(row.get("label_numbers") or "[]") if isinstance(row.get("label_numbers"), str) else row.get("label_numbers") or [])
+        lot_quote = row["action"] == "lot_quote"
+        if lot_quote:  # DEC-116: never above the price a buyer saw in the draft (a replaced draft has none)
+            quote = ((self.store.record(row["offer_ids"][0]) or {}).get("lot") or {}).get("quote") if row["offer_ids"] else None
+            if quote and quote["reply_id"] == row["reply_id"]:
+                walk["lot"] = quote["cap"]
         problems = guardrails.problems(guardrails.Outgoing(row["phone"], text, row["action"], walk,
-                                                           lot=any(self._lot(o) for o in offers)), context)
+                                                           lot=lot_quote or any(self._lot(o) for o in offers)), context)
         if problems:
             self.store.update_outgoing(row["reply_id"], status="blocked", detail=_keep(row, "blocked: " + "; ".join(problems))[:500])
             self._count("blocked by the guardrails")
@@ -1509,6 +1585,9 @@ class Conversation:
         self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"],
                                        chat_name=row["phone"], sender="NJT agent", sender_role="agent",
                                        direction="outbound", sent_at=now, text=text, msg_type="text"))
+        if row["action"] == "lot_quote" and (rec := self.store.record(row["offer_ids"][0])):  # DEC-116: on the Lots row
+            if (quote := (rec.get("lot") or {}).get("quote")) and quote["reply_id"] == row["reply_id"]:
+                self.store.save_records([{**rec, "lot": {**rec["lot"], "quote": {**quote, "sent_at": now.isoformat()}}}])
         for o in self.store.offers(row["chat_id"], ACTIVE):
             if o["state"]["reply_id"] != row["reply_id"]:
                 continue

@@ -359,6 +359,20 @@ def lot_amount(text: str) -> float | None:
     return float(found.group(1)) * scale
 
 
+def buyer_offer(text: str) -> tuple[float, str | None] | None:
+    """DEC-116: a buyer's offer for a lot as written on its Lots row: (rupees, terms). "10.5" or "10.5 lakh" is
+    lakhs, "10,50,000" or "1050000" rupees, "1.1 cr" crores; "cash" or "GST" with it gives the terms ("cash", "gst"),
+    else None (the trader's). None when it holds no amount a lot could have."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    terms = "cash" if _CASH.search(clean) else "gst" if _GST.search(clean) else None
+    if (amount := lot_amount(clean)) is not None:
+        return amount, terms
+    if not (found := re.search(r"\d[\d,]*(?:\.\d+)?", clean)):
+        return None
+    n = float(found.group().replace(",", ""))
+    return (n * LAKH, terms) if 0 < n < 1000 else (n, terms) if n >= LAKH else None
+
+
 def about_lot(text: str) -> bool:
     """Words that tie a message to a lot when it names no device: a price in lakhs or crores, "lot", or one of the
     lot's facts (GST terms, where it is, full lot or part)."""

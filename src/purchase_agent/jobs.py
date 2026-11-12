@@ -52,7 +52,7 @@ from purchase_agent.njt import plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt.column_notes import COLUMN_NOTES
-from purchase_agent.njt.decide import (AUTONOMY, CONTROL, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, LOTS, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
                                        TRADER_DROPDOWNS, TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply, interpret, read_profile
 from purchase_agent.njt.demand import Demand
@@ -611,7 +611,7 @@ def quotation_folder(s: Settings) -> DriveFolder | None:
 
 
 def read_sheet(sheet: GoogleSheet, talk: Conversation) -> list[dict]:
-    """The buyers' side: the kill switch, the Traders tab and the Approve Replies approvals."""
+    """The buyers' side: the kill switch, the Traders tab, the Approve Replies approvals and the Lots tab's offers."""
     talk.sending_enabled = talk.sheet_read = False  # on only once every read below has worked
     return apply_sheet(fetch_sheet(sheet), talk)
 
@@ -620,12 +620,14 @@ def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     """The tabs a pass needs from the buyers. Nothing else is touched, so run_once reads them while the messages
     are read (DEC-070)."""
     sheet.ensure("Traders", TRADERS)
-    return sheet.rows_of(["Traders", CONTROL.name, PENDING_REPLIES.name])  # one read (Sheets' quota)
+    return sheet.rows_of(["Traders", CONTROL.name, PENDING_REPLIES.name, LOTS])  # one read (Sheets' quota)
 
 
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
+    talk.lot_offers = {r["lot_id"]: str(r["our_offer"]) for r in tabs.get(LOTS) or []  # DEC-116
+                       if r.get("lot_id") and str(r.get("our_offer") or "").strip()}
     control, approvals = tabs[CONTROL.name], tabs[PENDING_REPLIES.name]
     talk.sending_enabled = bool(control) and str(control[0].get("sending_enabled", "")).upper() == "TRUE"
     talk.sheet_read = True

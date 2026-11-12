@@ -408,6 +408,16 @@ class Store:
         return [json.loads(r["body"]) for r in
                 self.db.execute("SELECT body FROM records WHERE message_id = ?", (message_id,))]
 
+    def record(self, record_id: str) -> dict | None:
+        row = self.db.execute("SELECT body FROM records WHERE record_id = ?", (record_id,)).fetchone()
+        return json.loads(row["body"]) if row else None
+
+    def records_with(self, field: str) -> list[tuple[str, dict]]:
+        """(chat, record) for every record whose `field` is set, with its message's chat."""
+        rows = self.db.execute("SELECT m.chat_id, r.body FROM records r JOIN messages m ON m.message_id = r.message_id "
+                               "WHERE json_extract(r.body, ?) IS NOT NULL", (f"$.{field}",))
+        return [(row["chat_id"], json.loads(row["body"])) for row in rows]
+
     def save_records(self, records: list[dict]) -> None:
         """Insert or replace; a changed record is written to the sheet again."""
         now = _now()

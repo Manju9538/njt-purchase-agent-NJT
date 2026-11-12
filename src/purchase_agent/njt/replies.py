@@ -108,6 +108,10 @@ ESCALATION_HOLD = {"en": ["Sure sir, will check and get back to you.", "Let me c
                    "hi": ["Ji, check karke batate hain.", "Ji, team se check karke batate hain."]}
 OFFER_HOLD = {"en": ["Noted sir, will check and get back to you."], "hi": ["Note kar liya ji, check karke batate hain."]}
 LIST_HOLD = {"en": ["Got the list, thanks sir. Will check and get back to you."], "hi": ["List mil gayi ji, check karke batate hain."]}
+# DEC-116: NJT's price for a whole lot, sent only once a buyer ticks approve; the amount in lakhs, in the trader's terms
+LOT_QUOTE = {"en": "For your list of {units} pcs, our offer for the full lot is {amount} lakh, as is, {terms}, {confirmation}.",
+             "hi": "Aapki {units} pcs ki list ke liye full lot ka humara offer {amount} lakh hai, as is, {terms}, {confirmation}."}
+LOT_TERMS = {"cash": "cash", "gst": "GST included"}
 DAY_GREETING = {"morning": "Good morning", "afternoon": "Good afternoon", "evening": "Good evening",
                 "other": "Hello"}  # DEC-067: how the agent's first message of the day, or after a long pause, opens
 ADDRESS = {"en": "sir", "hi": "ji"}
@@ -292,6 +296,15 @@ def which_offer(offers: list[dict], lang: str = "en", seed: int = 0) -> str:
         return pick(WHICH_OFFER, lang, seed).format(item=label(offers[0]))
     names, (comma, last) = [label(o) for o in offers], WHICH_JOIN.get(lang, WHICH_JOIN["en"])
     return pick(WHICH_OF, lang, seed).format(items=comma.join(names[:-1]) + last + names[-1])
+
+
+def lot_quote(units: int, amount: float, terms: str, confirmation: str, lang: str = "en") -> str:
+    """DEC-116: NJT's price for a whole lot (rupees, rounded down to a thousand, so never above the amount a buyer
+    saw), in lakhs: "For your list of 120 pcs, our offer for the full lot is 12.43 lakh, as is, GST included, ...".
+    terms: "cash" or "gst" (GST included)."""
+    lakh = math.floor(amount / 1000) / 100
+    return LOT_QUOTE[lang if lang in LOT_QUOTE else "en"].format(units=units, amount=f"{lakh:g}", terms=LOT_TERMS[terms],
+                                                                confirmation=confirmation)
 
 
 def shorthand(price: float) -> str:

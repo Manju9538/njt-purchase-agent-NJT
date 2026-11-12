@@ -11,9 +11,9 @@ A message may go only if:
 - no person is handling the chat (takeover), and free text stays inside the 24-hour window; a template
   (a push or follow-up) goes only to a trader whose opted_in is ticked (Hard rule 1);
 - it contains no banned phrase, in any case (no commitment: never "confirmed", "PO", "payment", "dispatch"...);
-- any price in it comes from a price template, carries "subject to confirmation", is never for a lot
-  (DEC-026), and is at most the walk-away of the item on its line (on a line naming several items or none:
-  the lowest walk-away of the message's items).
+- any price in it comes from a price template, carries "subject to confirmation", is for a lot only in the lot
+  quote a buyer approved (DEC-026, DEC-116), and is at most the walk-away of the item on its line (on a line naming
+  several items or none: the lowest walk-away of the message's items; a lot quote: the amount a buyer saw).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 
 from purchase_agent.njt import plain
 
-PRICE_ACTIONS = {"counter_at_target", "winning_reply", "accepted_reply"}  # the templates that may carry a price (DEC-078: the recap)
+PRICE_ACTIONS = {"counter_at_target", "winning_reply", "accepted_reply", "lot_quote"}  # the templates that may carry a price (DEC-078: the recap; DEC-116: a lot's)
 _SHORTHAND = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|lakhs?|lacs?)\b")
 _RUPEES = re.compile(r"(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)")
 _GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d,])")
@@ -50,7 +50,7 @@ class Outgoing:
     text: str
     action: str
     walk_aways: dict[str, float] = field(default_factory=dict)  # item label → walk-away per piece, trader's terms
-    lot: bool = False  # DEC-026: a lot never gets a price
+    lot: bool = False  # DEC-026: a lot gets a price only in the lot quote a buyer approved (DEC-116)
     template: bool = False  # a WhatsApp template (outside the 24-hour window)
 
 
@@ -207,8 +207,8 @@ def _price_problems(o: Outgoing, c: Context) -> list[str]:
     if not prices(o.text, c.label_numbers):
         return []
     out = []
-    if o.lot:
-        out.append("a price for a lot: the agent never sends one")
+    if o.lot and o.action != "lot_quote":
+        out.append("a price for a lot outside the lot quote a buyer approves")
     if o.action not in PRICE_ACTIONS:
         out.append(f"a price in a message of kind \"{plain.action(o.action).lower()}\": only a counter may carry one")
     if c.confirmation.lower() not in o.text.lower():
