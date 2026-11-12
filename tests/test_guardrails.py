@@ -524,6 +524,31 @@ def test_a_price_for_the_lot_just_sent_goes_on_its_row(tmp_path):
     assert {r.get("lot_id") for r in c.store.records_for("ask")} == {"lot-att"}
 
 
+@pytest.mark.parametrize("again, same", [(b"the same list", True), (b"an updated list", False)])
+def test_the_same_list_sent_again_is_the_same_lot(tmp_path, again, same):
+    """DEC-112 (Vishesh, 11 Nov: "400ListBlr (5).xlsx" sent at 20:44, again at 21:08): the second made a second lot.
+    The same file (the same bytes), sent again while its lot is open, is that lot: noted on its row, no lot of its
+    own. A changed file is a new list, a new lot."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    for mid, minute, content in (("first", 0, b"the same list"), ("again", 24, again)):
+        (tmp_path / f"{mid}.xlsx").write_bytes(content)
+        m = Message(message_id=mid, source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                    sender_role="trader", direction="inbound", sent_at=c.start + timedelta(minutes=minute), text="",
+                    msg_type="document", attachment_kind="spreadsheet", media_ref=str(tmp_path / f"{mid}.xlsx"))
+        c.store.add_message(m)
+        lot = {**RECORD, "record_id": f"{mid}-att", "message_id": mid, "item_index": None, "attachment_kind": "spreadsheet",
+               "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
+               "lot": {"units": 352, "lines": 11, "lot_ref": "400ListBlr (5).xlsx", "list_price": ""}}
+        c.store.save_records(c.talk.take(m, [lot, item(record_id=f"{mid}-d1", message_id=mid, lot_id=f"{mid}-att")]))
+    lots_now = [r for mid in ("first", "again") for r in c.store.records_for(mid) if r.get("lot")]
+    assert len(lots_now) == (1 if same else 2), lots_now
+    if same:
+        assert {r.get("lot_id") for r in c.store.records_for("again")} == {"first-att"}
+        assert "sent again" in next(r for r in c.store.records_for("first") if r.get("lot"))["lot"]["latest"]
+
+
 def test_specs_that_dont_match_the_model_are_rechecked_once(tmp_path):
     """DEC-095: an offer whose specs don't match its model (the web check) is not countered: the trader is asked
     first, once, quoting what the check found, and the message passes the guardrails (a model number and a

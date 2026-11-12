@@ -47,15 +47,17 @@ whose answer never came is left "unconfirmed" for a person, never resent blindly
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import get_args
 
 import httpx
 
-from purchase_agent.config import Settings, get_secrets
+from purchase_agent.config import ROOT, Settings, get_secrets
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core import telemetry
@@ -153,6 +155,14 @@ def _flags(record: dict) -> set[str]:
 def _listed(o: dict) -> bool:
     """An item read from a stock list: a PDF or spreadsheet (B4), or a list pasted as text (DEC-061)."""
     return o["record"].get("attachment_kind") in DOCUMENTS or TEXT_LIST in _flags(o["record"])
+
+
+def _digest(ref: str | None) -> str | None:
+    """A stored file's SHA-256, or None when there is no file on this machine (DEC-112)."""
+    if not ref or ref.startswith("http"):
+        return None
+    path = Path(ref) if Path(ref).is_absolute() else ROOT / ref
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
 def _with_flag(flags: str | None, flag: str) -> str:
@@ -1169,8 +1179,8 @@ class Conversation:
         recent. A new list is a lot of its own; a device named is an offer as ever. A price for a whole batch that
         names no device ("I can give for Rs 13.5Lkhs incl"), read as a lot written as text (DEC-094), is about the
         chat's lot (DEC-108)."""
-        if m.attachment_kind in DOCUMENTS:  # a new list: a lot of its own
-            return False
+        if m.attachment_kind in DOCUMENTS:  # a new list: a lot of its own; the same file again: that lot (DEC-112)
+            return self._same_file(m, lot)
         if any(r.get("item_index") is not None and ((r.get("extracted") or {}).get("model_raw")
                                                     or (r.get("extracted") or {}).get("cpu_tier")) for r in records):
             return False
@@ -1184,10 +1194,18 @@ class Conversation:
         return bool(asked and m.sent_at - datetime.fromisoformat(asked) < window
                     and not self.store.offers(m.chat_id, LINKABLE))
 
+    def _same_file(self, m: Message, lot: dict) -> bool:
+        """DEC-112: this message's file has the same bytes as the file the lot was read from."""
+        first = self.store.get_message(lot["message_id"])
+        return bool(first and _digest(m.media_ref) and _digest(m.media_ref) == _digest(first.media_ref))
+
     def _lot_note(self, m: Message, records: list[dict], lot: dict) -> list[dict]:
         """DEC-091: the trader's message on the lot's row (latest, their price for the lot, GST terms, full lot or
         part); this message's records tied to the lot, so they make no offer and no sheet row of their own."""
-        self.store.save_records([{**lot, "lot": lots.noted(lot["lot"], m.text or "", m.sent_at.isoformat())}])
+        said = m.text or ""
+        if m.attachment_kind in DOCUMENTS:  # the same list sent again (DEC-112)
+            said = "the same list sent again" + (f": {said}" if said else "")
+        self.store.save_records([{**lot, "lot": lots.noted(lot["lot"], said, m.sent_at.isoformat())}])
         why = f"about the lot {lot['lot'].get('lot_ref') or lot['record_id']}"
         return [{**r, "lot_id": lot["record_id"], "lot": None, "outcome": "lot_note", "tab": OFFERS_LOG, "reason": why}
                 for r in records]  # no lot of its own (DEC-108): the chat's lot stays the latest
