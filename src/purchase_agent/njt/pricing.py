@@ -536,11 +536,11 @@ class PriceTemplate:
         result.sheet_hash = self.sheet_hash
         return result
 
-    def _brand(self, brand: str | None, kind: str | None) -> Pick:
+    def _brand(self, brand: str | None, kind: str | None, lot: bool = False) -> Pick:
         if kind == "mac":
             return Pick()  # Apple is priced only through the Mac rule
-        if not brand:
-            return Pick(missing="brand")
+        if not brand:  # the template has no brand term: a lot's row is priced without one, as NJT's skill does (DEC-110)
+            return Pick(flags=("brand_not_stated",)) if lot else Pick(missing="brand")
         if clean(brand) in {clean(b) for b in self.cfg.priced_brands}:
             return Pick(label=brand)
         return Pick(reason=f"brand {brand!r} is not priced by the template")
@@ -604,7 +604,7 @@ class PriceTemplate:
         working = Pick(missing="working") if q.working is None else Pick()
         gpu = Pick(missing="gpu_gb") if q.gpu_gb is None else Pick()  # 0 = stated: no dedicated GPU
         series = Pick(flags=("series_not_stated",)) if q.series is None else Pick(label=SERIES[q.series])
-        brand = self._brand(q.brand, kind)
+        brand = self._brand(q.brand, kind, q.lot_rules)
         picks = [brand, proc, ram, storage, screen, touch, working, gpu, series]
         flags += [f for p in picks for f in p.flags] + list(extras.flags)
         flags = list(dict.fromkeys(flags))

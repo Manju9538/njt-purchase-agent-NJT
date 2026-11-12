@@ -26,7 +26,7 @@ FLAGS = {
     "storage_250_as_256_ssd": "250 GB read as a 256 GB SSD", "series_not_stated": "series not stated",
     "references_previous": "continues an earlier message", "demand_partial": "fits NJT's needs in part",
     "details_carried_over": "details kept from earlier messages", "price_scaled_k": "price read as thousands",
-    "gst_terms_assumed_cash": "cash assumed, GST terms not stated", "brand_from_model": "brand from the model name", "device_from_model": "laptop, from the model name", "details_not_answered": "not answered when asked twice",
+    "gst_terms_assumed_cash": "cash assumed, GST terms not stated", "brand_from_model": "brand from the model name", "brand_not_stated": "brand not stated (priced without it)", "device_from_model": "laptop, from the model name", "details_not_answered": "not answered when asked twice",
     "matched_pushed_requirement": "fits a requirement we sent", "text_stock_list": "a list pasted as text",
     "caption_with_list": "offer in a list's caption", "pricing_rules_unconfirmed": "NJT's pricing rules not confirmed yet",
     "accepted_our_counter": "accepted our counter", "link_ambiguous": "can't tell which offer",

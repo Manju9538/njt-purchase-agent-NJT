@@ -26,7 +26,7 @@ from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
 from purchase_agent.njt import lot_workbook, lots, specs
-from purchase_agent.njt.vocabulary import canonical_brand
+from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
@@ -465,7 +465,8 @@ class Pipeline:
                 else:
                     it, flag = it.model_copy(update={"device_type": "laptop"}), "device_type_assumed"
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw:
-                found = lots.model_cpu(cfg.get("model_cpu") or {}, it.brand, it.model_raw)
+                brand = canonical_brand(it.brand) or brand_from_lot_model(it.model_raw)  # DEC-110: "L14" is a ThinkPad
+                found = lots.model_cpu(cfg.get("model_cpu") or {}, brand, it.model_raw)
                 if found and (filled := _with_cpu(it, *found)) is not None:
                     it, flag = filled, ", ".join(filter(None, [flag, "cpu_from_model_table"]))
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw and cfg.get("guess_cpu", True):
@@ -530,6 +531,9 @@ class Pipeline:
     def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
         cfg = self.s.pricing
         n = normalise(item, cfg)
+        if listed and not n.query.brand and (brand := brand_from_lot_model(item.model_raw)):  # DEC-110: L470 is Lenovo's
+            n.query = n.query.model_copy(update={"brand": brand})
+            n.flags.append("brand_from_model")
         summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
         q = n.query
         if listed:  # DEC-093: a lot's row priced as NJT's lot-quotation skill does (storage)

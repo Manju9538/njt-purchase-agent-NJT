@@ -307,6 +307,48 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
     assert row.status != "ask_njt" and row.target_grade_a_inr, (row.status, row.reason)
 
 
+def test_a_lot_row_needs_no_brand(engine):
+    """DEC-110 (Vishesh's 260 list, its only column a Model Name): NJT's lot-quotation skill prices a row without a
+    make ("Derive Make from the model family"); the agent asked for the brand and left 10 units unpriced. A lot's row
+    takes its brand from a ThinkPad or ThinkCentre number (L470, L14, M710) or a line's name (Yoga), flagged, and is
+    priced without one otherwise (the template has no brand term), flagged; its processor comes from NJT's table with
+    no brand written (L14: 10th gen). A text offer with no brand is still asked (DEC-032)."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import lots
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.pipeline import Pipeline
+
+    pipe = Pipeline(get_settings(), engine, llm=object())
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
+    blank = dict(item_index=0, raw_span="", references_previous=False, cpu_vendor=None, ram_gb=None, ram_type=None,
+                 storage_gb=None, storage_type=None, storage2_gb=None, storage2_type=None, screen_in=None, touch=None,
+                 gpu=None, working="unknown", condition_raw=None, condition_norm="unknown", battery_raw=None,
+                 display_raw=None, paint_raw=None, gpu_gb=None, paint_check=None, screen_check=None, battery_check=None,
+                 qty=2, price_text=None, price_kind="unknown", gst_terms="unknown", location=None, llm_confidence="high",
+                 brand=None)
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    rows = {"L470": ExtractedItem(**blank, device_type="laptop", model_raw="L470", cpu_tier="i5", cpu_gen=7),
+            "Yoga 9-14ITL5": ExtractedItem(**blank, device_type="laptop", model_raw="Yoga 9-14ITL5", cpu_tier="i7", cpu_gen=11),
+            "M710": ExtractedItem(**blank, device_type="desktop", model_raw="M710", cpu_tier="i5", cpu_gen=7),
+            "V520": ExtractedItem(**blank, device_type="desktop", model_raw="V520", cpu_tier="i5", cpu_gen=7)}
+    for name, it in rows.items():
+        r = pipe.item(m, "-d1", it, versions, listed=True)
+        flags = set(r.flags.split(", "))
+        assert r.target_as_is_inr and "brand" not in (r.missing or ""), (name, r.status, r.missing, r.reason)
+        assert ("brand_not_stated" if name == "V520" else "brand_from_model") in flags, (name, flags)
+    text = pipe.item(m, "-1", rows["L470"], versions)  # a text offer: asked
+    assert "brand" in text.missing and not text.target_as_is_inr
+    l14 = ExtractedItem(**blank, device_type="laptop", model_raw="L14", cpu_tier=None, cpu_gen=None)
+    (resolved, flag), = pipe._model_cpus(m, [l14])
+    assert (resolved.cpu_gen, flag) == (10, "cpu_from_model_table"), (resolved, flag)
+    # a lot line's note names only what stops its price, never the price, grade or GST terms it never needs
+    unpriced = {**pipe.item(m, "-d2", l14, versions, listed=True).model_dump(), "missing": "price, condition, gst_terms, cpu_tier"}
+    assert lots.quote_lines([unpriced])[0].note == "missing: processor"
+
+
 def test_a_lot_row_with_only_a_model_is_priced_from_the_model(engine):
     """DEC-092 (lots only): a row giving only its model gets its processor from NJT's table (the skill's), else from
     one guess call, flagged for the buyer, and RAM and storage from the base config (8 GB, 256 GB SSD); a guess the

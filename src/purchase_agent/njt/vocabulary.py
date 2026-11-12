@@ -167,7 +167,7 @@ def device_kind(brand: str | None, model: str | None) -> Literal["mac", "chromeb
 MODEL_FAMILIES = {
     "latitude": "Dell", "precision": "Dell", "inspiron": "Dell", "vostro": "Dell", "optiplex": "Dell", "xps": "Dell",
     "elitebook": "HP", "probook": "HP", "zbook": "HP", "elitedesk": "HP", "prodesk": "HP",
-    "thinkpad": "Lenovo", "thinkcentre": "Lenovo", "thinkbook": "Lenovo", "ideapad": "Lenovo",
+    "thinkpad": "Lenovo", "thinkcentre": "Lenovo", "thinkbook": "Lenovo", "ideapad": "Lenovo", "yoga": "Lenovo",
     "macbook": "Apple", "imac": "Apple", "vivobook": "Asus", "zenbook": "Asus", "expertbook": "Asus",
     "travelmate": "Acer", "aspire": "Acer", "surface": "Microsoft",
 }
@@ -230,6 +230,21 @@ def device_from_model(brand: str | None, model: str | None) -> str | None:
         return "laptop"
     if maker == "lenovo" and _LENOVO_LAPTOP.fullmatch(shape):
         return "laptop"
+    return None
+
+
+_THINKCENTRE = re.compile(r"m\d{2,3}[a-z]{0,2}")  # ThinkCentre M710, M720q, M93p, M910s
+
+
+def brand_from_lot_model(model: str | None) -> str | None:
+    """DEC-110 (a stock list's row only, as NJT's lot-quotation skill derives the make from the model): a family's
+    name (brand_from_model), else Lenovo for a ThinkPad or ThinkCentre number written alone (L470, L14, T480, M710).
+    A text offer's brand still needs a family's name or is asked (DEC-045)."""
+    if brand := brand_from_model(model):
+        return brand
+    shape = "".join(w for w in re.findall(r"[a-z0-9]+", clean(model or "")) if not _part_number(w))
+    if shape and (_LENOVO_LAPTOP.fullmatch(shape) or _THINKCENTRE.fullmatch(shape)):
+        return "Lenovo"
     return None
 
 

@@ -27,12 +27,13 @@ KEY_ROLES = {"device_type", "brand", "model", "processor", "generation", "ram", 
 SENT_ROLES = KEY_ROLES | {"quantity", "price"}
 DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns, for the quotation's Details
 # What a lot line's price rests on besides what the list says, shown in words
-ASSUMED = ("device_from_model_words", "storage_not_in_template", "storage_as_256_ssd",
+ASSUMED = ("brand_not_stated", "device_from_model_words", "storage_not_in_template", "storage_as_256_ssd",
            "cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
            "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed", "device_from_model",
            "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
            "gst_terms_assumed_cash")
 GUESSED = "cpu_guessed_from_model"
+LOT_NEVER_NEEDS = {"price", "condition", "gst_terms", "qty"}  # asked of an offer, never what stops a lot line's price
 LAKH = 100_000
 
 
@@ -130,8 +131,9 @@ def _note(r: dict) -> str:
         return ""
     if r["status"] in ("ask_njt", "impossible_config"):
         return f"Ask NJT: {plain.clean(r['reason'])}" if r.get("reason") else "Ask NJT"
-    if r.get("missing"):
-        return f"missing: {plain.fields(r['missing'])}"
+    needed = [f for f in (r.get("missing") or "").split(", ") if f and f not in LOT_NEVER_NEEDS]
+    if needed:  # what stops this line's price; never the price, grade or GST terms a lot doesn't need (DEC-110)
+        return f"missing: {plain.fields(', '.join(needed))}"
     return plain.clean(r.get("reason") or "") or plain.outcome(r.get("outcome") or r["status"])
 
 
