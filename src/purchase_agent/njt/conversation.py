@@ -728,6 +728,21 @@ class Conversation:
             self.store.update_outgoing(row["reply_id"], status="cancelled", detail=why)
             self._release(row)
 
+    def _close_rows_without_a_lot(self) -> None:
+        """DEC-107: a row of a stock list that belongs to no lot was made an offer by a build before lots (DEC-091):
+        closed, with no question and no sheet row of its own (the list's own row covers it), its drafts cancelled."""
+        old = [o for o in self.store.offers(None, ACTIVE) if _listed(o) and o["record"].get("item_index") is not None
+               and not o["record"].get("lot_id")]
+        ids = {o["offer_id"] for o in old}
+        for row in self.store.outgoing(UNSENT):
+            if ids & set(row["offer_ids"] or []):
+                self.store.update_outgoing(row["reply_id"], status="cancelled",
+                                           detail="a list's rows, read before lots: closed (the list's own row covers them)")
+        for o in old:
+            self._record(o, sheet_hidden=True, reason="a row of a stock list read before lots: the list's own row covers it")
+            self._save(o, CLOSED, waiting=None, reply_id=None, pending=None)
+            self._count("list rows from before lots closed")
+
     def _release(self, row: dict) -> list[dict]:
         """The offers a reply held, freed: nothing of it reached the trader."""
         held = [o for o in self.store.offers(row["chat_id"], ACTIVE) if o["state"]["reply_id"] == row["reply_id"]
@@ -742,6 +757,7 @@ class Conversation:
         """For each chat past its quiet window: answer what the trader asked, settle what its offers waited on, then
         send the next message."""
         self._replies_in_flight(now)
+        self._close_rows_without_a_lot()
         open_asks = {a["chat_id"] for a in self.store.asks(None, ("open",))}
         holds = self.store.holds_due()
         for chat in sorted(set(self.store.chats_with_offers(ACTIVE)) | open_asks | set(holds)):

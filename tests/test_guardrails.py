@@ -865,6 +865,23 @@ def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second,
     assert len({o["thread_id"] for o in c.store.offers(c.chat, ("open",))}) == offers
 
 
+def test_a_list_row_offer_from_before_lots_is_closed_without_a_question(tmp_path):
+    """DEC-107 (NJT's redeploy, 12 Nov): the old build made each row of a stock list its own offer; the new build
+    kept them open, drafted one question for all 68 and wrote their rows back to the Offers Log. A list row that
+    belongs to no lot is closed at the next pass: no question, no row of its own, its drafts cancelled."""
+    c = Chat(tmp_path)
+    c.says("old", 0, "", [asking("price", attachment_kind="spreadsheet", row=5, status="incomplete")])
+    c.store.add_outgoing({"reply_id": "draft-68", "chat_id": c.chat, "phone": f"+{c.chat}", "offer_ids": ["old-1"],
+                          "action": "ask_missing", "mode": "suggest", "text": "A few details please: …",
+                          "status": "suggested", "detail": None, "created_at": c.start.isoformat(),
+                          "label_numbers": [], "reply_to": None})  # the old build's question, waiting for a buyer
+    out = c.step(1)
+    assert [r["reply_id"] for r in c.store.outgoing(("cancelled",), c.chat)] == ["draft-68"]
+    assert not [r for r in out if r["action"] == "ask_missing"], out
+    o = c.store.offers(c.chat, ("open", "closed"))[0]
+    assert o["status"] == "closed" and c.talk.changed[o["record"]["record_id"]].get("sheet_hidden"), o["status"]
+
+
 def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
     """DEC-082: whether a reply names an item is read from the trader's words, not from the fields the model copied
     from the offer: "14 inch, both", read as one item, answers every offer the question named."""
