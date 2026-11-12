@@ -252,6 +252,15 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     assert (row["lot_id"], row["units"], row["config_lines"], row["quote_as_is_lakh"]) == ("m9-att", 58, 3, 7.8)
     assert row["quotation"] == "on the agent's machine: T-58.xlsx" and row["file_link"] == "no link yet"
     assert row["their_ask"] == "5.6 lakh: their prices x quantities (40 units)"  # a rate list's own prices
+    # DEC-109: the lot's Offers Log row shows its price, per unit and in cash as every offer's target is (the quote
+    # / 1.09), averaged over the priced units; the totals, GST included, in words
+    log = tabs[OFFERS_LOG][0]
+    cash = round(totals["cash_as_is"] / 55)
+    assert (log["qty"], log["target_price"], log["target_as_is"]) == (58, cash, cash)
+    assert (log["target_grade_a"], log["their_price"]) == (round(935000 / 1.09 / 55), 14000)
+    assert "7.8 lakh As Is" in log["item"] and "9.35 lakh Grade A" in log["item"], log["item"]
+    asked = route([dict(lot, lot={**lot["lot"], "their_lot_price": 580000})])[OFFERS_LOG][0]
+    assert asked["their_price"] == 10000  # a price for the whole lot: per unit over every unit
 
 
 @pytest.mark.parametrize("offer, result, rows, flags", [

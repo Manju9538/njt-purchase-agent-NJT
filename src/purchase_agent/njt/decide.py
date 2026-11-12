@@ -254,7 +254,19 @@ def _lot_row(r: dict) -> dict:
         status += f"; {lot['lines_guessed']} lines ({lot['units_guessed']} units) with the processor guessed from the model: check"
     if not file:
         status += "; the quotation file couldn't be written"
+    # DEC-109: the Offers Log's price columns hold a price per unit and every offer's target is in cash (the quote /
+    # pricing.cash_gst_factor): for a lot, the averages over its priced units, in cash; the totals (GST in) in words
+    priced_units = lot["units"] - lot["units_not_priced"]
+    cash = lot["cash_as_is"] / lot["quote_as_is"] if lot.get("quote_as_is") and lot.get("cash_as_is") else None
+    avg_as_is = round(lot["cash_as_is"] / priced_units) if cash and priced_units else None
+    avg_grade_a = round(lot["quote_grade_a"] * cash / priced_units) if cash and priced_units and lot.get("quote_grade_a") else None
+    their = (lot["their_lot_price"] / lot["units"] if lot.get("their_lot_price") and lot["units"]
+             else lot["their_total"] / lot["their_units"] if lot.get("their_total") and lot.get("their_units") else None)
+    quoted = (f": {_lakh(lot['quote_as_is'])} lakh As Is, {_lakh(lot['quote_grade_a'])} lakh Grade A (GST incl.)"
+              if lot.get("quote_as_is") else "")
     return {
+        "qty": lot["units"], "target_price": avg_as_is, "target_as_is": avg_as_is,
+        "target_grade_a": avg_grade_a, "their_price": round(their) if their else None, "ratio": None,
         "lot_id": r["record_id"], "lot": lot.get("lot_ref") or "", "units": lot["units"], "config_lines": lot["lines"],
         "quote_as_is_lakh": _lakh(lot.get("quote_as_is")), "cash_lakh": _lakh(lot.get("cash_as_is")),
         "quote_grade_a_lakh": _lakh(lot.get("quote_grade_a")), "avg_per_unit": lot.get("avg_as_is"),
@@ -267,7 +279,7 @@ def _lot_row(r: dict) -> dict:
         "quotation": file if file.startswith("http") else (f"on the agent's machine: {file}" if file else ""),
         "file_link": r["media_ref"] if (r.get("media_ref") or "").startswith("http")
         else ("no link yet" if r.get("attachment_kind") else ""),  # a lot written as text has no file (DEC-094)
-        "status": status, "item": f"lot: {lot['units']} units in {lot['lines']} config lines",
+        "status": status, "item": f"lot: {lot['units']} units in {lot['lines']} config lines{quoted}",
         "summary": f"lot: {lot['units']} units",
     }
 
