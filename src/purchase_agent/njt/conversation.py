@@ -213,7 +213,7 @@ def _unsettled(o: dict) -> bool:
 def _same_item(r: dict, other: dict, within_minutes: float = 0) -> bool:
     """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
     other condition (a Grade A lot and an As Is lot of one model are two offers). An item with no model (DEC-106,
-    "Ryzen 5pro 16gb 256gb" then "Ryzen 5 pro good condition 16gb 256"): the same when sent within `within_minutes`
+    "ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512"): the same when sent within `within_minutes`
     with the processor, RAM and storage stated alike and no other price; later, or priced apart, it may be another
     batch."""
     a, b = (_stated(x, ("brand", "model_raw", *SPECS)) for x in (r, other))
@@ -1181,7 +1181,7 @@ class Conversation:
         """DEC-091: a message about the chat's lot, not an offer: it names no device, and it quotes the lot or our
         reply to it, or says lakhs, "lot" or a lot fact, or (no other offer open) comes while the lot's questions are
         recent. A new list is a lot of its own; a device named is an offer as ever. A price for a whole batch that
-        names no device ("I can give for Rs 13.5Lkhs incl"), read as a lot written as text (DEC-094), is about the
+        names no device ("full lot 12.5Lkhs incl"), read as a lot written as text (DEC-094), is about the
         chat's lot (DEC-108)."""
         if m.attachment_kind in DOCUMENTS:  # a new list: a lot of its own; the same file again: that lot (DEC-112)
             return self._same_file(m, lot)

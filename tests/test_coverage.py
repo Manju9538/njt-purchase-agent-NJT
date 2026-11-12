@@ -457,7 +457,7 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
 
 
 def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):
-    """DEC-111 (Vishesh's 260 list: 261 units, the quotation 179): the reader returned only the laptops and desktops,
+    """DEC-111: the reader returned only a list's laptops and desktops,
     and the monitors, switches and printers were left out of the quotation, the Lots row saying "check it". Every
     line sent to the reader is in the quotation, as NJT's lot-quotation skill keeps every unit: a line the reader
     didn't return has no price and says so, for a person to price by hand. Invented rows only."""
@@ -507,8 +507,8 @@ def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):
 
 
 def test_a_lists_inspection_sheet_is_joined_by_serial(monkeypatch, tmp_path):
-    """DEC-114 (Vishesh's 260 list: a QC tab of 36 units, 30 matching the list by serial, all priced as 8 GB + 256 GB
-    SSD, working): as NJT's lot-quotation skill does ("Join on serial. Inspection wins where it exists"), each unit's
+    """DEC-114 (a list with a QC tab of the same units, all priced at the base config, working, whatever the QC
+    found): as NJT's lot-quotation skill does ("Join on serial. Inspection wins where it exists"), each unit's
     inspection values go with its row: RAM, storage and working as found are read and split the units into their own
     lines; the inspection's notes are in the quotation's Details, and a unit not inspected says so. Invented rows."""
     from openpyxl import Workbook, load_workbook
@@ -656,7 +656,7 @@ def test_no_question_goes_silent(tmp_path):
 
 def test_holding_replies_by_kind(tmp_path):
     """DEC-058, DEC-115: what goes to a person is acknowledged, quoting its message, but one burst hears one holding
-    reply (Vishesh's test, 11 Nov: "Got the list", "Noted sir", "Let me check with the team" in one go): a photo, a
+    reply (it sent "Got the list", "Noted sir" and "Let me check with the team" in one go): a photo, a
     stock list and a question only a person can answer, sent together, get the list's ("got the list", which asks the
     lot's facts), covering the rest; another photo within conversation.hold_same_kind_minutes, nothing sent since,
     gets none, one after it its own. A buyer's reply clears any still due."""

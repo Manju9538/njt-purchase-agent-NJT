@@ -309,8 +309,7 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
 
 def test_a_lists_spec_searches_stay_within_the_cap(monkeypatch):
     """DEC-113: specs.max_models_per_lot capped only the searches made before a lot's rows were priced; every row
-    of another model then searched on its own (3 of NJT's 5 sample lists hold 32-73 models: up to 73 searches at
-    $0.06-0.15 and 13-25 s each). A list's row beyond the cap uses its model's specs only when already looked up,
+    of another model then searched on its own, however many models the list held. A list's row beyond the cap uses its model's specs only when already looked up,
     else says "not checked"; a text offer is still searched."""
     from datetime import datetime, timezone
     from types import SimpleNamespace
@@ -353,8 +352,8 @@ def test_a_lists_spec_searches_stay_within_the_cap(monkeypatch):
 
 
 def test_a_lot_row_needs_no_brand(engine):
-    """DEC-110 (Vishesh's 260 list, its only column a Model Name): NJT's lot-quotation skill prices a row without a
-    make ("Derive Make from the model family"); the agent asked for the brand and left 10 units unpriced. A lot's row
+    """DEC-110 (a list whose only device column is a Model Name): NJT's lot-quotation skill prices a row without a
+    make ("Derive Make from the model family"); the agent asked for the brand and left those rows unpriced. A lot's row
     takes its brand from a ThinkPad or ThinkCentre number (L470, L14, M710) or a line's name (Yoga), flagged, and is
     priced without one otherwise (the template has no brand term), flagged; its processor comes from NJT's table with
     no brand written (L14: 10th gen). A text offer with no brand is still asked (DEC-032)."""

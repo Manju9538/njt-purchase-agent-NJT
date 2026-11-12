@@ -494,9 +494,8 @@ def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
 
 
 def test_a_price_for_the_lot_just_sent_goes_on_its_row(tmp_path):
-    """DEC-108 (Vishesh, 12 Nov): a list, then "I can give for Rs 13.5Lkhs incl": the pipeline reads a price for a
-    whole batch as a lot written as text (DEC-094), and it became a lot of its own, one unit, nothing priced, while
-    the list's row had no ask. A text lot that names no device, while the chat has a lot open, is about that lot:
+    """DEC-108: a list, then "full lot 12.5Lkhs incl": the pipeline reads a price for a whole batch as a lot written
+    as text (DEC-094), and it became a lot of its own, one unit, nothing priced, while the list's row had no ask. A text lot that names no device, while the chat has a lot open, is about that lot:
     its price goes on that lot's row, and it makes no lot of its own."""
     from purchase_agent.core.message import Message
 
@@ -507,26 +506,26 @@ def test_a_price_for_the_lot_just_sent_goes_on_its_row(tmp_path):
     c.store.add_message(m)
     lot = {**RECORD, "record_id": "lot-att", "message_id": "lot", "item_index": None, "attachment_kind": "spreadsheet",
            "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
-           "lot": {"units": 317, "lines": 43, "lot_ref": "Asset List", "list_price": ""}}
+           "lot": {"units": 120, "lines": 9, "lot_ref": "Stock 07", "list_price": ""}}
     c.store.save_records(c.talk.take(m, [lot, item(record_id="lot-d1", message_id="lot", lot_id="lot-att")]))
-    text = "I can give for Rs 13.5Lkhs incl"
+    text = "full lot 12.5Lkhs incl"
     own = {"record_id": "ask-lot", "item_index": None, "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots",
-           "lot": {"units": 1, "lines": 1, "lot_ref": text, "list_price": "13.5 Lkhs"}}
+           "lot": {"units": 1, "lines": 1, "lot_ref": text, "list_price": "12.5 Lkhs"}}
     row = item(record_id="ask-1", lot_id="ask-lot", their_price_inr=None, qty=None, extracted={
-        "brand": None, "model_raw": None, "cpu_tier": None, "price_text": "13.5Lkhs", "price_kind": "lot"})
+        "brand": None, "model_raw": None, "cpu_tier": None, "price_text": "12.5Lkhs", "price_kind": "lot"})
     ask = Message(message_id="ask", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
                   sender_role="trader", direction="inbound", sent_at=c.start + timedelta(minutes=1), text=text,
                   msg_type="text")
     c.store.add_message(ask)
     c.store.save_records(c.talk.take(ask, [{**r, "message_id": "ask", "sent_at": ask.sent_at.isoformat()} for r in (own, row)]))
-    assert next(r for r in c.store.records_for("lot") if r.get("lot"))["lot"].get("their_lot_price") == 1_350_000
+    assert next(r for r in c.store.records_for("lot") if r.get("lot"))["lot"].get("their_lot_price") == 1_250_000
     assert not [r for r in c.store.records_for("ask") if r.get("lot")], "a lot of its own"
     assert {r.get("lot_id") for r in c.store.records_for("ask")} == {"lot-att"}
 
 
 @pytest.mark.parametrize("again, same", [(b"the same list", True), (b"an updated list", False)])
 def test_the_same_list_sent_again_is_the_same_lot(tmp_path, again, same):
-    """DEC-112 (Vishesh, 11 Nov: "400ListBlr (5).xlsx" sent at 20:44, again at 21:08): the second made a second lot.
+    """DEC-112: a stock list sent, then the same file again twenty minutes later: the second made a second lot.
     The same file (the same bytes), sent again while its lot is open, is that lot: noted on its row, no lot of its
     own. A changed file is a new list, a new lot."""
     from purchase_agent.core.message import Message
@@ -540,7 +539,7 @@ def test_the_same_list_sent_again_is_the_same_lot(tmp_path, again, same):
         c.store.add_message(m)
         lot = {**RECORD, "record_id": f"{mid}-att", "message_id": mid, "item_index": None, "attachment_kind": "spreadsheet",
                "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
-               "lot": {"units": 352, "lines": 11, "lot_ref": "400ListBlr (5).xlsx", "list_price": ""}}
+               "lot": {"units": 90, "lines": 6, "lot_ref": "stock_list.xlsx", "list_price": ""}}
         c.store.save_records(c.talk.take(m, [lot, item(record_id=f"{mid}-d1", message_id=mid, lot_id=f"{mid}-att")]))
     lots_now = [r for mid in ("first", "again") for r in c.store.records_for(mid) if r.get("lot")]
     assert len(lots_now) == (1 if same else 2), lots_now
@@ -898,23 +897,22 @@ def test_an_offer_split_off_in_an_answer_keeps_the_offers_details(tmp_path):
     assert (e["brand"], e["ram_gb"], e["storage_gb"], split["record"]["qty"]) == ("Dell", 16, 512, 20), (e, split["record"]["qty"])
 
 
-RYZEN = {"item": "ryzen_5 16/256", "their_price_inr": None, "ratio": None, "extracted": {
-    "brand": None, "model_raw": None, "cpu_tier": "ryzen_5", "cpu_gen": None, "ram_gb": 16, "storage_gb": 256,
+RYZEN = {"item": "ryzen_5 8/512", "their_price_inr": None, "ratio": None, "extracted": {
+    "brand": None, "model_raw": None, "cpu_tier": "ryzen_5", "cpu_gen": None, "ram_gb": 8, "storage_gb": 512,
     "price_text": None, "price_kind": "unknown", "gst_terms": "unknown"}}
 
 
 @pytest.mark.parametrize("second, minute, offers", [
-    ("Ryzen 5 pro good condition 16gb 256", 0.1, 1),  # the same machine again, a moment later: one offer
-    ("Ryzen 5 pro 16gb 256gb 15k", 0.1, 2),  # a price one doesn't have: two offers (two batches)
-    ("Ryzen 5 pro 16gb 256gb", 40, 2),  # long after: maybe another batch, kept apart
+    ("ryzen 5 good condition 8gb 512", 0.1, 1),  # the same machine again, a moment later: one offer
+    ("ryzen 5 8gb 512gb 15k", 0.1, 2),  # a price one doesn't have: two offers (two batches)
+    ("ryzen 5 8gb 512gb", 40, 2),  # long after: maybe another batch, kept apart
 ])
 def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second, minute, offers):
-    """DEC-106 (Vishesh's test, 11 Nov): "Ryzen 5pro 16gb 256gb" then "Ryzen 5 pro good condition 16gb 256" made
-    two offers, since the same item needed a brand and a model; the trader's answer then fit both and went to a person.
+    """DEC-106: "ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512" made two offers, since the same item needed a brand and a model; the trader's answer then fit both and went to a person.
     An item with no model, sent again within conversation.same_item_minutes with the same specs and no other price,
     is that offer."""
     c = Chat(tmp_path)
-    c.says("a", 0, "Ryzen 5pro 16gb 256gb", [asking("price", **RYZEN)])
+    c.says("a", 0, "ryzen 5 8gb 512gb", [asking("price", **RYZEN)])
     priced = {**RYZEN, "their_price_inr": 15000.0, "extracted": {**RYZEN["extracted"], "price_text": "15k"}}
     c.says("b", minute, second, [asking("price", **(priced if "15k" in second else RYZEN))])
     assert len({o["thread_id"] for o in c.store.offers(c.chat, ("open",))}) == offers
@@ -923,8 +921,8 @@ def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second,
 @pytest.mark.parametrize("old_row", [{"attachment_kind": "spreadsheet", "row": 5}, {"flags": "text_stock_list"}],
                          ids=["a file's row", "a text list's item"])
 def test_a_list_row_offer_from_before_lots_is_closed_without_a_question(tmp_path, old_row):
-    """DEC-107 (NJT's redeploy, 12 Nov): the old build made each row of a stock list its own offer; the new build
-    kept them open, drafted one question for all 68 and wrote their rows back to the Offers Log. A list row that
+    """DEC-107: a build before lots made each row of a stock list its own offer; the next build kept them open,
+    drafted one question for all of them and wrote their rows back to the Offers Log. A list row that
     belongs to no lot is closed at the next pass: no question, no row of its own, its drafts cancelled."""
     c = Chat(tmp_path)
     c.says("old", 0, "", [asking("price", status="incomplete", **old_row)])
