@@ -1166,8 +1166,10 @@ class Conversation:
     def _for_lot(self, m: Message, records: list[dict], lot: dict) -> bool:
         """DEC-091: a message about the chat's lot, not an offer: it names no device, and it quotes the lot or our
         reply to it, or says lakhs, "lot" or a lot fact, or (no other offer open) comes while the lot's questions are
-        recent. A new list is a lot of its own; a device named is an offer as ever."""
-        if m.attachment_kind in DOCUMENTS or any(r.get("lot") for r in records):  # a new lot of its own
+        recent. A new list is a lot of its own; a device named is an offer as ever. A price for a whole batch that
+        names no device ("I can give for Rs 13.5Lkhs incl"), read as a lot written as text (DEC-094), is about the
+        chat's lot (DEC-108)."""
+        if m.attachment_kind in DOCUMENTS:  # a new list: a lot of its own
             return False
         if any(r.get("item_index") is not None and ((r.get("extracted") or {}).get("model_raw")
                                                     or (r.get("extracted") or {}).get("cpu_tier")) for r in records):
@@ -1187,7 +1189,8 @@ class Conversation:
         part); this message's records tied to the lot, so they make no offer and no sheet row of their own."""
         self.store.save_records([{**lot, "lot": lots.noted(lot["lot"], m.text or "", m.sent_at.isoformat())}])
         why = f"about the lot {lot['lot'].get('lot_ref') or lot['record_id']}"
-        return [{**r, "lot_id": lot["record_id"], "outcome": "lot_note", "tab": OFFERS_LOG, "reason": why} for r in records]
+        return [{**r, "lot_id": lot["record_id"], "lot": None, "outcome": "lot_note", "tab": OFFERS_LOG, "reason": why}
+                for r in records]  # no lot of its own (DEC-108): the chat's lot stays the latest
 
     def lang(self, chat: str, now: datetime) -> str:
         """The language the agent writes in for this chat (DEC-056): the Traders tab's language column, else

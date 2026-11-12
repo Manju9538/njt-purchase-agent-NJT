@@ -264,7 +264,7 @@ _FULL = re.compile(r"\b(full\s*lot|whole\s*lot|complete\s*lot|pura\s*lot|poora\s
 _PART = re.compile(r"\b(part|partial|partly|some\s+of|few\s+models|selected)\b", re.I)
 _PLACE = re.compile(r"\b(location|located|godown|warehouse|material\s+(?:is\s+)?(?:in|at)|maal\s+\w+\s+(?:mein|me|par|pe)|"
                     r"pick\s*up\s+from|ready\s+(?:in|at))\b", re.I)
-_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|laks?|lacs?|l)\b", re.I)
+_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|laks?|lacs?|lkhs?|lks?|lk|l)\b", re.I)  # "13.5Lkhs" too (DEC-108)
 _LOT_WORD = re.compile(r"\b(lot|lots)\b", re.I)
 
 

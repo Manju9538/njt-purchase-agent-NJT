@@ -493,6 +493,37 @@ def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
     assert len(c.store.offers(c.chat, ("open",))) == 1
 
 
+def test_a_price_for_the_lot_just_sent_goes_on_its_row(tmp_path):
+    """DEC-108 (Vishesh, 12 Nov): a list, then "I can give for Rs 13.5Lkhs incl": the pipeline reads a price for a
+    whole batch as a lot written as text (DEC-094), and it became a lot of its own, one unit, nothing priced, while
+    the list's row had no ask. A text lot that names no device, while the chat has a lot open, is about that lot:
+    its price goes on that lot's row, and it makes no lot of its own."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    m = Message(message_id="lot", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                sender_role="trader", direction="inbound", sent_at=c.start, text="", msg_type="document",
+                attachment_kind="spreadsheet")
+    c.store.add_message(m)
+    lot = {**RECORD, "record_id": "lot-att", "message_id": "lot", "item_index": None, "attachment_kind": "spreadsheet",
+           "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": m.sent_at.isoformat(),
+           "lot": {"units": 317, "lines": 43, "lot_ref": "Asset List", "list_price": ""}}
+    c.store.save_records(c.talk.take(m, [lot, item(record_id="lot-d1", message_id="lot", lot_id="lot-att")]))
+    text = "I can give for Rs 13.5Lkhs incl"
+    own = {"record_id": "ask-lot", "item_index": None, "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots",
+           "lot": {"units": 1, "lines": 1, "lot_ref": text, "list_price": "13.5 Lkhs"}}
+    row = item(record_id="ask-1", lot_id="ask-lot", their_price_inr=None, qty=None, extracted={
+        "brand": None, "model_raw": None, "cpu_tier": None, "price_text": "13.5Lkhs", "price_kind": "lot"})
+    ask = Message(message_id="ask", source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                  sender_role="trader", direction="inbound", sent_at=c.start + timedelta(minutes=1), text=text,
+                  msg_type="text")
+    c.store.add_message(ask)
+    c.store.save_records(c.talk.take(ask, [{**r, "message_id": "ask", "sent_at": ask.sent_at.isoformat()} for r in (own, row)]))
+    assert next(r for r in c.store.records_for("lot") if r.get("lot"))["lot"].get("their_lot_price") == 1_350_000
+    assert not [r for r in c.store.records_for("ask") if r.get("lot")], "a lot of its own"
+    assert {r.get("lot_id") for r in c.store.records_for("ask")} == {"lot-att"}
+
+
 def test_specs_that_dont_match_the_model_are_rechecked_once(tmp_path):
     """DEC-095: an offer whose specs don't match its model (the web check) is not countered: the trader is asked
     first, once, quoting what the check found, and the message passes the guardrails (a model number and a
