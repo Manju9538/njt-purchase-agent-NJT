@@ -51,9 +51,10 @@ def model_name(brand: str | None, model: str | None) -> str | None:
     return text if brand or re.search(r"[a-z]", model.lower()) else None
 
 
-def lookup(llm: LLM, name: str, cfg: dict) -> LLMResult[ModelSpec]:
-    """The model's specs from the web: one call, cached by name."""
+def lookup(llm: LLM, name: str, cfg: dict, cache_only: bool = False) -> LLMResult[ModelSpec]:
+    """The model's specs from the web: one call, cached by name; cache_only: from the cache only (DEC-113)."""
     return llm.parse(instructions=INSTRUCTIONS, input=f"MODEL: {name}", schema=ModelSpec, prompt_version=PROMPT_VERSION,
+                     cache_only=cache_only,
                      web_search={"allowed_domains": cfg.get("allowed_domains") or [],
                                  "search_context_size": cfg.get("search_context_size") or "medium"})
 
@@ -143,4 +144,6 @@ def words(result: dict | None) -> str:
         return f"OK ({result['source']})" if result.get("source") else "OK"
     if result["status"] == "mismatch":
         return "doesn't match: " + "; ".join(result["mismatches"]) + (f" ({result['source']})" if result.get("source") else "")
+    if result["status"] == "not_checked":  # DEC-113: a list's model beyond specs.max_models_per_lot
+        return "not checked (more models in the list than are searched)"
     return "couldn't check"

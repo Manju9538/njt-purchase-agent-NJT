@@ -173,6 +173,7 @@ class Pipeline:
         self.export_files = export_files  # read lists found next to exported chats (--read-files); live files always
         self.rules = Rules.from_settings(settings)
         self.calls: list[dict] = []  # one entry per extraction call: counts only, no text
+        self._searched: set[str] = set()  # DEC-113: the models a list's spec search covered
 
     def _base(self, m: Message, suffix: str = "") -> dict:
         return dict(
@@ -436,12 +437,21 @@ class Pipeline:
                 fill["storage_type"] = a["storage_type"]
         return fill
 
-    def _spec_check(self, m: Message, q) -> dict | None:
+    def _spec_check(self, m: Message, q, listed: bool = False) -> dict | None:
         """DEC-095: the offer's stated specs against its model's, from one web search per model (cached); None when
-        it isn't checked (switched off, no model named, offline), "unknown" when the search found nothing usable."""
+        it isn't checked (switched off, no model named, offline), "unknown" when the search found nothing usable. A
+        list's row (DEC-113): only a model searched for the list (specs.max_models_per_lot) or looked up before;
+        else "not_checked", never a search of its own."""
         cfg = getattr(self.s, "specs", None) or {}
         if not (self.check_specs and cfg.get("enabled") and self.llm) or not (name := specs.model_name(q.brand, q.model)):
             return None
+        if listed and name not in self._searched:
+            try:
+                result = specs.lookup(self.llm, name, cfg, cache_only=True)
+            except Exception:
+                return {"status": "not_checked", "mismatches": [], "fields": [], "model": "", "source": ""}
+            return specs.check(result.parsed, {k: getattr(q, k) for k in ("device_type", "cpu_tier", "cpu_gen", "screen_in",
+                                                                           "touch", "gpu_gb", "ram_gb", "ram_type")})
         try:
             result = specs.lookup(self.llm, name, cfg)
         except Exception:
@@ -463,6 +473,7 @@ class Pipeline:
             if name := specs.model_name(canonical_brand(it.brand) or it.brand, it.model_raw):
                 units[name] = units.get(name, 0) + (it.qty or 1)
         names = sorted(units, key=lambda n: -units[n])[: cfg.get("max_models_per_lot", 30)]
+        self._searched |= set(names)  # DEC-113: the rows of every other model don't search on their own
         if not names:
             return
         from concurrent.futures import ThreadPoolExecutor
@@ -615,7 +626,7 @@ class Pipeline:
             status = "incomplete" if missing else "reference_priced"
         shown = assumed or priced
         labels = shown.labels.model_dump(exclude_none=True) if shown.labels else {}
-        spec = self._spec_check(m, q)
+        spec = self._spec_check(m, q, listed)
         if spec and spec["status"] == "mismatch":
             flags.append("spec_mismatch")
         return Record(

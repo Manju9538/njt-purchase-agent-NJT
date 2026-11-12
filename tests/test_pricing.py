@@ -307,6 +307,51 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
     assert row.status != "ask_njt" and row.target_grade_a_inr, (row.status, row.reason)
 
 
+def test_a_lists_spec_searches_stay_within_the_cap(monkeypatch):
+    """DEC-113: specs.max_models_per_lot capped only the searches made before a lot's rows were priced; every row
+    of another model then searched on its own (3 of NJT's 5 sample lists hold 32-73 models: up to 73 searches at
+    $0.06-0.15 and 13-25 s each). A list's row beyond the cap uses its model's specs only when already looked up,
+    else says "not checked"; a text offer is still searched."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from purchase_agent import pipeline as pl
+    from purchase_agent.core.llm import LLMError
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import specs
+
+    searched, cached = [], {"hp elitebook 840 g5"}  # looked up before, for another lot (names as specs.model_name gives them)
+
+    def lookup(llm, name, cfg, cache_only=False):  # as core.llm does: a search once per model, then the cache
+        hit = name in cached
+        if not hit and cache_only:
+            raise LLMError("not in the local cache")
+        if not hit:
+            searched.append(name)
+            cached.add(name)
+        spec = specs.ModelSpec(found=True, model=name, device_type="laptop", processors=[], screen_sizes_in=[],
+                               touch="unknown", graphics="unknown", ram_types=[], max_ram_gb=None, sources=[])
+        return SimpleNamespace(parsed=spec, from_cache=hit, usage=SimpleNamespace())
+
+    monkeypatch.setattr(pl.specs, "lookup", lookup)
+    base = get_settings()
+    s = base.model_copy(update={"specs": {**base.specs, "enabled": True, "max_models_per_lot": 1}})
+    pipe = pl.Pipeline(s, None, llm=object(), check_specs=True)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
+    row = lambda brand, model, qty: SimpleNamespace(brand=brand, model_raw=model, qty=qty)  # noqa: E731
+    pipe._prefetch_specs([row("Dell", "Latitude 5490", 30), row("Lenovo", "ThinkPad T480", 5), row("HP", "EliteBook 840 G5", 2)])
+    q = lambda brand, model: SimpleNamespace(brand=brand, model=model, device_type="laptop", cpu_tier="i5", cpu_gen=8,  # noqa: E731
+                                             screen_in=None, touch=None, gpu_gb=None, ram_gb=8, ram_type=None)
+    assert pipe._spec_check(m, q("Dell", "Latitude 5490"), listed=True)["status"] == "ok"  # searched: the most units
+    assert pipe._spec_check(m, q("Lenovo", "ThinkPad T480"), listed=True)["status"] == "not_checked"
+    assert pipe._spec_check(m, q("HP", "EliteBook 840 G5"), listed=True)["status"] == "ok"  # already looked up
+    assert searched == ["dell latitude 5490"], searched  # the cap: one search for the list
+    assert specs.words({"status": "not_checked"}).startswith("not checked")
+    pipe._spec_check(m, q("Lenovo", "ThinkPad T480"))  # a text offer: searched
+    assert searched == ["dell latitude 5490", "lenovo thinkpad t480"], searched
+
+
 def test_a_lot_row_needs_no_brand(engine):
     """DEC-110 (Vishesh's 260 list, its only column a Model Name): NJT's lot-quotation skill prices a row without a
     make ("Derive Make from the model family"); the agent asked for the brand and left 10 units unpriced. A lot's row

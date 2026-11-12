@@ -96,11 +96,13 @@ class LLM:
 
     def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str,
               files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
-              max_output_tokens: int | None = None, web_search: dict | None = None) -> LLMResult[T]:
+              max_output_tokens: int | None = None, web_search: dict | None = None,
+              cache_only: bool = False) -> LLMResult[T]:
         """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail.
         model and max_output_tokens override the config's (document reading uses both). web_search: the call searches
         the web first (OpenAI's web_search tool, always used), with `allowed_domains` and `search_context_size` when
-        given; a `sources` list in the answer keeps only links the search returned."""
+        given; a `sources` list in the answer keeps only links the search returned. cache_only: the answer only from
+        the local cache, never a call (LLMError when it isn't there)."""
         c = self.cfg
         model = model or c.model
         parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
@@ -117,6 +119,8 @@ class LLM:
                                Usage(**data["usage"]), True, 0.0, data.get("seconds"))
             self._log(result, "cache_hit", Usage(cost_usd=0.0))  # nothing spent this time
             return result
+        if cache_only:
+            raise LLMError("not in the local cache")
 
         if self._client is None:
             if not self._api_key:
