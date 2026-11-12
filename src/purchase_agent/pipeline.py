@@ -299,6 +299,7 @@ class Pipeline:
             return [Record(**own, status="document_unreadable", reason=f"{kind}: {e}")]
         records: list[Record] = []
         failed, notes, list_prices, kinds = 0, [], [], set()
+        failed_chunks: list = []  # the parts whose reading failed: their lines are in the quotation, unpriced (DEC-111)
         read: list[tuple] = []  # every row, priced once the lot's models are resolved (DEC-092)
         for chunk in doc.chunks:
             try:
@@ -306,6 +307,7 @@ class Pipeline:
             except Exception as e:  # this part only: the others' items stand
                 self.calls.append({"line": m.line_no, "source": "error"})
                 failed += 1
+                failed_chunks.append(chunk)
                 records.append(self._failed(m, f"-x{failed}", f"reading {chunk.label}", e, attachment_kind=kind,
                                             model=self.s.llm.document_model or self.s.llm.model,
                                             prompt_version=DOCUMENT_PROMPT_VERSION))
@@ -336,6 +338,7 @@ class Pipeline:
             records.append(r.model_copy(update={"attachment_kind": kind, "page": page, "row": row, "flags": flags,
                                                 "sheet": chunk.sheet, "units": chunk.members.get(row) or []}))
         items = sum(r.item_index is not None for r in records)
+        returned = {(chunk.sheet, row) for chunk, _, _, _, row, _ in read}  # the lines the reader gave back (DEC-111)
         if not items and failed:  # nothing read: one record, for a buyer to open the file (Escalations)
             why = "; ".join(r.reason for r in records)
             return [Record(**own, status="attachment_linked", reason=f"{kind}: nothing read: {why}"[:300])]
@@ -348,10 +351,12 @@ class Pipeline:
             status = "document_not_offer"
         lot = None
         if items:  # DEC-091: a stock list is a lot, quoted as a whole for the buyer; its rows live in the quotation
+            unread = self._unread_lines(m, doc, returned, failed_chunks, kind, items)
+            records += unread
             records = [r.model_copy(update={"lot_id": own["record_id"]}) if r.item_index is not None else r for r in records]
             lines = lots.quote_lines([r.model_dump() for r in records if r.lot_id])
             totals = lots.summary(lines, self.s.pricing.cash_gst_factor, doc.units)
-            lot = {**totals, "lot_ref": lots.lot_ref(m.text, _file_label(m)),
+            lot = {**totals, "units_not_read": sum(r.qty or 0 for r in unread), "lot_ref": lots.lot_ref(m.text, _file_label(m)),
                    "list_price": "; ".join(dict.fromkeys(list_prices)),
                    "quotation": self._quotation(m, lines, totals, doc, layouts[0] if layouts else None)}
             status = "lot_quoted"
@@ -362,6 +367,28 @@ class Pipeline:
         reason = "; ".join([read, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
                             *(k.replace("_", " ") for k in sorted(kinds - {"stock_list", "other"})), *dict.fromkeys(notes)])
         return [Record(**own, status=status, reason=reason[:300], lot=lot), *records]
+
+    def _unread_lines(self, m: Message, doc, returned: set, failed_chunks: list, kind: str, items: int) -> list[Record]:
+        """DEC-111: every line of a grouped sheet sent to the reader that it didn't return (a monitor, a switch, a
+        printer, a part whose reading failed) is a line of the lot with no price, as NJT's lot-quotation skill keeps
+        every unit: the row as the list wrote it, its units, and why, for a person to price by hand."""
+        out = []
+        for chunk in doc.chunks:
+            g = doc.grouping.get(chunk.sheet)
+            for row, members in (chunk.members or {}).items():
+                if (chunk.sheet, row) in returned:
+                    continue
+                cells = next((line.cells for line in doc.sheets.get(chunk.sheet, []) if line.row == row), [])
+                shown = [cells[j].strip() for j in (g.key if g else range(len(cells))) if j < len(cells) and cells[j].strip()]
+                listed = " | ".join(shown)[:120] or f"row {row}"
+                why = ("this part of the list couldn't be read: price by hand" if chunk in failed_chunks
+                       else "not read as a laptop or desktop: price by hand")
+                n = items + len(out) + 1
+                out.append(Record(**self._base(m, f"-d{n}"), model=self.s.llm.document_model or self.s.llm.model,
+                                  prompt_version=DOCUMENT_PROMPT_VERSION, item_index=n, attachment_kind=kind, row=row,
+                                  sheet=chunk.sheet, units=members, qty=len(members), status="not_read", reason=why,
+                                  item=listed, extracted={"model_raw": listed, "raw_span": listed}))
+        return out
 
     def _quotation(self, m: Message, lines: list, totals: dict, doc, layout) -> str:
         """DEC-091: the lot's quotation workbook, named as NJT names theirs; its file name, or "" if it couldn't be

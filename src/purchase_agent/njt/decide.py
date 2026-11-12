@@ -245,6 +245,8 @@ def _lot_row(r: dict) -> dict:
     file = lot.get("quotation") or ""
     status = (f"quoted: {lot['lines'] - lot['lines_not_priced']} of {lot['lines']} lines priced"
               if lot["lines"] else "nothing read")
+    if lot.get("units_not_read"):  # DEC-111: in the quotation, unpriced, for a person
+        status += f"; {lot['units_not_read']} units not read as laptops or desktops: price by hand (see the quotation)"
     if not lot.get("units_match_file", True):
         status += f"; the file holds {lot['expected_units']} units, the quotation {lot['units']}: check it"
     if lot.get("lines_spec_mismatch"):  # DEC-095: the web check found specs these models never came with

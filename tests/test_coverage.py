@@ -456,6 +456,56 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
     assert own("units").lot["units"] == 5 and (tmp_path / "quotations" / own("units").lot["quotation"]).exists()
 
 
+def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):
+    """DEC-111 (Vishesh's 260 list: 261 units, the quotation 179): the reader returned only the laptops and desktops,
+    and the monitors, switches and printers were left out of the quotation, the Lots row saying "check it". Every
+    line sent to the reader is in the quotation, as NJT's lot-quotation skill keeps every unit: a line the reader
+    didn't return has no price and says so, for a person to price by hand. Invented rows only."""
+    from openpyxl import Workbook
+
+    from purchase_agent.njt.extract import ColumnOf, FileLayout, SheetLayout
+
+    wb = Workbook()
+    wb.active.title = "Stock List"
+    rows = [["Sl No", "Asset type", "Serial No", "Model Name", "Processor"]]
+    rows += [[n, "Laptop", f"SNL{n:04d}", "Latitude 5490", "i5 8th"] for n in range(1, 6)]
+    rows += [[n, "Monitors", f"SNM{n:04d}", "-", "-"] for n in range(6, 9)]
+    rows += [[n, "Switch", f"SNS{n:04d}", "-", "-"] for n in range(9, 11)]
+    for row in rows:
+        wb.active.append(row)
+    wb.save(tmp_path / "assets.xlsx")
+    roles = ["detail", "device_type", "unit_id", "model", "processor"]
+    layout = FileLayout(sheets=[SheetLayout(sheet="Stock List", kind="stock_list", header_row=1,
+                                            columns=[ColumnOf(column=j, role=r) for j, r in enumerate(roles, start=1)])])
+    monkeypatch.setattr(pipeline, "read_layout", lambda llm, m, preview: SimpleNamespace(
+        parsed=layout, from_cache=True, usage=None))
+
+    def read(llm, message, chunk, context, model=None, max_output_tokens=None):  # the laptops only, as the model did
+        laptop = next(int(line.split(":")[0].split()[1]) for line in chunk.text.splitlines() if "Latitude" in line)
+        item = DocumentItem(**{**ITEM, "item_index": 0, "page": None, "row": laptop, "qty": None, "model_raw": "Latitude 5490"})
+        return SimpleNamespace(parsed=DocumentExtraction(document_kind="stock_list", items=[item], list_price_text=None,
+                                                         no_items_reason=None), from_cache=True, model="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract_document", read)
+    base = get_settings()
+    settings = base.model_copy(update={"documents": {**base.documents, "xlsx_enabled": True},
+                                       "lots": {"quotation_dir": str(tmp_path / "quotations")}})
+    pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=object(), export_files=True)
+    msg = _messages()[0].model_copy(update={"message_id": "assets", "text": "", "msg_type": "document",
+                                            "attachment_kind": "spreadsheet", "media_ref": str(tmp_path / "assets.xlsx")})
+    out = pipe.process(msg, [])
+    lot = next(r for r in out if r.record_id.endswith("-att")).lot
+    assert (lot["units"], lot["expected_units"], lot["units_match_file"]) == (10, 10, True), lot
+    assert lot["units_not_read"] == 5
+    unread = [r for r in out if r.lot_id and r.status == "not_read"]
+    assert sorted(r.qty for r in unread) == [2, 3] and all("price by hand" in r.reason for r in unread)
+    assert any("Monitors" in r.item for r in unread), [r.item for r in unread]
+    from purchase_agent.njt.decide import route
+
+    row = route([r.model_dump() for r in out])["Lots"][0]
+    assert "5 units not read as laptops or desktops" in row["status"] and "check it" not in row["status"], row["status"]
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the
