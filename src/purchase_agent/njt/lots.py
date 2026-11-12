@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from purchase_agent.core.documents import Grouping, Line
 from purchase_agent.njt import plain
-from purchase_agent.njt.extract import FileLayout, SheetLayout
+from purchase_agent.njt.extract import ColumnOf, FileLayout, SheetLayout
 
 READABLE = ("stock_list", "inspection_report", "rate_list")
 KEY_ROLES = {"device_type", "brand", "model", "processor", "generation", "ram", "storage", "screen", "touch",
@@ -62,6 +62,74 @@ def _read(layout: FileLayout, raw: dict[str, list[Line]]) -> list[SheetLayout]:
         if not (ids and listed and len(ids & listed) >= len(ids) / 2):
             keep.append(s)
     return keep
+
+
+JOINED_ROLES = ("ram", "storage", "working", "grade")  # what an inspection found wins over the list (DEC-114)
+CARRIED_ROLES = (*JOINED_ROLES, "detail")  # an inspection's columns that go with each unit
+
+
+def inspection_join(layout: FileLayout, raw: dict[str, list[Line]]) -> tuple[FileLayout, dict[str, list[Line]], set[str]]:
+    """DEC-114: a stock list with an inspection sheet of the same units (its unit ids mostly the list's; read once,
+    DEC-091): each unit's inspection row joined to its list row by serial, as NJT's lot-quotation skill does ("Join on
+    serial. Inspection wins where it exists"). RAM, storage, working and grade as found replace the list's, or are
+    added when the list has no such column, so units split by what was found; the inspection's notes go with the unit,
+    and a last column says whether it was inspected. Returns the layout with the columns added, the list sheets' rows
+    joined, and the inspection sheets used; the file's own rows are untouched (the quotation keeps the seller's
+    sheets as they are)."""
+    usable = [s for s in layout.sheets if s.kind in READABLE and s.sheet in raw and s.header_row is not None
+              and any(line.row == s.header_row for line in raw[s.sheet])
+              and {c.role for c in s.columns} & {"model", "processor"}]
+    checks = [s for s in usable if s.kind == "inspection_report"]
+    sheets, joined, used = list(layout.sheets), {}, set()
+    for lst in (s for s in usable if s.kind != "inspection_report"):
+        ids = _ids(lst, raw[lst.sheet])
+        qs = next((s for s in checks if (found := _ids(s, raw[s.sheet])) and ids and len(found & ids) >= len(found) / 2),
+                  None)
+        if qs is None:
+            continue
+        used.add(qs.sheet)
+        q_ids = [c.column - 1 for c in qs.columns if c.role == "unit_id"]
+        by_serial: dict[str, Line] = {}
+        for line in raw[qs.sheet]:
+            if line.row > qs.header_row:
+                for j in q_ids:
+                    if j < len(line.cells) and len(line.cells[j].strip()) >= 6:
+                        by_serial.setdefault(line.cells[j].strip().upper(), line)
+        q_head = next(line for line in raw[qs.sheet] if line.row == qs.header_row)
+        own = {c.role: c.column - 1 for c in lst.columns if c.role in JOINED_ROLES}
+        width = max(len(line.cells) for line in raw[lst.sheet])
+        columns, carried = list(lst.columns), []  # carried: (list column, inspection column, header of an added one)
+        for c in sorted(qs.columns, key=lambda c: c.column):
+            if c.role not in CARRIED_ROLES:
+                continue
+            if c.role in own:
+                carried.append((own[c.role], c.column - 1, ""))
+            else:
+                label = (q_head.cells[c.column - 1] if c.column - 1 < len(q_head.cells) else "") or c.role
+                carried.append((width, c.column - 1, f"{label} ({qs.sheet})"))
+                columns.append(ColumnOf(column=width + 1, role=c.role))
+                width += 1
+        columns.append(ColumnOf(column=width + 1, role="detail"))  # inspected or not
+        l_ids = [c.column - 1 for c in lst.columns if c.role == "unit_id"]
+        lines = []
+        for line in raw[lst.sheet]:
+            cells = list(line.cells) + [""] * (width + 1 - len(line.cells))
+            if line.row == lst.header_row:
+                for at, _, label in carried:
+                    cells[at] = label or cells[at]
+                cells[width] = "Inspection"
+            elif line.row > lst.header_row:
+                # every id column is tried: a list numbers its rows ("Sl No") beside the serial, both read as ids
+                hit = next((by_serial[v] for j in l_ids if j < len(line.cells)
+                            and (v := line.cells[j].strip().upper()) in by_serial), None)
+                for at, q, _ in carried:
+                    if hit and q < len(hit.cells) and hit.cells[q].strip():
+                        cells[at] = hit.cells[q].strip()
+                cells[width] = f"inspected ({qs.sheet})" if hit else "not inspected"
+            lines.append(Line(line.row, cells, line.count, list(line.members)))
+        joined[lst.sheet] = lines
+        sheets[sheets.index(lst)] = SheetLayout(sheet=lst.sheet, kind=lst.kind, header_row=lst.header_row, columns=columns)
+    return FileLayout(sheets=sheets), joined, used
 
 
 def grouping(layout: FileLayout, raw: dict[str, list[Line]]) -> dict[str, Grouping]:

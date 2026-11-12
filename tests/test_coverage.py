@@ -506,6 +506,62 @@ def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):
     assert "5 units not read as laptops or desktops" in row["status"] and "check it" not in row["status"], row["status"]
 
 
+def test_a_lists_inspection_sheet_is_joined_by_serial(monkeypatch, tmp_path):
+    """DEC-114 (Vishesh's 260 list: a QC tab of 36 units, 30 matching the list by serial, all priced as 8 GB + 256 GB
+    SSD, working): as NJT's lot-quotation skill does ("Join on serial. Inspection wins where it exists"), each unit's
+    inspection values go with its row: RAM, storage and working as found are read and split the units into their own
+    lines; the inspection's notes are in the quotation's Details, and a unit not inspected says so. Invented rows."""
+    from openpyxl import Workbook, load_workbook
+
+    from purchase_agent.njt.extract import ColumnOf, FileLayout, SheetLayout
+
+    wb = Workbook()
+    wb.active.title = "Stock List"
+    for row in [["Sl No", "Asset type", "Serial No", "Model Name", "Processor"],
+                *[[n, "Laptop", f"SN0000{n}", "Latitude 5490", "i5 8th"] for n in range(1, 5)]]:
+        wb.active.append(row)
+    qc = wb.create_sheet("QC")
+    for row in [["Model", "RAM", "SSD/HDD", "Condition", "Body A", "Serial No."],
+                ["5490", "8GB", "256GB", "Working", "A", "SN00001"], ["5490", "8GB", "512GB", "Working", "B", "SN00002"],
+                ["5490", "NO RAM", "256GB", "Not working", "C", "SN00003"]]:  # SN00004 not inspected
+        qc.append(row)
+    wb.save(tmp_path / "qc.xlsx")
+    layout = FileLayout(sheets=[
+        SheetLayout(sheet="Stock List", kind="stock_list", header_row=1, columns=[
+            ColumnOf(column=j, role=r) for j, r in enumerate(["unit_id", "device_type", "unit_id", "model", "processor"], 1)]),  # "Sl No" read as an id too, as the real layout did
+        SheetLayout(sheet="QC", kind="inspection_report", header_row=1, columns=[
+            ColumnOf(column=j, role=r) for j, r in enumerate(["model", "ram", "storage", "working", "detail", "unit_id"], 1)])])
+    monkeypatch.setattr(pipeline, "read_layout", lambda llm, m, preview: SimpleNamespace(parsed=layout, from_cache=True, usage=None))
+    sent = []
+
+    def read(llm, message, chunk, context, model=None, max_output_tokens=None):  # every line sent, as a reader would
+        sent.append(chunk.text)
+        rows = [int(line.split(":")[0].split()[1]) for line in chunk.text.split("ROWS:\n")[1].splitlines()[1:]]
+        items = [DocumentItem(**{**ITEM, "item_index": i, "page": None, "row": r, "qty": None}) for i, r in enumerate(rows)]
+        return SimpleNamespace(parsed=DocumentExtraction(document_kind="stock_list", items=items, list_price_text=None,
+                                                         no_items_reason=None), from_cache=True, model="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract_document", read)
+    base = get_settings()
+    settings = base.model_copy(update={"documents": {**base.documents, "xlsx_enabled": True},
+                                       "lots": {"quotation_dir": str(tmp_path / "quotations")}})
+    pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=object(), export_files=True)
+    msg = _messages()[0].model_copy(update={"message_id": "qc", "text": "", "msg_type": "document",
+                                            "attachment_kind": "spreadsheet", "media_ref": str(tmp_path / "qc.xlsx")})
+    out = pipe.process(msg, [])
+    assert all(w in sent[0] for w in ("512GB", "NO RAM", "Not working")), sent[0]  # the inspection's values are read
+    rows = [r for r in out if r.lot_id]
+    assert sorted(len(r.units) for r in rows) == [1, 1, 1, 1], [(r.row, r.units) for r in rows]  # found apart: 4 lines
+    lot = next(r for r in out if r.record_id.endswith("-att")).lot
+    assert lot["units"] == 4 and lot["units_match_file"]
+    details = load_workbook(tmp_path / "quotations" / lot["quotation"])["Details"]
+    values = [[c for c in r if c is not None] for r in details.iter_rows(values_only=True)]
+    assert any("Body A" in str(v) for v in values[0]) and {"A", "B", "C"} <= {c for r in values[1:] for c in r}, values
+    assert any("not inspected" in r for r in values[1:]), values
+    src = load_workbook(tmp_path / "quotations" / lot["quotation"])["SRC - Stock List"]
+    assert not any("512GB" in str(c) for r in src.iter_rows(values_only=True) for c in r)  # the seller's sheet as it was
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the

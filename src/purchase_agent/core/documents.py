@@ -102,7 +102,7 @@ def read(path: Path, *, pages_per_call: int, rows_per_call: int, max_pages: int,
     rows = sum(len(lines) for lines in raw.values())
     grouping = (layout(raw) if layout else None) or {}
     if grouping:
-        sheets = {name: group(raw[name], g) for name, g in grouping.items() if name in raw}
+        sheets = {name: group(g.lines or raw[name], g) for name, g in grouping.items() if name in raw}
     elif merge:
         sheets = {name: merge_repeats(lines) for name, lines in raw.items()}
     else:
@@ -267,6 +267,7 @@ class Grouping:
     key: list[int]  # the columns that tell devices apart: rows equal on these are one line
     sent: list[int]  # the columns the reader sees (the key, plus quantity and price)
     quantity: int | None = None  # a column counting units: its rows are not grouped (each already counts)
+    lines: list[Line] | None = None  # the rows to group when the caller joined more to them (an inspection's values)
 
 
 def group(lines: list[Line], g: Grouping) -> list[Line]:

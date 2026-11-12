@@ -275,6 +275,7 @@ class Pipeline:
         kind = m.attachment_kind
         own = dict(**self._base(m, "-att"), attachment_kind=kind)
         layouts: list[FileLayout] = []  # what each column holds (DEC-091), for the quotation's Details
+        joined: dict = {}  # DEC-114: list sheets with their inspection's values; and the inspection sheets used
 
         def layout(raw: dict) -> dict | None:
             """DEC-091: one small call names the columns, so rows are grouped on the device's own columns; if it
@@ -286,8 +287,14 @@ class Pipeline:
                 return None
             self.calls.append({"line": m.line_no, "source": "local cache" if result.from_cache else "api",
                                **({} if result.from_cache else result.usage.__dict__)})
-            layouts.append(result.parsed)
-            return lots.grouping(result.parsed, raw)
+            parsed, sheets, used = lots.inspection_join(result.parsed, raw)  # DEC-114: inspection wins, by serial
+            layouts.append(parsed)
+            joined.update(sheets=sheets, used=used)
+            groups = lots.grouping(parsed, {**raw, **sheets})
+            for name, lines in sheets.items():
+                if name in groups:
+                    groups[name].lines = lines
+            return groups
 
         try:
             doc = documents.read(path, pages_per_call=d["pages_per_call"], rows_per_call=d["rows_per_call"],
@@ -359,7 +366,7 @@ class Pipeline:
             totals = lots.summary(lines, self.s.pricing.cash_gst_factor, doc.units)
             lot = {**totals, "units_not_read": sum(r.qty or 0 for r in unread), "lot_ref": lots.lot_ref(m.text, _file_label(m)),
                    "list_price": "; ".join(dict.fromkeys(list_prices)),
-                   "quotation": self._quotation(m, lines, totals, doc, layouts[0] if layouts else None)}
+                   "quotation": self._quotation(m, lines, totals, doc, layouts[0] if layouts else None, joined)}
             status = "lot_quoted"
             read += (f"; quoted as a lot: {totals['units']} units in {totals['lines']} lines"
                      + (f", {totals['units_not_priced']} units not priced" if totals["units_not_priced"] else ""))
@@ -391,7 +398,7 @@ class Pipeline:
                                   item=listed, extracted={"model_raw": listed, "raw_span": listed}))
         return out
 
-    def _quotation(self, m: Message, lines: list, totals: dict, doc, layout) -> str:
+    def _quotation(self, m: Message, lines: list, totals: dict, doc, layout, joined: dict | None = None) -> str:
         """DEC-091: the lot's quotation workbook, named as NJT names theirs; its file name, or "" if it couldn't be
         written (the lot's row says so; nothing else depends on it)."""
         trader = m.sender or m.chat_name or m.sender_phone or "Trader"
@@ -419,7 +426,8 @@ class Pipeline:
         title = f"{trader} - {totals['units']} units - received {m.sent_at:%d %b %Y} - quotes per unit, GST included"
         try:
             lot_workbook.write(path, title=title, lines=lines, totals=totals, cash_factor=self.s.pricing.cash_gst_factor,
-                               raw=doc.sheets if doc else {}, layout=layout, basis=basis)
+                               raw=doc.sheets if doc else {}, layout=layout, basis=basis,
+                               details_from=_details_from(doc, joined))
         except Exception as e:  # the lot is recorded either way; its row says the file is missing
             print(f"quotation not written: {type(e).__name__}: {e}")
             return ""
@@ -656,6 +664,14 @@ def _with_cpu(it, tier: str | None, gen: int | None):
     if it.cpu_vendor is None and tier:
         update["cpu_vendor"] = "amd" if str(tier).startswith("ryzen") else "intel"
     return it.model_copy(update=update)
+
+
+def _details_from(doc, joined: dict | None) -> dict | None:
+    """DEC-114: the rows the quotation's Details reads: a list sheet joined with its inspection, the other sheets as
+    they are, the inspection sheets used left out (their units are the list's)."""
+    if not (doc and joined and joined.get("sheets")):
+        return None
+    return {**{n: rows for n, rows in doc.sheets.items() if n not in joined["used"]}, **joined["sheets"]}
 
 
 def _file_label(m: Message) -> str | None:

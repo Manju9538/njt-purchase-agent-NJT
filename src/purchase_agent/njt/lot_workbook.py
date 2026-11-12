@@ -55,7 +55,8 @@ def _header(ws, row: int, names: list[str]) -> None:
 
 
 def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_factor: float,
-          raw: dict[str, list[Line]], layout: FileLayout | None, basis: list[tuple[str, str]]) -> Path:
+          raw: dict[str, list[Line]], layout: FileLayout | None, basis: list[tuple[str, str]],
+          details_from: dict[str, list[Line]] | None = None) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "Summary"
@@ -107,7 +108,7 @@ def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_
     ws.freeze_panes = f"A{first}"
 
     details = wb.create_sheet("Details")
-    _details(details, lines, raw, layout)
+    _details(details, lines, details_from or raw, layout)  # DEC-114: with each unit's inspection, when joined
     basis_ws = wb.create_sheet("Pricing basis")
     for n, (label, value) in enumerate(basis, start=1):
         basis_ws.cell(n, 1, label).font = BOLD
