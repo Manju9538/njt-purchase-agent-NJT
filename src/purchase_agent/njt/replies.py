@@ -147,7 +147,9 @@ RECAP = {"en": ("Thanks sir. We have your offer as: {lines}, {confirmation}. Wil
                 "Thanks ji. Aapke offers humare paas aise hain:\n{lines}\nSab {confirmation}. Thodi der mein batate hain.")}
 
 
-def _recap_line(r: dict) -> str:
+def recap_line(r: dict, price: bool = True) -> str:
+    """The offer as the agent has it, in a line: the item, touch, graphics card, working, the Grade A answers, the
+    quantity, and (price) the trader's price per piece with its GST terms (DEC-078)."""
     e = r.get("extracted") or {}
     parts = [label(r)]
     if e.get("touch") is not None and not re.search(r"(?<![a-z-])(non-)?touch\b", parts[0]):  # unless the label says it
@@ -161,17 +163,42 @@ def _recap_line(r: dict) -> str:
             parts.append(f"{name}: {meaning}")
     if r.get("qty"):
         parts.append(f"{r['qty']} pcs")
-    if r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
+    if price and r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
         parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}")
     return ", ".join(parts)
 
 
 def recap(records: list[dict], confirmation: str, lang: str = "en") -> str:
     one, many = RECAP.get(lang, RECAP["en"])
-    lines = [_recap_line(r) for r in records]
+    lines = [recap_line(r) for r in records]
     if len(lines) == 1:
         return one.format(lines=lines[0], confirmation=confirmation)
     return many.format(lines="\n".join(f"- {line}" for line in lines), confirmation=confirmation)
+
+
+# DEC-118 (finish the flow): an offer handed to a person after the agent asked about it or countered it, the
+# chat's offers of one pass together: the offer as the agent has it and what is still to check; never a price
+CLOSING = {"en": ("Thanks sir. We have your offer as: {lines}.{todo} Our team will get back to you shortly.",
+                  "Thanks sir. We have your offers as:\n{lines}\nOur team will get back to you shortly."),
+           "hi": ("Thanks ji. Aapka offer humare paas aise hai: {lines}.{todo} Team aapko jaldi batayegi.",
+                  "Thanks ji. Aapke offers humare paas aise hain:\n{lines}\nTeam aapko jaldi batayegi.")}
+STILL_TO_CHECK = {"en": "Still to check: {what}.", "hi": "Abhi check karna hai: {what}."}
+STILL_TO_CHECK_SHORT = {"en": "still to check: {what}", "hi": "abhi check karna hai: {what}"}
+
+
+def closing(records: list[dict], todo: dict[str, str], lang: str = "en") -> str:
+    """DEC-118: the closing message; todo, by record id: what each offer still has to check, in words."""
+    one, many = CLOSING.get(lang, CLOSING["en"])
+    lang = lang if lang in STILL_TO_CHECK else "en"
+
+    def line(r: dict) -> str:
+        what = assumed(r, lang)
+        return recap_line(r, price=False) + (f" ({ASSUMING_SHORT[lang]} {what})" if what else "")
+    if len(records) == 1:
+        left = todo.get(records[0]["record_id"])
+        return one.format(lines=line(records[0]), todo=f" {STILL_TO_CHECK[lang].format(what=left)}" if left else "")
+    return many.format(lines="\n".join(f"- {line(r)}" + (f" ({STILL_TO_CHECK_SHORT[lang].format(what=left)})"
+                                                          if (left := todo.get(r["record_id"])) else "") for r in records))
 
 
 # DEC-074: an offer not in NJT's To Purchase. "this" when the message had nothing else; else the items named

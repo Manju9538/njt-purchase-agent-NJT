@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from purchase_agent.njt import replies, specs
-from purchase_agent.njt.conversation import EVERY_SEND
+from purchase_agent.njt.conversation import BURST_HOLDS, EVERY_SEND
 from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, prices, problems
 
 from purchase_agent.config import get_settings as _config_settings
@@ -598,6 +598,8 @@ def test_a_lot_is_quoted_to_the_trader_once_a_buyer_approves(tmp_path, monkeypat
     assert len(q) == 1 and q[0]["mode"] == "approve" and q[0]["reply_to"] == "lot", q
     assert "11.4 lakh" in q[0]["text"] and "cash" in q[0]["text"] and CONFIRM in q[0]["text"], q[0]["text"]
     assert "Approve Replies" in _lot_row(lot(c))["status"]
+    c.says("more", 2.5, "ok sir")  # the trader writing again doesn't drop the buyer's draft (it isn't about their message)
+    assert quotes(c, 2.6)[0]["status"] == "waiting"
     now = c.start + timedelta(minutes=3)
     c.talk.drafts([], now)
     assert quotes(c, 3)[0]["status"] == "waiting"  # never on its own
@@ -684,7 +686,8 @@ def test_messages_quote_what_they_are_about(tmp_path):
 def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     """DEC-063, DEC-083 (28 Oct): at most three counters on the ladder. A trader who still pushes after that,
     with a new price or a question about ours, goes to a person (Escalations) with the negotiation so far, and hears
-    "will check and get back"; a price question during it is part of that hand-over, not a separate Needs Reply row.
+    the closing message (DEC-118; "will check and get back" before it); a price question during it is part of that
+    hand-over, not a separate Needs Reply row.
     A question without a new price doesn't move our rate: it stays."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
@@ -700,7 +703,7 @@ def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     if handed_over:
         assert offer["status"] == "escalated" and offer["record"]["outcome"] == "needs_negotiation", offer["status"]
         assert "16k" in offer["record"]["reason"] and "counters" in offer["record"]["reason"], offer["record"]["reason"]
-        assert not counters_drafted and [r["action"] for r in out if r["action"].endswith("_hold")] == ["escalation_hold"]
+        assert not counters_drafted and [r["action"] for r in out if r["action"] in BURST_HOLDS] == ["handover_reply"]
         assert all(a["status"] == "with_offer" for a in c.store.asks(c.chat, ("open", "needs_reply", "with_offer"))), \
             c.store.asks(c.chat, ("open", "needs_reply", "with_offer", "answered"))
     else:
@@ -1074,7 +1077,8 @@ def test_a_holding_reply_covers_the_next_only_in_a_burst(tmp_path):
     """Run 16 (28 Oct): the Acer went to a person with "Noted sir, will check and get back to you"; three
     minutes and several questions later the Lenovo went to a person too, and the trader heard nothing: the Acer's
     "Noted" covered it. A holding reply covers the next of its kind only when the agent sent nothing in between
-    (five photos in a row still get one "Noted") (DEC-082)."""
+    (five photos in a row still get one "Noted") (DEC-082). The Lenovo, asked about first, hears the closing message
+    since DEC-118."""
     c = Chat(tmp_path)
     ask_njt = dict(outcome="ask_njt", tab="Escalations", reason="no sheet entry for this processor")
     c.says("acer", 0, "acer t4 8/256 10 pcs", [item(**ask_njt)])
@@ -1084,7 +1088,7 @@ def test_a_holding_reply_covers_the_next_only_in_a_burst(tmp_path):
     assert c.step(3)[-1]["action"] == "ask_missing"
     c.sent(3)
     c.says("rate", 4, "50k per piece", [item("details_answer", **dict(HP, **ask_njt))])
-    assert [r["action"] for r in c.step(5)].count("offer_hold") == 2, "the HP heard nothing"
+    assert "handover_reply" in [r["action"] for r in c.step(5)], "the HP heard nothing"
 
 
 def _asks_for(key, text):
@@ -1491,7 +1495,7 @@ def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_pa
     c.says("reply", 3, "display working fine")  # read as no offer: the question isn't answered
     out = c.step(5)
     assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "unclear_after_ask"
-    assert [(r["action"], r["reply_to"]) for r in out if r["action"].endswith("_hold")] == [("offer_hold", "reply")], out
+    assert [(r["action"], r["reply_to"]) for r in out if r["action"] in BURST_HOLDS] == [("handover_reply", "reply")], out
 
 
 def test_after_two_asks_the_agent_assumes_and_names_its_price_first(tmp_path):
@@ -1562,6 +1566,35 @@ def test_asked_for_our_rate_the_agent_still_asks_what_else_it_needs(tmp_path):
     c.says("touch", 8, "non touch", [item("details_answer", missing="price", **bare)])
     out = c.step(10)
     assert out[-1]["action"] == "counter_at_target" and "15.2k" in out[-1]["text"], out
+
+
+def test_an_offer_goes_to_a_person_once_with_what_the_agent_collected(tmp_path):
+    """DEC-118 (finish the flow, DEC-085 (4)-(5)): an offer NJT's sheet can't price (Ask NJT) went to a person at once,
+    unasked, and the trader heard "Noted sir". Its missing details are asked first; when the agent can do no more, it
+    goes to a person once: the Escalations row says why, what was stated and what wasn't answered, and the trader hears
+    one closing message, the offer as the agent has it and what is still to check, with no price."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Asus i5 8th 8/256 20 pcs", [item(
+        item="Asus i5-8 8/256", outcome="ask_njt", tab="Escalations", status="ask_njt", condition=None,
+        missing="price, condition", reason="brand not in NJT's sheet", their_price_inr=None, ratio=None, target_inr=None)])
+    assert c.offer()["status"] == "open", c.offer()  # collects first
+    first = c.step(2)
+    assert [r["action"] for r in first] == ["ask_missing"], first  # no "noted" yet
+    c.sent(3)
+    keys = ["price", "condition"]
+    c.talk._save(c.offer(), waiting="ask", field=",".join(keys), asked=keys, ask_times={k: 2 for k in keys},
+                 since=(c.start + timedelta(minutes=3)).isoformat())
+    c.says("ok", 5, "ok sir")  # answers neither, the second time
+    out = c.step(7)
+    o = c.offer()
+    assert (o["status"], o["record"]["outcome"]) == ("escalated", "ask_njt"), (o["status"], o["record"]["outcome"])
+    note = o["record"]["reason"]
+    assert "brand not in NJT's sheet" in note and "Not answered: price, grade" in note and "Stated: Asus" in note, note
+    closing = [r for r in out if r["action"] == "handover_reply"]
+    assert len(closing) == 1 and not [r for r in out if r["action"].endswith("_hold")], out
+    text = closing[0]["text"]
+    assert "We have your offer as: Asus i5 8th 8/256" in text and "Still to check: price, grade" in text, text
+    assert not problems(msg(text, "handover_reply", walk=None), ctx(label_numbers=label_numbers(["Asus i5 8th 8/256"]))), text
 
 
 def test_a_new_price_with_a_question_is_one_negotiation(tmp_path):

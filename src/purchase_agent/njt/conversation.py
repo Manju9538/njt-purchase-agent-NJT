@@ -105,7 +105,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
          "not_needed": ("not_needed", None)}  # an offer NJT doesn't need: said so, its items named (DEC-074)
-BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold"}  # DEC-115: one of these covers the others in a burst
+BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 HOLD_ORDER = {"list": 0, "offer": 1, "question": 2}  # the list's goes first: it asks the lot's facts (DEC-091)
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
@@ -291,6 +291,7 @@ class Conversation:
         self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
         self.carry = None  # (message, record, the offer's record) → the record laid over the offer, or None (DEC-060)
         self.assume = None  # (record, details) → the record priced on what is assumed for them, or None (DEC-117)
+        self._closing: dict[str, list[tuple[dict, str | None]]] = {}  # offers handed over this pass, by chat (DEC-118)
         self.counts: dict[str, int] = {}
         ask_order = s.decide["ask_order"]
         self.pairs = {f: "+".join(group) for group in s.decide.get("ask_together") or [] for f in group}
@@ -474,9 +475,13 @@ class Conversation:
                 r = {**r, "flags": _with_flag(r.get("flags"), "reopened")}
             self._save(prev, SUPERSEDED)
         status = HUMAN if prev and prev["status"] == HUMAN else status_for(r)
+        after = None
+        if status == ESCALATED and self._collects_first(r, prev):  # asked first, a person at the end (DEC-118)
+            after, status = {"outcome": r.get("outcome"), "reason": r.get("reason") or ""}, OPEN
+            r = {**r, "outcome": "incomplete", "tab": OFFERS_LOG}
         thread = prev["thread_id"] if prev else r["record_id"]
         offer = {"offer_id": r["record_id"], "chat_id": m.chat_id, "thread_id": thread, "status": "",
-                 "record": {**r, "thread_id": thread}, "state": dict(prev["state"]) if prev else new_state()}
+                 "record": {**r, "thread_id": thread}, "state": {**(dict(prev["state"]) if prev else new_state()), "after": after}}
         if which:
             offer["state"]["which"] = which  # asked first: that offer, or a new one (DEC-071)
             offer["record"]["sheet_hidden"] = True  # no row until it is settled (DEC-077)
@@ -736,9 +741,11 @@ class Conversation:
 
     def _cancel(self, chat_id: str | None, why: str, everything: bool = False) -> None:
         """Cancel unsent drafts about offers: what they said may be out of date. Replies about no offer (the
-        requirement list, an opt-out confirmation) still go, unless a person took over: then nothing does."""
+        requirement list, an opt-out confirmation) and a lot's quote waiting for a buyer (DEC-116: about the lot, not
+        the trader's latest message; _lot_quotes replaces it when its price changes) still go, unless a person took
+        over: then nothing does."""
         for row in self.store.outgoing(UNSENT, chat_id):
-            if not row["offer_ids"] and not everything:
+            if (not row["offer_ids"] or row["action"] == "lot_quote") and not everything:
                 continue
             self.store.update_outgoing(row["reply_id"], status="cancelled", detail=why)
             self._release(row)
@@ -779,8 +786,9 @@ class Conversation:
             draft = self.store.outgoing_by_id(had["reply_id"]) if had and not had.get("sent_at") else None
             unsent = draft if draft and draft["status"] in UNSENT else None
             if not want:
-                if unsent:  # the buyer cleared their offer: the draft goes too
-                    self.store.update_outgoing(unsent["reply_id"], status="cancelled", detail="the offer for the lot was cleared")
+                if unsent:  # the buyer cleared their offer, or the trader now asks NJT's quote or less: a buyer decides
+                    self.store.update_outgoing(unsent["reply_id"], status="cancelled",
+                                               detail="no price to offer now: our_offer cleared, or their ask is within NJT's quote")
                     self.store.save_records([{**rec, "lot": {**lot, "quote": None}}])
                 continue
             until, last = self.store.takeover_until(chat), self.store.last_inbound_at(chat)
@@ -866,6 +874,7 @@ class Conversation:
                 self._next(chat, free, now)
             elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
                 self._thank(chat, [o for o in free if not self._unchecked(o)], now)
+        self._close_loops(now)  # one closing message per chat for what went to a person (DEC-118)
 
     def _with_a_buyer(self, chat: str) -> bool:
         """Every message the chat waits on is a draft for a buyer (approve or suggest): no question to the trader."""
@@ -986,7 +995,7 @@ class Conversation:
         priced (a new version of the offer, through the pipeline), the price left for the agent to name first.
         (the offer to go on with, whether the agent names its price first); None: a person (conversation.finish_flow
         off, or a detail with no default)."""
-        if not self.s.conversation.get("finish_flow"):
+        if not self.s.conversation.get("finish_flow") or o["state"].get("after"):  # only a person can price it
             return None
         lacking = set().union(*(_lacking(o["record"], k) for k in ended))
         price = "price" in lacking and self._price_first() != "off"
@@ -1088,7 +1097,8 @@ class Conversation:
             left = any((k := self._ask_key(f, missing)) and k not in o["state"]["asked"] for f in self.asks)
             if asks_off or not left:  # a question still to ask, for this offer or another, waits for its turn
                 why = "the agent's questions are switched off" if asks_off else "the agent has no question left for it"
-                self._hand_over(chat, o, f"missing {plain.fields(o['record'].get('missing'))}: {why}", now)
+                done = o["state"].get("after") and not missing  # collected: only why it needs a person (DEC-118)
+                self._hand_over(chat, o, "" if done else f"missing {plain.fields(o['record'].get('missing'))}: {why}", now)
         cap = self.s.negotiation["max_agent_messages"]  # 2. counters on the ladder (DEC-083)
         for o in [o for o in open_ if o["record"].get("outcome") == "above_band" and self._lot(o) and not _listed(o)]:
             self._hand_over(chat, o, "above our price, with one price for the whole batch: a lot, so the agent sends no "
@@ -1415,9 +1425,56 @@ class Conversation:
                    hold: str = "offer", quote: str | None = None) -> None:
         """An offer the agent can't take further goes to a person (Escalations), and the trader hears it was noted
         (DEC-056, DEC-058, DEC-062): never left waiting silently. The holding reply quotes `quote`, else the message
-        the offer's latest version came in."""
+        the offer's latest version came in. With finish_flow (DEC-118): an offer collected first goes with why it
+        needed a person in the first place; one the agent asked about or countered goes with a note of what was
+        stated, assumed and not answered, and the trader hears one closing message for the chat's offers handed over
+        in this pass (the offer as the agent has it, what is still to check, no price) instead of "noted"."""
+        if after := o["state"].get("after"):
+            outcome, reason = after.get("outcome") or outcome, "; ".join(filter(None, [after.get("reason"), reason]))
+        if (self.s.conversation.get("finish_flow") and (o["state"]["asked"] or o["state"]["counters"])
+                and mode(self.s, "handover_reply") != "off"):
+            self._escalate(o, outcome, self._handover_note(o, reason))
+            self._closing.setdefault(chat, []).append((o, quote))
+            return
         self._escalate(o, outcome, reason)
         self._hold(chat, now, quote or o["record"]["message_id"], hold)
+
+    def _handover_note(self, o: dict, reason: str) -> str:
+        """DEC-118: what a buyer needs to take an offer over, once: why it ended, what the trader stated, what the agent
+        assumed and what wasn't answered; our target and the most we can pay when no counter already said them."""
+        r, st = o["record"], o["state"]
+        parts = [reason.rstrip("."), f"Stated: {replies.recap_line(r)}"]
+        if words := replies.assumed(r):
+            parts.append(f"Assumed: {words}")
+        if left := [k for k in st["asked"] if _lacking(r, k)]:
+            parts.append(f"Not answered: {plain.fields(','.join(left))}")
+        if not st["counters"] and (p := self._prices(o)):
+            divisor = self.s.pricing.gst_compare_divisors.get(r.get("gst_terms") or "unknown", 1.0)
+            parts.append(f"Our target: {replies.shorthand(round(r['target_inr'] * divisor))}; the most we can pay: "
+                         f"{replies.shorthand(round(p[1]))}{replies.GST_WORDS['en'].get(r.get('gst_terms') or '', '')}")
+        return ". ".join(parts) + "."
+
+    def _close_loops(self, now: datetime) -> None:
+        """DEC-118: one closing message per chat for the offers handed over in this pass (_hand_over)."""
+        for chat, handed in self._closing.items():
+            records = [o["record"] for o, _ in handed]
+            todo = {r["record_id"]: plain.fields(",".join(k for k in o["state"]["asked"] if _lacking(r, k)))
+                    for (o, _), r in zip(handed, records)}
+            quotes = {q or o["record"]["message_id"] for o, q in handed}
+            self._out(chat, [], "handover_reply", None, replies.closing(records, todo, self.lang(chat, now)), now,
+                      reply_to=quotes.pop() if len(quotes) == 1 else None, label_models=[replies.label(r) for r in records])
+        self._closing = {}
+
+    def _collects_first(self, r: dict, prev: dict | None) -> bool:
+        """DEC-118 (finish the flow, DEC-085): an offer only a person can price (Ask NJT, Grade B, an impossible
+        config, a large lot) is asked what it lacks first and handed over once, at the end: when it lacks something
+        the agent can ask, or the agent was already asking about it. Never a stock list's row."""
+        if not self.s.conversation.get("finish_flow") or r.get("item_index") is None or _listed({"record": r}):
+            return False
+        only_a_person = (r.get("outcome") in ("ask_njt", "large_lot") or r.get("status") == "grade_b"
+                         or "impossible_config" in _flags(r))
+        talked = bool(prev and (prev["state"]["asked"] or prev["state"]["counters"]))
+        return only_a_person and bool(_missing(r) or talked)
 
     def _countered(self, chat: str, about: str | None = None) -> list[dict]:
         """The chat's offers we have countered and that are still above the band: a negotiation in progress. Only
