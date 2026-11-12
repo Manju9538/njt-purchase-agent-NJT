@@ -655,10 +655,11 @@ def test_no_question_goes_silent(tmp_path):
 
 
 def test_holding_replies_by_kind(tmp_path):
-    """DEC-058: what goes to a person is acknowledged by kind, each reply quoting its own message. A photo ("noted"),
-    a stock list ("got the list") and a question only a person can answer each get theirs in one go, never held back
-    by each other; a second photo in the same burst is covered by one reply quoting the later; another photo within
-    conversation.hold_same_kind_minutes gets none, one after it its own. A buyer's reply clears any still due."""
+    """DEC-058, DEC-115: what goes to a person is acknowledged, quoting its message, but one burst hears one holding
+    reply (Vishesh's test, 11 Nov: "Got the list", "Noted sir", "Let me check with the team" in one go): a photo, a
+    stock list and a question only a person can answer, sent together, get the list's ("got the list", which asks the
+    lot's facts), covering the rest; another photo within conversation.hold_same_kind_minutes, nothing sent since,
+    gets none, one after it its own. A buyer's reply clears any still due."""
     from datetime import datetime, timedelta
 
     from purchase_agent.core.message import Message
@@ -694,13 +695,13 @@ def test_holding_replies_by_kind(tmp_path):
     comes("question-1", 2, asks=("payment_pickup_po",))
     comes("photo-2", 3, "photo")
     talk.step(start + timedelta(minutes=5))
-    assert sorted(holds()) == [("escalation_hold", "question-1"), ("list_hold", "list-1"), ("offer_hold", "photo-2")], holds()
+    assert holds() == [("list_hold", "list-1")], holds()  # one for the burst: the list's covers the photo and question
     comes("photo-3", 5 + gap / 2, "photo")
     talk.step(start + timedelta(minutes=6 + gap / 2))
-    assert len(holds()) == 3, holds()  # the "noted" of a few minutes ago covers it
+    assert len(holds()) == 1, holds()  # the reply of a few minutes ago covers it
     comes("photo-4", 6 + gap, "photo")
     talk.step(start + timedelta(minutes=8 + gap))
-    assert holds()[-1] == ("offer_hold", "photo-4") and len(holds()) == 4, holds()
+    assert holds()[-1] == ("offer_hold", "photo-4") and len(holds()) == 2, holds()
     comes("photo-5", 9 + gap, "photo")
     comes("buyer", 9.5 + gap, direction="echo")
     assert not store.holds_due()

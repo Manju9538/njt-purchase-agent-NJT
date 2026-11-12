@@ -104,6 +104,8 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
          "not_needed": ("not_needed", None)}  # an offer NJT doesn't need: said so, its items named (DEC-074)
+BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold"}  # DEC-115: one of these covers the others in a burst
+HOLD_ORDER = {"list": 0, "offer": 1, "question": 2}  # the list's goes first: it asks the lot's facts (DEC-091)
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
 APPROVAL = "Needs your approval"  # how a counter's detail in Approve Replies starts when a buyer must approve it
@@ -777,8 +779,8 @@ class Conversation:
             if not self._quiet(chat, now):
                 continue
             if chat in holds:  # an offer or photo went to a person ("noted"), a list came ("got the list")
-                for kind, held in holds[chat].items():
-                    self._hold(chat, now, held, kind)
+                for kind, held in sorted(holds[chat].items(), key=lambda kv: HOLD_ORDER.get(kv[0], len(HOLD_ORDER))):
+                    self._hold(chat, now, held, kind)  # one "will check and get back" for the burst (DEC-115)
                 self.store.clear_holds(chat)
             if chat in open_asks and self._asks(chat, now):
                 continue  # the agent asked for their best price: that answer comes first
@@ -1121,9 +1123,10 @@ class Conversation:
         self._count("questions for a person")
 
     def _hold(self, chat: str, now: datetime, reply_to: str | None, kind: str) -> bool:
-        """A holding reply of this kind quoting the trader's message (DEC-058). Kinds never hold each other back; one
-        of the same kind within conversation.hold_same_kind_minutes, with nothing sent since, covers this one (five
-        photos in a row: one "noted"; DEC-082)."""
+        """A holding reply of this kind quoting the trader's message (DEC-058). One within
+        conversation.hold_same_kind_minutes, with nothing sent since, covers this one (five photos in a row: one
+        "noted"; DEC-082), whatever its kind among a list, an offer or photo and a question (DEC-115: one "will check
+        and get back" for a burst)."""
         action, texts = HOLDS[kind]
         if kind == "not_needed":  # the offers of that message NJT doesn't need, named unless they were all of it
             items = [o for o in self.store.offers(chat, (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED))
@@ -1143,7 +1146,8 @@ class Conversation:
                 texts = replies.HELLO  # mid-conversation: just "Hello sir!"
         within = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
         sent = self.store.outgoing(EVERY_SEND, chat)
-        last = next((r for r in reversed(sent) if r["action"] == action
+        covering = BURST_HOLDS if action in BURST_HOLDS else {action}
+        last = next((r for r in reversed(sent) if r["action"] in covering
                      and now - datetime.fromisoformat(r["created_at"]) < within), None)
         if last and not [r for r in sent if datetime.fromisoformat(r["created_at"]) > datetime.fromisoformat(last["created_at"])]:
             return False  # a burst: nothing went since that one, so it covers this one too (DEC-082)
