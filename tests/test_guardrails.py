@@ -1487,10 +1487,11 @@ def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_pa
     """DEC-062 (26 Oct): "display working fine", sent to "All pieces working?", didn't answer it, so the offer went
     to a person, but the trader heard nothing and sent the offer again. Now they hear it was noted, quoting their
     reply. Since DEC-078 a question goes to a person when it was passed over twice: this one went twice. Since
-    DEC-117 only a detail with no safe default does (the grade here): working, touch and the like are assumed."""
+    DEC-117 only a detail with no safe default does (the generation here): working, touch, the grade (As Is, DEC-119)
+    and the like are assumed."""
     c = Chat(tmp_path)
-    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition", condition=None)])
-    c.talk._save(c.offer(), waiting="ask", field="condition", asked=["condition"], ask_times={"condition": 2},
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="cpu_gen")])
+    c.talk._save(c.offer(), waiting="ask", field="cpu_gen", asked=["cpu_gen"], ask_times={"cpu_gen": 2},
                  since=(c.start + timedelta(minutes=1)).isoformat())
     c.says("reply", 3, "display working fine")  # read as no offer: the question isn't answered
     out = c.step(5)
@@ -1502,29 +1503,30 @@ def test_after_two_asks_the_agent_assumes_and_names_its_price_first(tmp_path):
     """DEC-117 (finish the flow, DEC-085; NJT's 11 Nov test: both offers went to a person after the rate was asked
     twice, while the trader asked for ours): the details still missing after two asks that have a safe default are
     assumed and priced (the pipeline, through the conversation's assume hook), and with no price of theirs the agent
-    names its own first, on the ladder's first step (DEC-083), naming what it assumed. Assumed: a buyer approves it."""
+    names its own first, on the ladder's first step (DEC-083), naming what it assumed (the grade: As Is, DEC-119).
+    Assumed: a buyer approves it."""
     c = Chat(tmp_path)
     seen = []
 
     def assume(record: dict, fields: list[str]) -> dict:
         seen.extend(fields)
         return {**record, "status": "incomplete", "outcome": "incomplete", "missing": "price", "target_inr": 16000.0,
-                "extracted": {**record["extracted"], "touch": False, "gpu_gb": 0, "ram_gb": 0},
-                "flags": "touch_assumed, gpu_assumed, ram_assumed_none"}
+                "condition": "as_is", "extracted": {**record["extracted"], "touch": False, "gpu_gb": 0, "ram_gb": 0},
+                "flags": "touch_assumed, gpu_assumed, ram_assumed_none, condition_assumed_as_is, working_assumed"}
 
     c.talk.assume = assume
-    keys = ["price", "ram_gb", "touch", "gpu_gb"]
-    c.says("offer", 0, "Dell 5490 i5 8th 20 pcs", [item(outcome="incomplete", missing="price, ram_gb, touch, gpu_gb",
-                                                        their_price_inr=None, ratio=None, target_inr=None)])
+    keys = ["price", "ram_gb", "condition+working", "touch", "gpu_gb"]
+    c.says("offer", 0, "Dell 5490 i5 8th 20 pcs", [item(outcome="incomplete", missing="price, ram_gb, condition, working, touch, gpu_gb",
+                                                        their_price_inr=None, ratio=None, target_inr=None, condition=None)])
     c.talk._save(c.offer(), waiting="ask", field=",".join(keys), asked=keys, ask_times={k: 2 for k in keys},
                  since=(c.start + timedelta(minutes=1)).isoformat())
     c.says("reply", 3, "rate you tell")  # answers none of them, the second time
     out = c.step(5)
-    assert c.offer()["status"] == "open" and sorted(seen) == ["gpu_gb", "ram_gb", "touch"], (c.offer()["status"], seen)
+    assert c.offer()["status"] == "open" and sorted(seen) == ["condition", "gpu_gb", "ram_gb", "touch", "working"], seen
     counter = [r for r in out if r["action"] == "counter_at_target"]
     assert len(counter) == 1 and counter[0]["mode"] == "approve", out
     text = counter[0]["text"]
-    assert "15.2k" in text and all(w in text for w in ("non-touch", "no graphics card", "no RAM")), text
+    assert "15.2k" in text and all(w in text for w in ("As Is", "non-touch", "no graphics card", "no RAM")), text
     assert not problems(msg(text, walk_aways={LABEL: 16800.0}), ctx()), text
 
 

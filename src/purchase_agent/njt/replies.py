@@ -104,9 +104,9 @@ COUNTER_MANY = {"first": {"en": ["Our rates, {confirmation}:"], "hi": ["Humare r
 # DEC-117: what was assumed after the asks, named with our price (the GST terms show in the price itself)
 ASSUMING = {"en": "Assuming {what}.", "hi": "Ye maan ke: {what}."}
 ASSUMING_SHORT = {"en": "assuming", "hi": "maan ke:"}
-ASSUMED_WORDS = {"en": {"touch_assumed": "non-touch", "gpu_assumed": "no graphics card", "working_assumed": "all pieces working",
+ASSUMED_WORDS = {"en": {"condition_assumed_as_is": "As Is", "touch_assumed": "non-touch", "gpu_assumed": "no graphics card", "working_assumed": "all pieces working",
                         "ram_assumed_none": "no RAM", "storage_assumed_none": "no SSD"},
-                 "hi": {"touch_assumed": "non-touch", "gpu_assumed": "graphics card nahi", "working_assumed": "saare pieces working",
+                 "hi": {"condition_assumed_as_is": "As Is", "touch_assumed": "non-touch", "gpu_assumed": "graphics card nahi", "working_assumed": "saare pieces working",
                         "ram_assumed_none": "RAM nahi", "storage_assumed_none": "SSD nahi"}}
 SCREEN_WORDS = {"en": '{size}" screen', "hi": '{size}" screen'}
 BEST_PRICE = {"en": ["What's your best price?", "What's the best you can do?"],  # DEC-046: never a price

@@ -113,7 +113,8 @@ ASSUMED_FLAGS = {"working": "working_assumed", "touch": "touch_assumed", "gpu_gb
 # DEC-117: what an offer's questions left unanswered after the asks, assumed (decide.assume_after_asks)
 AFTER_ASKS_FLAGS = {"touch": "touch_assumed", "gpu_gb": "gpu_assumed", "working": "working_assumed",
                     "screen_in": "screen_assumed", "ram_gb": "ram_assumed_none", "storage_gb": "storage_assumed_none",
-                    "gst_terms": "gst_terms_assumed_cash"}
+                    "gst_terms": "gst_terms_assumed_cash", "condition": "condition_assumed_as_is"}
+AFTER_ASKS_KEYS = {"condition": "condition_norm"}  # a missing detail's name → the reading's field it fills
 UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
             "gst_terms": "unknown"}  # an item field's "not written", besides null
 READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence"}  # each reading's own: never carried
@@ -580,16 +581,17 @@ class Pipeline:
 
     def assumed(self, m: Message, r: dict, fields: list[str]) -> Record | None:
         """DEC-117 (finish the flow, DEC-085): an offer whose questions ran out, laid over the offer as it was read with
-        what decide.assume_after_asks gives each of these details (non-touch, no graphics card, working, cash; no RAM
-        and no SSD priced as none), the screen from the model when its specs give one size (else the config's), each
-        flagged; then priced and decided again. None when none of them has a default."""
+        what decide.assume_after_asks gives each of these details (non-touch, no graphics card, working, cash, As Is
+        (DEC-119); no RAM and no SSD priced as none), the screen from the model when its specs give one size (else the
+        config's), each flagged; then priced and decided again. None when none of them has a default."""
         before, values = r.get("extracted"), self.s.decide.get("assume_after_asks") or {}
         update, flags = {}, []
         for f in (f for f in fields if f in values and before):
             if f == "screen_in" and (size := self._model_screen(before)):
                 update[f], flag = size, "screen_from_model"
             else:
-                update[f], flag = values[f], AFTER_ASKS_FLAGS[f]
+                update[AFTER_ASKS_KEYS.get(f, f)] = values[f]
+                flag = f"condition_assumed_{values[f]}" if f == "condition" else AFTER_ASKS_FLAGS[f]
             flags.append(flag)
         if not update:
             return None

@@ -355,7 +355,8 @@ def test_an_offer_whose_questions_ran_out_is_priced_on_what_is_assumed(engine, m
     """DEC-117 (finish the flow, DEC-085): a detail the trader still hadn't given after two asks sent the offer to a
     person. Now what has a safe default is assumed and priced, each assumption flagged: non-touch, no graphics card,
     all pieces working, cash; no RAM and no SSD priced as none (the template's NO RAM and no-drive rows); the screen
-    from the model when its specs give one size, else 14". The price itself is never assumed."""
+    from the model when its specs give one size, else 14"; As Is for the grade (DEC-119). The price itself is never
+    assumed."""
     from datetime import datetime, timezone
 
     from purchase_agent.core.message import Message
@@ -368,21 +369,23 @@ def test_an_offer_whose_questions_ran_out_is_priced_on_what_is_assumed(engine, m
                 direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
     bare = dict(item_index=1, raw_span="", references_previous=False, cpu_vendor="intel", ram_gb=None, ram_type=None,
                 storage_gb=None, storage_type=None, storage2_gb=None, storage2_type=None, screen_in=None, touch=None,
-                gpu=None, working="unknown", condition_raw="as is", condition_norm="as_is", battery_raw=None,
+                gpu=None, working="unknown", condition_raw=None, condition_norm="unknown", battery_raw=None,
                 display_raw=None, paint_raw=None, gpu_gb=None, paint_check=None, screen_check=None, battery_check=None,
                 qty=20, price_text=None, price_kind="unknown", gst_terms="unknown", location=None, llm_confidence="high",
                 brand="Dell", device_type="laptop", model_raw="5490", cpu_tier="i5", cpu_gen=8)
     versions = dict(model="stub", prompt_version="stub", intent="new_offer")
     asked = pipe.item(m, "-1", ExtractedItem(**bare), versions)
     assert asked.status == "incomplete" and not asked.target_inr, asked.missing
-    fields = ["ram_gb", "storage_gb", "touch", "gpu_gb", "working", "screen_in", "gst_terms"]
+    fields = ["ram_gb", "storage_gb", "touch", "gpu_gb", "working", "screen_in", "gst_terms", "condition"]
     got = pipe.assumed(m, asked.model_dump(), fields)
     flags = set(got.flags.split(", "))
     assert got.target_inr and got.missing == "price", (got.status, got.missing, got.reason)
     assert {"ram_assumed_none", "storage_assumed_none", "touch_assumed", "gpu_assumed", "working_assumed",
-            "screen_assumed", "gst_terms_assumed_cash"} <= flags, flags
+            "screen_assumed", "gst_terms_assumed_cash", "condition_assumed_as_is"} <= flags, flags
+    assert got.condition == "as_is" and got.target_basis == "as_is", (got.condition, got.target_basis)
     stated = pipe.item(m, "-2", ExtractedItem(**{**bare, "ram_gb": 8, "storage_gb": 256, "storage_type": "ssd", "touch": False,
-                                                 "gpu_gb": 0, "working": "working", "screen_in": 14.0, "gst_terms": "cash"}), versions)
+                                                 "gpu_gb": 0, "working": "working", "screen_in": 14.0, "gst_terms": "cash",
+                                                 "condition_norm": "as_is"}), versions)
     assert stated.target_inr > got.target_inr  # no RAM, no SSD: priced below the same machine with them
 
     class Found:  # the model's specs, as the web check cached them (DEC-095): one screen size

@@ -89,6 +89,7 @@ decide:
     ram_gb: 0                         # no RAM: the template's NO RAM row
     storage_gb: 0                     # no SSD/HDD: the template's no-drive row
     gst_terms: cash                   # the conservative one (DEC-054)
+    condition: as_is                  # DEC-119: the grade, As Is (the lower target)
   max_idle_replies: 2                # DEC-084: replies in a row that settle none of our questions; then the asking stops, as above
   # DEC-034: questions to traders go one per message; only a linked pair shares one, never more than 2.
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
@@ -363,4 +364,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.62.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.63.0"               # on every record, with the model, prompt version and config hash
