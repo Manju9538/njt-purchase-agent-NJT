@@ -313,8 +313,7 @@ GATES = [
 @pytest.mark.parametrize("name, trader, change, counter, escalated, hold", [
     ("a lot seller's offer priced per piece: a counter, for a buyer", {**ENABLED, "lot_seller": "TRUE"}, {}, True, False, None),
     ("one price for the whole batch: a lot", ENABLED, {"extracted": {"price_kind": "lot"}}, False, True, "offer_hold"),
-    ("a stock list pasted as text: a lot", ENABLED, {"flags": "text_stock_list"}, False, False, "list_hold"),
-], ids=["lot seller, per piece", "lot price", "text list"])
+], ids=["lot seller, per piece", "lot price"])  # a list pasted as text is a lot whose rows are never offers (DEC-094)
 def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, escalated, hold):
     """DEC-061: whether an offer is a lot, and so gets no price from the agent, is decided by the offer (a file, a
     text list of more than decide.text_list_over_items items, one price for the whole batch), not by the trader's
@@ -865,12 +864,14 @@ def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second,
     assert len({o["thread_id"] for o in c.store.offers(c.chat, ("open",))}) == offers
 
 
-def test_a_list_row_offer_from_before_lots_is_closed_without_a_question(tmp_path):
+@pytest.mark.parametrize("old_row", [{"attachment_kind": "spreadsheet", "row": 5}, {"flags": "text_stock_list"}],
+                         ids=["a file's row", "a text list's item"])
+def test_a_list_row_offer_from_before_lots_is_closed_without_a_question(tmp_path, old_row):
     """DEC-107 (NJT's redeploy, 12 Nov): the old build made each row of a stock list its own offer; the new build
     kept them open, drafted one question for all 68 and wrote their rows back to the Offers Log. A list row that
     belongs to no lot is closed at the next pass: no question, no row of its own, its drafts cancelled."""
     c = Chat(tmp_path)
-    c.says("old", 0, "", [asking("price", attachment_kind="spreadsheet", row=5, status="incomplete")])
+    c.says("old", 0, "", [asking("price", status="incomplete", **old_row)])
     c.store.add_outgoing({"reply_id": "draft-68", "chat_id": c.chat, "phone": f"+{c.chat}", "offer_ids": ["old-1"],
                           "action": "ask_missing", "mode": "suggest", "text": "A few details please: …",
                           "status": "suggested", "detail": None, "created_at": c.start.isoformat(),
