@@ -843,6 +843,28 @@ def test_an_offer_split_off_in_an_answer_keeps_the_offers_details(tmp_path):
     assert (e["brand"], e["ram_gb"], e["storage_gb"], split["record"]["qty"]) == ("Dell", 16, 512, 20), (e, split["record"]["qty"])
 
 
+RYZEN = {"item": "ryzen_5 16/256", "their_price_inr": None, "ratio": None, "extracted": {
+    "brand": None, "model_raw": None, "cpu_tier": "ryzen_5", "cpu_gen": None, "ram_gb": 16, "storage_gb": 256,
+    "price_text": None, "price_kind": "unknown", "gst_terms": "unknown"}}
+
+
+@pytest.mark.parametrize("second, minute, offers", [
+    ("Ryzen 5 pro good condition 16gb 256", 0.1, 1),  # the same machine again, a moment later: one offer
+    ("Ryzen 5 pro 16gb 256gb 15k", 0.1, 2),  # a price one doesn't have: two offers (two batches)
+    ("Ryzen 5 pro 16gb 256gb", 40, 2),  # long after: maybe another batch, kept apart
+])
+def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second, minute, offers):
+    """DEC-106 (Vishesh's test, 11 Nov): "Ryzen 5pro 16gb 256gb" then "Ryzen 5 pro good condition 16gb 256" made
+    two offers, since the same item needed a brand and a model; the trader's answer then fit both and went to a person.
+    An item with no model, sent again within conversation.same_item_minutes with the same specs and no other price,
+    is that offer."""
+    c = Chat(tmp_path)
+    c.says("a", 0, "Ryzen 5pro 16gb 256gb", [asking("price", **RYZEN)])
+    priced = {**RYZEN, "their_price_inr": 15000.0, "extracted": {**RYZEN["extracted"], "price_text": "15k"}}
+    c.says("b", minute, second, [asking("price", **(priced if "15k" in second else RYZEN))])
+    assert len({o["thread_id"] for o in c.store.offers(c.chat, ("open",))}) == offers
+
+
 def test_one_answer_naming_no_item_is_each_asked_offers(tmp_path):
     """DEC-082: whether a reply names an item is read from the trader's words, not from the fields the model copied
     from the offer: "14 inch, both", read as one item, answers every offer the question named."""

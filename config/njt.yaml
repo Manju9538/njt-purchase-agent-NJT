@@ -109,6 +109,7 @@ conversation:                         # the per-chat state machine
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
   hold_same_kind_minutes: 10          # DEC-058: holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
   recent_offer_minutes: 30           # DEC-077: a reply goes to the offer the trader was just talking about when every other offer it could be for was last discussed longer ago than this (Winning offers stay for days)
+  same_item_minutes: 10              # DEC-106: an item with no model sent again this soon, with the same processor, RAM and storage and no other price, is the same offer ("Ryzen 5pro 16gb 256gb" then "Ryzen 5 pro good condition 16gb 256")
   reply_language: auto                # DEC-056: auto (English, or Hinglish when the trader's newest message is), english or hinglish. The Traders tab's language column wins for a trader
 
 autonomy:                             # off | suggest | approve | auto
@@ -350,4 +351,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.49.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.50.0"               # on every record, with the model, prompt version and config hash

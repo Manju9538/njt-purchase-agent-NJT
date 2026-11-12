@@ -198,12 +198,25 @@ def _unsettled(o: dict) -> bool:
     return bool(o["state"].get("which")) and bool(o["record"].get("sheet_hidden"))
 
 
-def _same_item(r: dict, other: dict) -> bool:
+def _same_item(r: dict, other: dict, within_minutes: float = 0) -> bool:
     """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
-    other condition (a Grade A lot and an As Is lot of one model are two offers)."""
+    other condition (a Grade A lot and an As Is lot of one model are two offers). An item with no model (DEC-106,
+    "Ryzen 5pro 16gb 256gb" then "Ryzen 5 pro good condition 16gb 256"): the same when sent within `within_minutes`
+    with the processor, RAM and storage stated alike and no other price; later, or priced apart, it may be another
+    batch."""
     a, b = (_stated(x, ("brand", "model_raw", *SPECS)) for x in (r, other))
     graded = {x.get("condition") for x in (r, other)} - {None, "", "unknown"}
-    return bool(a[0] and a[1]) and a == b and len(graded) < 2
+    if a != b or len(graded) > 1:
+        return False
+    if a[0] and a[1]:
+        return True
+    tier, _, ram, storage = a[2:]
+    if a[1] or not (within_minutes and tier and ram and storage):
+        return False
+    if len({x.get("their_price_inr") for x in (r, other)}) > 1:
+        return False
+    gap = abs(datetime.fromisoformat(r["sent_at"]) - datetime.fromisoformat(other["sent_at"]))
+    return gap <= timedelta(minutes=within_minutes)
 
 
 def _fit(r: dict, other: dict) -> int:
@@ -357,7 +370,8 @@ class Conversation:
                 continue
             prev = self._link(r, m, pool) if pool and r.get("intent") in LINKED_INTENTS else None
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
-                same = [o for o in pool if o["status"] == OPEN and _same_item(r, o["record"])]
+                same = [o for o in pool if o["status"] == OPEN
+                        and _same_item(r, o["record"], self.s.conversation.get("same_item_minutes") or 0)]
                 prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
             if isinstance(prev, list) and one_item and not _names_any(m.text, prev) \
                     and len({o["state"].get("reply_id") for o in prev}) == 1 \
