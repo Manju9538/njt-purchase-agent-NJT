@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from purchase_agent.core.llm import LLM, LLMResult
 from purchase_agent.njt.vocabulary import CpuTier, canonical_brand
 
-PROMPT_VERSION = "model_specs_v1"
+PROMPT_VERSION = "model_specs_v2"  # DEC-105: a name without its generation marker covers every generation
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
 SCREEN_TOLERANCE_IN = 0.35  # 15.6 vs 15.0 is a different screen; 14.0 vs 14 is the same
 
