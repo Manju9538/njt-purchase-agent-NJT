@@ -456,6 +456,12 @@ class Pipeline:
         list's row (DEC-113): only a model searched for the list (specs.max_models_per_lot) or looked up before;
         else "not_checked", never a search of its own."""
         cfg = getattr(self.s, "specs", None) or {}
+        if listed and not cfg.get("lots", True):  # DEC-120: a lot's row against NJT's model table, not the web
+            lot_cfg = self.s.lots or {}
+            if not lot_cfg.get("check_generation", True):
+                return None
+            brand = canonical_brand(q.brand) or brand_from_lot_model(q.model)
+            return lots.generation_check(lot_cfg.get("model_cpu") or {}, brand, q.model, q.cpu_tier, q.cpu_gen)
         if not (self.check_specs and cfg.get("enabled") and self.llm) or not (name := specs.model_name(q.brand, q.model)):
             return None
         if listed and name not in self._searched:
@@ -479,7 +485,7 @@ class Pipeline:
         """DEC-095: a lot's models searched before its rows are priced, several at once (specs.parallel), the most
         units first, at most specs.max_models_per_lot; the rows then find them in the cache."""
         cfg = getattr(self.s, "specs", None) or {}
-        if not (self.check_specs and cfg.get("enabled") and self.llm):
+        if not (self.check_specs and cfg.get("enabled") and self.llm and cfg.get("lots", True)):  # DEC-120: off for lots
             return
         units: dict[str, int] = {}
         for it in items:

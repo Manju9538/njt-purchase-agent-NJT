@@ -334,7 +334,7 @@ def test_a_lists_spec_searches_stay_within_the_cap(monkeypatch):
 
     monkeypatch.setattr(pl.specs, "lookup", lookup)
     base = get_settings()
-    s = base.model_copy(update={"specs": {**base.specs, "enabled": True, "max_models_per_lot": 1}})
+    s = base.model_copy(update={"specs": {**base.specs, "enabled": True, "lots": True, "max_models_per_lot": 1}})  # lots: off since DEC-120
     pipe = pl.Pipeline(s, None, llm=object(), check_specs=True)
     m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
                 direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
@@ -395,6 +395,54 @@ def test_an_offer_whose_questions_ran_out_is_priced_on_what_is_assumed(engine, m
     pipe.check_specs = True
     screen = pipe.assumed(m, asked.model_dump(), ["screen_in"])
     assert screen.extracted["screen_in"] == 15.6 and "screen_from_model" in screen.flags, screen.flags
+
+
+def test_a_lots_generation_is_checked_against_njts_table_not_the_web(engine, monkeypatch):
+    """DEC-120: the web spec check (DEC-095) cost a search per model of a list (up to 30, about $0.07-0.17 and 14-36 s
+    each) for a flag that changes nothing; NJT's lot-quotation skill has none. A lot's rows aren't searched
+    (specs.lots off); instead a row's stated generation is checked against NJT's model table (lots.model_cpu, from
+    the skill, whose generation columns it calls unreliable): outside the model's generations, it is flagged for the
+    buyer, shown in the quotation's Spec Check. A model sold in two generations (the skill's straddlers) takes
+    either. A text offer is still searched."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import specs
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.pipeline import Pipeline
+
+    searched = []
+
+    def lookup(llm, name, cfg, cache_only=False):
+        searched.append(name)
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(specs, "lookup", lookup)
+    pipe = Pipeline(get_settings(), engine, llm=object(), check_specs=True)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="document")
+    blank = dict(item_index=0, raw_span="", references_previous=False, cpu_vendor="intel", ram_gb=8, ram_type=None,
+                 storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=None, touch=None,
+                 gpu=None, working="unknown", condition_raw=None, condition_norm="unknown", battery_raw=None,
+                 display_raw=None, paint_raw=None, gpu_gb=None, paint_check=None, screen_check=None, battery_check=None,
+                 qty=2, price_text=None, price_kind="unknown", gst_terms="unknown", location=None, llm_confidence="high",
+                 device_type="laptop", cpu_tier="i5")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    rows = {("HP", "240 G7", 10): True,  # the table: 8th gen (the skill: "240 often mis-tagged 10th")
+            ("HP", "ProBook 440 G5", 8): False,  # sold in 7th and 8th gen: either
+            ("Dell", "Latitude 5490", 8): False,
+            ("Dell", "Latitude 7490", 8): False}  # not in the table: not checked
+    items = [ExtractedItem(**blank, brand=b, model_raw=model, cpu_gen=gen) for b, model, gen in rows]
+    pipe._prefetch_specs(items)
+    for (brand, model, gen), flagged in rows.items():
+        r = pipe.item(m, "-d1", ExtractedItem(**blank, brand=brand, model_raw=model, cpu_gen=gen), versions, listed=True)
+        check = r.spec_check or {}
+        assert (check.get("status") == "mismatch") == flagged, (model, check)
+        if flagged:
+            assert "spec_mismatch" in r.flags and "NJT's model table" in specs.words(check) and "8th" in specs.words(check), check
+    assert not searched, searched  # a lot's rows: no web search, not even up front
+    pipe.item(m, "-1", items[2], versions)  # a text offer: still searched
+    assert searched, "the text offer wasn't checked"
 
 
 def test_a_lot_row_needs_no_brand(engine):

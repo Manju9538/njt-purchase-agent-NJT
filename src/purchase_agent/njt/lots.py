@@ -298,7 +298,7 @@ FAMILY_BRAND = {"thinkpad": "lenovo", "latitude": "dell", "optiplex": "dell", "p
                 "zbook": "hp"}
 OTHER_FAMILIES = {"inspiron", "vostro", "precision", "xps", "ideapad", "thinkbook", "thinkcentre", "yoga", "pavilion",
                   "envy", "spectre", "omen", "victus", "chromebook", "travelmate", "aspire", "expertbook", "vivobook"}
-_CPU_VALUE = re.compile(r"(?:(i[3579]|ryzen_[357])\s+)?(\d{1,2})")
+_CPU_VALUE = re.compile(r"(?:(i[3579]|ryzen_[357])\s+)?(\d{1,2})(?:\s*/\s*(\d{1,2}))?")  # "i5 7/8": sold in both
 
 
 def _model_text(text: str) -> str:
@@ -307,9 +307,16 @@ def _model_text(text: str) -> str:
 
 
 def model_cpu(table: dict[str, str], brand: str | None, model: str | None) -> tuple[str | None, int] | None:
-    """NJT's table (lots.model_cpu): the processor tier (or None) and generation for a model, or None. A key matches
-    as whole words; its family word ("thinkpad l490") may be left out when the brand is the family's and no other
-    family is named ("Lenovo L490"), never otherwise ("Inspiron 5490" is not a "Latitude 5490")."""
+    """NJT's table (lots.model_cpu): the processor tier (or None) and generation for a model, or None; a model sold
+    in two generations ("i5 7/8") takes the lower, as the skill does."""
+    found = model_generations(table, brand, model)
+    return (found[0], found[1]) if found else None
+
+
+def model_generations(table: dict[str, str], brand: str | None, model: str | None) -> tuple[str | None, int, int, str] | None:
+    """NJT's table: (tier or None, lowest generation, highest generation, the table's key) for a model, or None. A key
+    matches as whole words; its family word ("thinkpad l490") may be left out when the brand is the family's and no
+    other family is named ("Lenovo L490"), never otherwise ("Inspiron 5490" is not a "Latitude 5490")."""
     text = _model_text(f"{brand or ''} {model or ''}")
     if not text:
         return None
@@ -322,8 +329,31 @@ def model_cpu(table: dict[str, str], brand: str | None, model: str | None) -> tu
             and re.search(rf"\b{FAMILY_BRAND[family]}\b", text)
             and not any(re.search(rf"\b{f}\b", text) for f in families - {family}))
         if found and (cpu := _CPU_VALUE.fullmatch(str(value).strip().lower())):
-            return cpu.group(1), int(cpu.group(2))
+            low = int(cpu.group(2))
+            return cpu.group(1), low, int(cpu.group(3) or low), key
     return None
+
+
+def _nth(n: int) -> str:
+    return f"{n}{'st' if n % 10 == 1 and n != 11 else 'nd' if n % 10 == 2 and n != 12 else 'rd' if n % 10 == 3 and n != 13 else 'th'}"
+
+
+def generation_check(table: dict[str, str], brand: str | None, model: str | None, tier: str | None,
+                     gen: int | None) -> dict | None:
+    """DEC-120: a lot row's stated generation against NJT's model table, the "generation conflicts" NJT's skill has
+    its user call out (it calls vendors' generation columns unreliable): a spec check result (specs.check's shape),
+    a mismatch when the generation is outside the model's; None when the table doesn't know the model, no generation
+    is stated, or the processor is an AMD one (the table's generations are Intel's)."""
+    if not gen or (tier or "").startswith("ryzen"):
+        return None
+    if not (found := model_generations(table, brand, model)):
+        return None
+    _, low, high, key = found
+    if low <= gen <= high:
+        return {"status": "ok", "fields": [], "model": key, "source": "NJT's model table", "mismatches": []}
+    gens = _nth(low) if low == high else f"{_nth(low)} or {_nth(high)}"
+    return {"status": "mismatch", "fields": ["cpu_gen"], "model": key, "source": "",
+            "mismatches": [f"NJT's model table: {gens} gen; the list says {_nth(gen)}"]}
 
 
 # Phase 2: the lot's own facts, asked once with the list's holding reply, and what a trader says about the lot later

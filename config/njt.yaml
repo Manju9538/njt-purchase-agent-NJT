@@ -287,14 +287,15 @@ lots:                                 # DEC-091: a stock list sent as a file is 
   quotation_folder_id: "1LgUVfjxPVNNb0HItgk3v1WzfNSfaDKny"  # DEC-103: Quotations in NJT's shared drive "NJT Quotations". NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
   guess_cpu: true                     # DEC-092: a lot row's processor guessed from its model when NJT's table doesn't have it (one call per lot), flagged for the buyer; the guess the model isn't sure of is left out
+  check_generation: true              # DEC-120: a lot row's stated generation outside its model's in model_cpu is flagged for the buyer (the quotation's Spec Check); NJT's skill calls vendors' generation columns unreliable
   model_cpu:                          # DEC-092, from NJT's lot-quotation skill: a model's processor (tier and generation, or the generation only) when a lot row doesn't say. A model that straddles two generations takes the lower. Add models here; a family word ("thinkpad") may be left out of the trader's text when the brand matches
-    "probook 430 g2": i5 4
-    "probook 440 g2": i5 4
+    "probook 430 g2": i5 4/5            # sold in two generations (the skill: "straddles"): the lower when a row doesn't say, either passes the check
+    "probook 440 g2": i5 4/5
     "probook 430 g3": i5 6
     "probook 440 g3": i5 6
     "probook 430 g4": i5 7
     "probook 440 g4": i5 7
-    "probook 440 g5": i5 7
+    "probook 440 g5": i5 7/8
     "probook 440 g7": i5 10
     "probook 440 g8": "11"
     "240 g7": i5 8
@@ -302,7 +303,7 @@ lots:                                 # DEC-091: a stock list sent as a file is 
     "340s g7": i5 10
     "elitebook 830 g6": "8"
     "zbook 14u g4": i5 7
-    "latitude 3480": i5 6
+    "latitude 3480": i5 6/7
     "latitude 3420": i3 11
     "latitude 5400": i5 8
     "latitude 5490": i5 8
@@ -319,6 +320,7 @@ lots:                                 # DEC-091: a stock list sent as a file is 
 
 specs:                                # DEC-095: the web spec check, an offer's specs against its model's
   enabled: true
+  lots: false                         # DEC-120: not for a lot's rows (a search per model, up to max_models_per_lot, for a flag that changes nothing; NJT's skill has none): their generation is checked against lots.model_cpu instead
   recheck: true                       # a mismatch: the trader is asked once to recheck, before any counter or recap; still not matching: a person
   search_context_size: medium         # low cost more in a test (more searches)
   allowed_domains: [dell.com, hp.com, lenovo.com, apple.com, acer.com, asus.com, microsoft.com, notebookcheck.net, icecat.biz]  # manufacturers first (the prompt says so), spec databases as the fallback
@@ -364,4 +366,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.63.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.64.0"               # on every record, with the model, prompt version and config hash
