@@ -2,11 +2,12 @@
 and the walk-away cap. One table of invented messages and situations; each must be allowed or blocked."""
 
 import re
+import string
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from purchase_agent.njt import replies
+from purchase_agent.njt import replies, specs
 from purchase_agent.njt.conversation import EVERY_SEND
 from purchase_agent.njt.guardrails import Context, Outgoing, label_numbers, prices, problems
 
@@ -105,14 +106,18 @@ def test_guardrails(name, message, context, allowed):
 def test_every_fixed_reply_passes_the_guardrails():
     """DEC-056: no wording, in English or Hinglish, trips a banned phrase or reads as a price, so a reply is never
     blocked for its own words (the trader would be left without an answer). Counters carry the confirmation."""
-    texts = [*replies.QUESTIONS.values(), *replies.CHECKS.values(), replies.PRICE_MRP, replies.PRICE_HIDDEN,
-             replies.TWO_DRIVES, replies.BEST_PRICE, replies.ESCALATION_HOLD, replies.OFFER_HOLD, replies.LIST_HOLD,
-             replies.ACCEPTED, replies.DECLINED, replies.OPT_OUT, replies.REQUIREMENT_LIST, replies.GREETING_REPLY,
-             replies.HELLO, {lang: [replies.day_greeting(lang, part) for part in replies.DAY_GREETING] for lang in ("en", "hi")}]
+    # every wording in replies.py, found by its shape ({"en": ..., "hi": ...}), so a new one can't be left out
+    # (DEC-104: the spec recheck's "Can you confirm?" was blocked as a commitment and never sent)
+    worded = [v for v in vars(replies).values() if isinstance(v, dict) and v and set(v) <= {"en", "hi"}]
+    texts = [*replies.QUESTIONS.values(), *replies.CHECKS.values(), *worded,
+             {lang: [replies.day_greeting(lang, part) for part in replies.DAY_GREETING] for lang in ("en", "hi")}]
     for options in texts:
         for lang, variants in options.items():
             for text in [variants] if isinstance(variants, str) else variants:
-                text = text.format(lines="- Dell/HP i5 8th 60 pcs")
+                if not isinstance(text, str):
+                    continue
+                fields = {f for _, f, _, _ in string.Formatter().parse(text) if f}
+                text = text.format(**{f: "- Dell/HP i5 8th 60 pcs" if f == "lines" else "the item" for f in fields})
                 assert not problems(msg(text, "ask_missing", walk=None), ctx()), (lang, text)
     many = ["price", "condition+working", "paint", "display", "battery", "screen_in+touch", "gpu_gb", "gst_terms", "qty"]
     for lang in ("en", "hi"):  # DEC-084: a numbered list of questions carries no price, whatever its numbers
@@ -128,6 +133,22 @@ def test_every_fixed_reply_passes_the_guardrails():
                 one = replies.counter([(RECORD, 16000)], CONFIRM, lang, seed, move)
                 two = replies.counter([(RECORD, 16000), (OTHER, 14000)], CONFIRM, lang, seed, move)
                 assert not problems(msg(one), ctx()) and not problems(msg(two, walk_aways=TWO), ctx()), (lang, one, two)
+
+
+def test_spec_recheck_question_is_never_blocked():
+    """DEC-095/DEC-104: the question asking the trader to recheck the specs quotes what the web check found
+    (processors, screen sizes, RAM): none of it reads as a price or a commitment, alone or with other questions."""
+    spec = specs.ModelSpec(found=True, model="Latitude 5490", device_type="laptop", touch="optional", graphics="none",
+                           processors=[specs.ProcessorOption(cpu_tier="i5", cpu_gen=8), specs.ProcessorOption(cpu_tier="i7", cpu_gen=8)],
+                           screen_sizes_in=[13.3, 15.6], ram_types=["ddr4"], max_ram_gb=32, sources=[])
+    check = specs.check(spec, {"device_type": "laptop", "cpu_tier": "i5", "cpu_gen": 10, "screen_in": 14.0, "touch": None,
+                               "gpu_gb": 2, "ram_gb": 64, "ram_type": "ddr3"})  # every field off: every mismatch's words
+    assert check["status"] == "mismatch" and len(check["mismatches"]) == 5, check
+    rec = {**RECORD, "spec_check": check}
+    for lang in ("en", "hi"):
+        for asks in ([("spec", [rec])], [("spec", [rec]), ("price", [rec]), ("screen_in+touch", [rec])]):
+            text = replies.ask_many(asks, lang)
+            assert not problems(msg(text, "ask_missing", walk=None), ctx()), (lang, text)
 
 
 def test_counter_never_above_walk_away():

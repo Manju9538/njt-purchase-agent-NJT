@@ -110,7 +110,7 @@ def check(spec: ModelSpec | None, offer: dict) -> dict:
             fields.append("cpu_gen" if tier and any(p.cpu_tier == tier for p in spec.processors) else "cpu_tier")
     screen = offer.get("screen_in")
     if screen and spec.screen_sizes_in and not any(abs(screen - s) <= SCREEN_TOLERANCE_IN for s in spec.screen_sizes_in):
-        found.append(f"the {name} has a {' or '.join(f'{s:g}' for s in sorted(set(spec.screen_sizes_in)))}-inch screen")
+        found.append(f"the {name} has a {' or '.join(f'{s:g}-inch' for s in sorted(set(spec.screen_sizes_in)))} screen")  # each size with its unit: never read as a price (DEC-104)
         fields.append("screen_in")
     touch = offer.get("touch")
     if touch is True and spec.touch == "never":

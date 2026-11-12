@@ -233,8 +233,8 @@ ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:"},
 ONLY_FOR = {"en": " (for the {items})", "hi": " ({items} ke liye)"}
 
 
-SPEC_RECHECK = {"en": "Please recheck the specs sir: as far as we know {found}. Can you confirm?",
-                "hi": "Specs ek baar check kar lijiye: hamari jaankari mein {found}. Confirm kar dijiye?"}
+SPEC_RECHECK = {"en": "Please recheck the specs sir: as far as we know {found}. Is that right?",  # DEC-104: not "confirm", a banned word
+                "hi": "Specs ek baar check kar lijiye: hamari jaankari mein {found}. Sahi hai?"}
 
 
 def question(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
