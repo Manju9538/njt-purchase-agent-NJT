@@ -233,7 +233,7 @@ def about(text: str, records: list[dict], lang: str) -> str:
     labels = list(dict.fromkeys(label(r) for r in records))
     if len(labels) <= 1:
         return text
-    if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet")
+    if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet", "photo")  # DEC-121
                                         or "text_stock_list" in (r.get("flags") or "") for r in records):  # DEC-061
         return f"{text}\n{YOUR_LIST.get(lang, YOUR_LIST['en'])}"
     return text + "".join(f"\n- {name}" for name in labels)

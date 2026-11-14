@@ -368,4 +368,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.65.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.66.0"               # on every record, with the model, prompt version and config hash

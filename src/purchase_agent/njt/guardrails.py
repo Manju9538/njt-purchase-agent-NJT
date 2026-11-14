@@ -179,7 +179,7 @@ def counter_gates(record: dict, counters_sent: int, trader: dict | None, s) -> l
     out = []
     if not s.pricing.rules_confirmed:
         out.append("NJT's pricing rules aren't confirmed yet")
-    if record.get("attachment_kind") in ("pdf", "spreadsheet"):
+    if record.get("attachment_kind") in ("pdf", "spreadsheet", "photo"):  # a picture's item: a list's row (DEC-121)
         out.append("it's from a stock list, which never gets a price from the agent")
     if _yes((trader or {}).get("lot_seller")):
         out.append("this trader is marked as a lot seller")

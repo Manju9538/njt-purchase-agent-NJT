@@ -156,8 +156,16 @@ def _flags(record: dict) -> set[str]:
 
 
 def _listed(o: dict) -> bool:
-    """An item read from a stock list: a PDF or spreadsheet (B4), or a list pasted as text (DEC-061)."""
-    return o["record"].get("attachment_kind") in DOCUMENTS or TEXT_LIST in _flags(o["record"])
+    """An item read from a stock list: a PDF or spreadsheet (B4), a picture of a list (DEC-121: a photo of the
+    laptops gives no items), or a list pasted as text (DEC-061)."""
+    r = o["record"]
+    return (r.get("attachment_kind") in DOCUMENTS or (r.get("attachment_kind") == "photo" and r.get("item_index") is not None)
+            or TEXT_LIST in _flags(r))
+
+
+def _list_sent(m: Message, records: list[dict]) -> bool:
+    """The message is a stock list: a file (B4), or a picture the pipeline read into a lot (DEC-121)."""
+    return m.attachment_kind in DOCUMENTS or (m.attachment_kind == "photo" and any(r.get("lot") for r in records))
 
 
 def _digest(ref: str | None) -> str | None:
@@ -368,6 +376,7 @@ class Conversation:
     def take(self, m: Message, records: list[dict]) -> list[dict]:
         """A trader message's records, each offer item filed in its thread. Returns the records as saved."""
         self._cancel(m.chat_id, "the trader wrote again")
+        a_list = _list_sent(m, records)  # a file, or a picture read as a list (DEC-121)
         lot = self._open_lot(m)
         if lot and self._for_lot(m, records, lot):  # about the chat's lot: on the lot's row, never an offer (DEC-091)
             records = self._lot_note(m, records, lot)
@@ -426,15 +435,15 @@ class Conversation:
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         if not (until and datetime.fromisoformat(until) > m.sent_at) and (
-                m.attachment_kind in DOCUMENTS or text_list or any(r.get("tab") == ESCALATIONS for r in out)
+                a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)
                 or any(r.get("outcome") == "lot_note" or r.get("lot") for r in out)):  # a lot, or about one (DEC-091, DEC-094)
-            self.store.set_hold(m.chat_id, "list" if m.attachment_kind in DOCUMENTS or text_list else "offer",
+            self.store.set_hold(m.chat_id, "list" if a_list or text_list else "offer",
                                 m.message_id)  # "noted" or "got the list": after the quiet window (step)
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and not asks and replies.GREETING.match(m.text or "") \
                 and not any(r.get("item_index") is not None for r in out):
             self.store.set_hold(m.chat_id, "greeting", m.message_id)  # "hi sir" alone: hello back; thanks or ok: nothing
         if mode(self.s, "not_needed") != "off" and not (until and datetime.fromisoformat(until) > m.sent_at) \
-                and m.attachment_kind not in DOCUMENTS and not text_list \
+                and not a_list and not text_list \
                 and any(r.get("item_index") is not None and r.get("outcome") == "not_in_demand" for r in out):
             self.store.set_hold(m.chat_id, "not_needed", m.message_id)  # "we don't need this right now" (DEC-074)
         quoted = self._quoted(m)
@@ -1335,7 +1344,7 @@ class Conversation:
         recent. A new list is a lot of its own; a device named is an offer as ever. A price for a whole batch that
         names no device ("full lot 12.5Lkhs incl"), read as a lot written as text (DEC-094), is about the
         chat's lot (DEC-108)."""
-        if m.attachment_kind in DOCUMENTS:  # a new list: a lot of its own; the same file again: that lot (DEC-112)
+        if _list_sent(m, records):  # a new list: a lot of its own; the same file again: that lot (DEC-112, DEC-121)
             return self._same_file(m, lot)
         if any(r.get("item_index") is not None and ((r.get("extracted") or {}).get("model_raw")
                                                     or (r.get("extracted") or {}).get("cpu_tier")) for r in records):
@@ -1359,7 +1368,7 @@ class Conversation:
         """DEC-091: the trader's message on the lot's row (latest, their price for the lot, GST terms, full lot or
         part); this message's records tied to the lot, so they make no offer and no sheet row of their own."""
         said = m.text or ""
-        if m.attachment_kind in DOCUMENTS:  # the same list sent again (DEC-112)
+        if _list_sent(m, records):  # the same list sent again (DEC-112, DEC-121)
             said = "the same list sent again" + (f": {said}" if said else "")
         self.store.save_records([{**lot, "lot": lots.noted(lot["lot"], said, m.sent_at.isoformat())}])
         why = f"about the lot {lot['lot'].get('lot_ref') or lot['record_id']}"
