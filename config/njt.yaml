@@ -55,6 +55,8 @@ pricing:
   ram_type_rule: sheet_gen_rule       # legacy engine only
   below_8th_untyped_ram: price_both_then_ask  # legacy engine only
   storage_512_label: ssd_when_ssd_or_unknown   # legacy engine only
+  ryzen_as_intel:                     # DEC-122: a Ryzen the template has no row for, priced as the nearest Intel tier, the lower (NJT's lot-quotation skill: Ryzen 3 3200U/3300U = i3 8th), flagged cpu_mapped_from_ryzen. A Ryzen with a row keeps it; desktops have no mapping (the skill's table is laptop chips)
+    laptop: {ryzen_3: [i3, 8]}
   missing_cpu_gen: ask                # TBC: "i5" with no generation → ask the trader (ask) or use the sheet's generic I3/I5/I7 row (use_generic_row)
   missing_screen: ask                 # DEC-032: screen not stated → ask the trader (ask), or price with no screen adjustment, flagged screen_not_stated (sheet_blank)
   brand_from_model: true              # DEC-045: no brand written but a model family that names one ("Latitude 5490" → Dell): code fills it, flagged brand_from_model. false: asked
@@ -368,4 +370,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.66.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.67.0"               # on every record, with the model, prompt version and config hash

@@ -101,6 +101,7 @@ class PricingConfig(BaseModel):
         "ssd_when_ssd_or_unknown"
     )
     missing_cpu_gen: Literal["ask", "use_generic_row"] = "ask"
+    ryzen_as_intel: dict[str, dict[str, tuple[str, int]]] = {}  # DEC-122: device → Ryzen tier → (Intel tier, gen)
     missing_screen: Literal["sheet_blank", "ask"] = "ask"
     unknown_device_type: Literal["laptop", "ask"] = "ask"
     brand_from_model: bool = True

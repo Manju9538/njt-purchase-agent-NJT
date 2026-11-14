@@ -128,7 +128,7 @@ class _Index:
         return None
 
 
-def _processor_pick(idx: _Index, tier: str | None, gen: int | None, cfg: PricingConfig) -> Pick:
+def _processor_pick(idx: _Index, tier: str | None, gen: int | None, cfg: PricingConfig, device: str | None = None) -> Pick:
     if tier is None:
         return Pick(missing="cpu_tier")
     flags: tuple[str, ...] = ()
@@ -143,6 +143,9 @@ def _processor_pick(idx: _Index, tier: str | None, gen: int | None, cfg: Pricing
         key = ("core_m", tier)
     elif tier in RYZEN_TIERS:
         key = ("ryzen", *RYZEN_TIERS[tier])
+        mapped = (cfg.ryzen_as_intel.get(device or "") or {}).get(tier)
+        if mapped and key not in idx.label and key not in idx.ambiguous:  # DEC-122: no Ryzen row, the skill's Intel tier
+            key, flags = ("intel", mapped[0], mapped[1]), ("cpu_mapped_from_ryzen",)
     elif tier == "pentium":
         key = ("pentium",)
     else:
@@ -387,7 +390,7 @@ class RoceVocabulary:
     def processor(self, device: Device, tier: str | None, gen: int | None, cfg: PricingConfig) -> Pick:
         if tier == "pentium":  # "Pentium/C2D-" or "Intel Pentium": open with NJT
             return Pick(reason="a bare Pentium could be either template row")
-        return _processor_pick(self._idx[device, "processor"], tier, gen, cfg)
+        return _processor_pick(self._idx[device, "processor"], tier, gen, cfg, device)
 
     @staticmethod
     def ram_type(stated: str | None, gen: float | None, cfg: PricingConfig) -> tuple[str | None, tuple[str, ...]]:
@@ -476,7 +479,7 @@ class Vocabulary:
         return Pick(reason=f"brand {brand!r} not in sheet")
 
     def processor(self, device: Device, tier: str | None, gen: int | None, cfg: PricingConfig) -> Pick:
-        return _processor_pick(self._idx["DP" if device == "desktop" else "LP"], tier, gen, cfg)
+        return _processor_pick(self._idx["DP" if device == "desktop" else "LP"], tier, gen, cfg, device)
 
     def ram(
         self, device: Device, gb: float | None, ram_type: str | None, gen: float, cfg: PricingConfig

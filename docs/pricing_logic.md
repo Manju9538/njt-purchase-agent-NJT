@@ -77,6 +77,7 @@ N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not W
   - 250 → HDD below 10th gen, the 256 SSD entry from 10th gen. With no written generation, the agent asks SSD or HDD.
   - Any other size → the agent asks.
   - A stated "250 GB SSD" has no entry → Ask NJT.
+- **Ryzen** is priced on the template's Ryzen rows. A Ryzen with no row is priced as the nearest Intel tier, the lower, as NJT's lot-quotation skill does (`pricing.ryzen_as_intel`; a laptop Ryzen 3 as i3 8th), flagged `cpu_mapped_from_ryzen`; desktops have no mapping and go to Ask NJT (DEC-122).
 - **Brand:** Dell, HP and Lenovo are priced. Other brands go to Ask NJT, Chromebooks included (an Acer or Asus Chromebook goes to Ask NJT), and Apple is priced only through the Mac rule.
 - **Desktop Macs** (iMac, Mac mini) take the laptop path, so the agent asks for screen and touch too (open with NJT).
 - **Asked when not stated:**

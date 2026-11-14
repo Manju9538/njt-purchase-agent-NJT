@@ -549,6 +549,24 @@ def test_a_lot_row_with_only_a_model_is_priced_from_the_model(engine):
     assert it.device_type == "desktop" and "device_from_model_words" in flag
 
 
+def test_a_ryzen_without_a_template_row_is_priced_as_the_nearest_intel_tier(engine):
+    """DEC-122: a laptop Ryzen 3 has no row in the template, so it went to Ask NJT; NJT's lot-quotation skill prices
+    a Ryzen as the nearest Intel tier, the lower one (Ryzen 3 3200U/3300U: i3 8th). Only where the template has no
+    row: a Ryzen 5 keeps the template's own row, and a desktop Ryzen (the skill's table is laptop chips) stays with
+    Ask NJT. The mapped price is exactly the Intel tier's, flagged for the buyer."""
+    ryzen = dict(ROCE_BASE, cpu_vendor="amd", cpu_gen=None, ram_type="ddr4")
+    r3 = engine.price(PriceQuery(**{**ryzen, "cpu_tier": "ryzen_3"}))
+    i3 = engine.price(PriceQuery(**{**ROCE_BASE, "cpu_tier": "i3", "cpu_gen": 8}))
+    assert r3.status == "priced" and "cpu_mapped_from_ryzen" in r3.flags, (r3.status, r3.reason)
+    assert r3.labels.processor == i3.labels.processor
+    assert {g: t.quote_inr for g, t in r3.targets.items()} == {g: t.quote_inr for g, t in i3.targets.items()}
+    r5 = engine.price(PriceQuery(**{**ryzen, "cpu_tier": "ryzen_5"}))
+    assert r5.status == "priced" and "cpu_mapped_from_ryzen" not in r5.flags and "RYZEN" in r5.labels.processor.upper()
+    desk = engine.price(PriceQuery(**{**ryzen, "cpu_tier": "ryzen_3", "device_type": "desktop", "screen_in": None,
+                                      "touch": None}))
+    assert desk.status == "ask_njt", (desk.status, desk.reason)
+
+
 def test_cp_additions_and_interim_mac_rule(engine):
     """GPU and touch add the template's rupee amounts to the CP; Mac and Chromebook scale the base CP
     by the template's factors (NJT's interim rule, DEC-033) and change nothing else. Switched off,
