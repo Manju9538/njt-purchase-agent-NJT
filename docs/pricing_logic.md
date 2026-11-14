@@ -103,6 +103,7 @@ A stock list (a file or a picture of one, a message listing more than 15 items, 
 - **Inspection** (DEC-114): an inspection (QC) sheet joined to the list by serial replaces the list's RAM, storage, working and grade for the units it covers, so those units are priced as found; Not Working at the template's not-working %.
 - **Not computers** (DEC-111): monitors, printers, switches and the like are lines with no price, to price by hand.
 - **The quotation** holds both grades' quotes per line, As Is by default, GST included; the Lots tab shows the totals in lakhs and the cash equivalent (the quote ÷ `pricing.cash_gst_factor`). A trader hears the lot's price only as the offer a buyer approved: the buyer's `our_offer`, or NJT's As Is quote when every unit is priced (DEC-116).
+- **The quotation shows the working** (DEC-123): it is NJT's quotation template with the lot's lines, each line carrying the template's own formulas (the ones this engine mirrors) over an Assumptions sheet holding the engine's numbers, so a line recalculates in Excel or Sheets exactly as here. A Mac or Chromebook line takes its factor on the base CP (the interim rule), not on SP as the template does. Each line's Check column is its Quote Price minus the engine's.
 
 ## Safety
 

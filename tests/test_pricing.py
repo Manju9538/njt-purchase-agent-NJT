@@ -567,6 +567,86 @@ def test_a_ryzen_without_a_template_row_is_priced_as_the_nearest_intel_tier(engi
     assert desk.status == "ask_njt", (desk.status, desk.reason)
 
 
+def test_a_lots_quotation_is_njts_template_with_the_agents_numbers(engine, tmp_path):
+    """DEC-123: NJT asked for the file a lot's price is worked out in, to check it, and for a view to share with the
+    seller (qty and price per config). NJT's quotation template, which its lot-quotation skill fills, is that file:
+    Summary A-P is the quote (the seller's view), Q blank, R onward the working as live formulas over the Assumptions
+    sheet's named ranges. The agent's quotation is now that template with the lot's lines: the template's own formulas
+    in every working column, Assumptions holding the numbers the engine priced with (the master's selling prices,
+    RAM and storage rates, K, C and GST), drop-downs on what a buyer may change, and the engine's quote beside each
+    line with a Check column. A line the engine couldn't price gets no formulas. Invented configs; the files' values
+    are read at runtime only."""
+    import re
+
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+
+    from purchase_agent.njt import lot_workbook, lots
+    from purchase_agent.njt.pricing import _formula_text
+    from purchase_agent.njt.vocabulary import clean
+
+    def record(n, q):
+        r = engine.price(q)
+        t = r.targets
+        return dict(record_id=f"m-d{n}", item_index=n, qty=5 + n, units=[], sheet="List", status=r.status, flags="",
+                    labels=r.labels.model_dump() if r.labels else {}, item=f"line {n}", demand_match="none",
+                    quote_as_is_inr=t["as_is"].quote_inr if "as_is" in t else None,
+                    quote_grade_a_inr=t["grade_a"].quote_inr if "grade_a" in t else None,
+                    extracted={"brand": q.brand, "model_raw": q.model, "raw_span": f"line {n}"})
+
+    queries = [
+        PriceQuery(**ROCE_BASE, model="Latitude 5490"),
+        PriceQuery(**{**ROCE_BASE, "working": False, "cpu_gen": 10, "ram_gb": 16, "storage_gb": 512, "series": "premium"},
+                   model="Latitude 7410"),
+        PriceQuery(device_type="desktop", brand="Dell", model="OptiPlex 3060", cpu_vendor="intel", cpu_tier="i5",
+                   cpu_gen=8, ram_gb=8, ram_type="ddr4", storage_gb=256, storage_type="ssd", working=True, gpu_gb=0),
+        PriceQuery(**{**ROCE_BASE, "brand": "Acer"}, model="TravelMate P214"),  # a brand the template doesn't price
+        PriceQuery(**{**ROCE_BASE, "brand": "Apple", "screen_in": 13.3}, model="MacBook Pro"),  # NJT's factor on CP
+    ]
+    q = lots.quote_lines([record(n, x) for n, x in enumerate(queries, start=1)])
+    assert sum(line.priced for line in q) == 4, [(line.model, line.note) for line in q]
+    path = lot_workbook.write(tmp_path / "q.xlsx", title="invented", lines=q, totals=lots.summary(q, CFG.cash_gst_factor),
+                              cash_factor=CFG.cash_gst_factor, raw={}, layout=None, basis=[("Pricing", "invented")],
+                              engine=engine)
+    wb, tpl = openpyxl.load_workbook(path), openpyxl.load_workbook(engine.path)
+    s, ts = wb["Summary"], tpl["Summary"]
+    assert wb.sheetnames[:3] == ["Summary", "Assumptions", "Details"], wb.sheetnames
+    assert [c.value for c in s[1]][:33] == [c.value for c in ts[1]][:33] and s["Q1"].value in (None, "")  # A..AG
+    first = {t: next(r for r in range(2, ts.max_row + 1) if ts[f"B{r}"].value == t) for t in ("Laptop", "Desktop")}
+    working = ["N", "O", *[get_column_letter(c) for c in range(18, 34)]]  # N, O and R..AG
+    rows = {s[f"C{r}"].value: r for r in range(2, 2 + len(q))}
+    for line in q:
+        r = rows[f"{line.brand} {line.model}"]
+        if not line.priced:
+            assert s[f"N{r}"].value is None and s[f"R{r}"].value is None and s[f"AJ{r}"].value is None
+            continue
+        src = first["Desktop" if line.labels["type"] == "Desktop" else "Laptop"]
+        mac = line.labels["type"] == "Mac"  # the interim rule (DEC-033): the factor on the base CP, not on SP
+        for col in working:
+            want = re.sub(rf"(\$[A-Z]{{1,3}}){src}(?![0-9])", rf"\g<1>{r}", _formula_text(ts[f"{col}{src}"].value))
+            if mac and col in ("S", "V"):
+                assert ("Mac_Factor" in s[f"{col}{r}"].value) == (col == "V"), (col, s[f"{col}{r}"].value)
+                continue
+            assert s[f"{col}{r}"].value == want, (col, r, s[f"{col}{r}"].value)
+        assert s[f"P{r}"].value == "As Is" and s[f"AH{r}"].value == line.quote_as_is and s[f"AI{r}"].value == line.quote_grade_a
+        assert str(s[f"AJ{r}"].value).startswith("=")  # Check: the formula's quote against the engine's
+
+    def cells(book, name):
+        sheet, ref = book.defined_names[name].attr_text.split("!")
+        rng = book[sheet.strip("'")][ref.replace("$", "")]
+        return [[c.value for c in row] for row in (rng if isinstance(rng, tuple) else ((rng,),))]
+
+    assert set(tpl.defined_names.keys()) <= set(wb.defined_names.keys())
+    keys = [clean(k) for k in cells(wb, "Grade_Keys")[0]]
+    assert cells(wb, "K_by_Grade")[0] == [engine.k[k] for k in keys]
+    assert cells(wb, "C_by_Grade")[0] == [engine.c[k] for k in keys] and cells(wb, "GST_Pct") == [[engine.gst]]
+    for t in ("Laptop", "Desktop"):
+        for kind, name in (("processor", f"{t}_Processor_SP"), ("ram", f"{t}_RAM_Price"), ("storage", f"{t}_SSD_Price")):
+            assert [tuple(row) for row in cells(wb, name)] == [tuple(row) for row in engine.tables[t, kind]], name
+    validated = {re.match(r"[A-Z]+", ref)[0] for dv in s.data_validations.dataValidation for ref in str(dv.sqref).split()}
+    assert {"D", "F", "G", "I", "K", "P"} <= validated, validated
+
+
 def test_cp_additions_and_interim_mac_rule(engine):
     """GPU and touch add the template's rupee amounts to the CP; Mac and Chromebook scale the base CP
     by the template's factors (NJT's interim rule, DEC-033) and change nothing else. Switched off,

@@ -427,7 +427,12 @@ class Pipeline:
             ("Pricing", "NJT's Target-ROCE quotation template with the master quotation sheet's rates "
                         f"(pricing version {self.sheet.sheet_hash})"),
             ("Quotes", f"per unit, GST included; the cash equivalent is the quote / {self.s.pricing.cash_gst_factor:g}"),
-            ("Grade", "As Is by default; set a line's Grade to Grade A and its Quote Price and Total follow"),
+            ("Grade", "As Is by default; set a line's Grade (column P) to Grade A, or pick another processor, RAM or "
+                      "storage from its drop-downs, and the line recalculates"),
+            ("Assumptions", "NJT's quotation template's, with the numbers the agent priced with: the master's selling "
+                            "prices, RAM and storage rates, K, C and GST; edit a value and every line recalculates"),
+            ("Check", "the column after the agent's quotes: the line's Quote Price minus the agent's, 0 while the "
+                      "line is as the agent priced it"),
             ("What the list leaves out", leaves_out),
             ("Agent", f"pipeline {self.s.pipeline_version}, config {self.s.config_hash}"),
         ]
@@ -435,7 +440,7 @@ class Pipeline:
         try:
             lot_workbook.write(path, title=title, lines=lines, totals=totals, cash_factor=self.s.pricing.cash_gst_factor,
                                raw=doc.sheets if doc else {}, layout=layout, basis=basis,
-                               details_from=_details_from(doc, joined))
+                               details_from=_details_from(doc, joined), engine=self.sheet)  # DEC-123: NJT's template
         except Exception as e:  # the lot is recorded either way; its row says the file is missing
             print(f"quotation not written: {type(e).__name__}: {e}")
             return ""
