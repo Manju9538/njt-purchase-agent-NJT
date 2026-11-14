@@ -266,7 +266,7 @@ pushes:                               # requirement pushes
 documents:                            # stock lists sent as files, read into items
   pdf_enabled: true
   xlsx_enabled: true                  # Excel (.xlsx, .xls) and CSV lists. On since 18 Oct: lots arrive as Excel lists too
-  image_enabled: false                # DEC-121: a trader's picture read for a stock list (JPEG, PNG, WEBP, GIF): a list is a lot, as a file; a photo of the laptops is linked as before. Every picture costs a reading. Off until measured on real pictures
+  image_enabled: true                 # DEC-121: a trader's picture read for a stock list (JPEG, PNG, WEBP, GIF): a list is a lot, as a file; a photo of the laptops is linked as before. Every picture costs one reading (a photo a few seconds); measured 14 Nov on real pictures: lists read right, photos of laptops gave no rows
   max_pages: 20                       # above this → Escalations
   max_rows: 1000                      # a spreadsheet with more filled rows → Escalations, as max_pages does for PDFs
   max_file_mb: 50                     # OpenAI: each input file must be under 50 MB, 50 MB per request in all (official docs, 18 Oct 2026)
