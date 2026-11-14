@@ -1,6 +1,6 @@
 # Pricing logic
 
-How `njt/pricing.py` prices an offer with NJT's Target-ROCE model (DEC-019, DEC-031, DEC-033). Symbolic on purpose: every number is read from NJT's sheets at runtime.
+How `njt/pricing.py` prices an offer with NJT's Target-ROCE model (DEC-019, DEC-031, DEC-033). Symbolic on purpose: every number is read from NJT's sheets at runtime. Updated 14 Nov 2026: details assumed after two asks, and lots.
 
 **Two sheets (DEC-033).**
 - **The master quotation sheet** is NJT's main sheet. From it come the selling prices (8/256 and 16/512), K and C for each grade, RAM and storage rates, and the GST %. Its tabs are found by their header labels, since it has no named ranges.
@@ -67,7 +67,7 @@ N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not W
   - A bare "Pentium" always goes to Ask NJT.
   - "No RAM" or "no SSD/HDD" written (read as 0) lands on the template's "NO RAM" and "no HDD" rows, so the standard part comes off as DEC-019 swaps any part (DEC-051). Two drives land on a combined row ("256 GB SSD - 1TB"), either order, never on their sum; a pair the table lacks, including any two-drive desktop, is Ask NJT.
   - AMD A-series processors still can't be reached from an offer and escalate.
-- **Ask, don't assume (DEC-032).** Anything the price depends on that the trader didn't write is asked: one question per message, in a set order (DEC-034). The only things filled in are those covered by agreed rules: DEC-021, DEC-022 and series (below).
+- **Ask first, then NJT's defaults (DEC-032, DEC-117, DEC-119).** Anything the price depends on that the trader didn't write is asked, all in one message (DEC-084). Filled in without asking: only what agreed rules cover (DEC-021, DEC-022 and series, below). Still not given after two asks, a detail with a default in `decide.assume_after_asks` is assumed (As Is, non-touch, no graphics card, working, cash, no RAM, no SSD, the screen from the model's specs or 14"), flagged (`*_assumed`, `ram_assumed_none`, `storage_assumed_none`, `screen_from_model`), the offer is priced again on it, and its counter goes to a buyer. The processor, its generation and the RAM type have no default.
 - **RAM type not stated (DEC-021),** by a generation the trader wrote: below 6th gen → DDR3; 6th–12th → DDR4; 13th and above → DDR5.
   - The sheets have no DDR5 rates, so 13th gen and above goes to Ask NJT.
   - With no written generation (Ryzen, Core M), the agent asks for the RAM type.
@@ -85,12 +85,23 @@ N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not W
   - working or dead
   - laptop or desktop (an all-in-one goes to Ask NJT)
   - a dedicated graphics card ("integrated" or "no graphics" counts as stated: none)
-  - per piece or lot, unless qty is 1 (in `normalise.py`)
+  - per piece or lot, unless qty is 1 or the price's size tells (`pricing.price_kind_by_size_inr`: below the first amount per piece, above the second for the lot, flagged; DEC-094)
 - **Series** not stated → no addition, flagged `series_not_stated`. A trader can't answer this: it's NJT's classification from the model.
 - **Grade B** is never priced: the pipeline escalates it (DEC-023).
 - **"Import"** isn't one of NJT's grades: a trader who writes it is asked Grade A or As Is (DEC-023).
 - **Desktops** have no screen or touch in the template.
 - **Every priced result** carries `pricing_rules_unconfirmed` until `pricing.rules_confirmed` is true. A target at the quote floor is flagged `target_at_floor`.
+
+## Lots (stock lists)
+
+A stock list (a file or a picture of one, a message listing more than 15 items, or one price for the whole batch) is quoted as a whole (DEC-091). Each row goes through the same formula, for both grades, with NJT's lot rules, as NJT's own lot quotations work:
+- **What a row leaves out is assumed, never asked** (`documents.list_assumptions`, flagged `*_assumed`): working, non-touch, no graphics card, no screen adjustment (the template's blank), and RAM and storage at the base config, 8 GB + 256 GB SSD (DEC-092).
+- **The processor from the model** (DEC-092): NJT's model table (`lots.model_cpu`; a model sold in two generations takes the lower), else one model call per lot for the models left (flagged `cpu_guessed_from_model`, for a buyer to check; an unsure answer leaves the row unpriced). A stated generation outside the table's is flagged on the line (DEC-120).
+- **The brand from the model family** (DEC-110): a ThinkPad or ThinkCentre number written alone is Lenovo; with no brand found the row is still priced (the template has no brand term), flagged `brand_not_stated`.
+- **Storage** (DEC-093): an SSD of 240-270 GB counts as 256; a size with no type counts as a hard disk; a size the template lacks adds nothing (flagged) instead of going to Ask NJT.
+- **Inspection** (DEC-114): an inspection (QC) sheet joined to the list by serial replaces the list's RAM, storage, working and grade for the units it covers, so those units are priced as found; Not Working at the template's not-working %.
+- **Not computers** (DEC-111): monitors, printers, switches and the like are lines with no price, to price by hand.
+- **The quotation** holds both grades' quotes per line, As Is by default, GST included; the Lots tab shows the totals in lakhs and the cash equivalent (the quote ÷ `pricing.cash_gst_factor`). A trader hears the lot's price only as the offer a buyer approved: the buyer's `our_offer`, or NJT's As Is quote when every unit is priced (DEC-116).
 
 ## Safety
 

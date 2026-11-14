@@ -1,24 +1,26 @@
 # NJT Purchase Agent
 
-A WhatsApp purchase agent for NJT (NewJaisa). It reads traders' offers on NJT's purchase number, prices them against NJT's quotation model, asks for missing details, negotiates within NJT's limits, and records every offer in the Google Sheet. It never commits NJT to a purchase, a price, a payment or a delivery: a buyer confirms every deal.
+A WhatsApp purchase agent for NJT (NewJaisa). It reads traders' offers on NJT's purchase number (text, and stock lists sent as files or pictures), prices them against NJT's quotation model, asks for missing details, negotiates within NJT's limits, quotes stock lists as lots for the buyers, and records every offer in the Google Sheet. It never commits NJT to a purchase, a price, a payment or a delivery: a buyer confirms every deal, and approves every lot's offer before it goes.
+
+It runs on NJT's AWS server as the systemd service `njt-purchase-agent`, behind nginx at `https://purchase-agent.newjaisa.com`.
 
 ## Start here
 
 - `docs/HANDOVER.md`: what the agent does, how a message goes through, how to run it, the sheet, the settings and the code
-- `docs/DEPLOYMENT.md`: installing and running it on a machine
+- `docs/DEPLOYMENT.md`: the server, installing, updating and troubleshooting
 - `docs/reply_templates.md`: every message it may send
-- `docs/pricing_logic.md`: how target prices are worked out
+- `docs/pricing_logic.md`: how target prices are worked out, for offers and lots
 - `docs/WHATSAPP_TEMPLATES.md`: the templates Meta must approve
 
-## Quick start
+## Quick start (development)
 
-From the code folder, with Python 3.11+ and `uv` installed (`DEPLOYMENT.md` §3):
+From the code folder, with `uv` installed (`DEPLOYMENT.md` §3, §9):
 
 ```
 uv sync
-copy .env.example .env
+cp .env.example .env
 uv run pytest
-uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel
+uv run python -m purchase_agent.simulate
 ```
 
-Fill in `.env` before starting (`DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.
+Fill in `.env` first: reading messages calls OpenAI, even on the fake Infobip (`DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.
