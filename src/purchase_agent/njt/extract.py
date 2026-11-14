@@ -22,7 +22,7 @@ from purchase_agent.njt.vocabulary import CpuTier
 
 PROMPT_VERSION = "extract_v16"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073); v14: meanings, not words: graphics in GB, "taxpaid", never infer only what wasn't said (DEC-076); v15: v14 with "A+"/"A++" not a stated grade again (DEC-027); v16: values under a name that fits two items stay null (DEC-081)
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
-DOCUMENT_PROMPT_VERSION = "document_v6"  # v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
+DOCUMENT_PROMPT_VERSION = "document_v7"  # v7: pictures of lists, never an item read off a device (DEC-121); v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
 DOCUMENT_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{DOCUMENT_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 Intent = Literal["new_offer", "price_revision", "acceptance", "decline", "details_answer", "question", "other"]

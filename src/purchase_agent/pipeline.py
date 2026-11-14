@@ -269,12 +269,13 @@ class Pipeline:
         return [Record(**own, **versions, status="lot_quoted", reason=reason[:300], lot=lot), *rows]
 
     def document(self, m: Message, context: list[Message]) -> list[Record] | None:
-        """A stock list sent as a PDF or spreadsheet (spec §13): every row an item, priced and routed like a text
-        item, plus the file's own record. The caption goes with the file, for terms that cover the whole list
+        """A stock list sent as a PDF, a spreadsheet or a picture (spec §13, DEC-121): every row an item, priced and
+        routed like a text item, plus the file's own record. A picture with no list in it (a photo of the laptops)
+        is linked as every photo was: None. The caption goes with the file, for terms that cover the whole list
         (it is also read on its own, by _records). None when the file isn't one to read (another kind, switched
         off, not on disk, or next to an export without export_files): it is linked for a buyer as before."""
         d = self.s.documents
-        if (not {"pdf": d["pdf_enabled"], "spreadsheet": d["xlsx_enabled"]}.get(m.attachment_kind)
+        if (not {"pdf": d["pdf_enabled"], "spreadsheet": d["xlsx_enabled"], "photo": d.get("image_enabled")}.get(m.attachment_kind)
                 or (m.source == "export" and not self.export_files) or not (path := self.file(m))):
             return None
         kind = m.attachment_kind
@@ -355,7 +356,9 @@ class Pipeline:
         if not items and failed:  # nothing read: one record, for a buyer to open the file (Escalations)
             why = "; ".join(r.reason for r in records)
             return [Record(**own, status="attachment_linked", reason=f"{kind}: nothing read: {why}"[:300])]
-        unit = ("page" if doc.kind == "pdf" else "row") + ("s" if doc.size != 1 else "")
+        if not items and doc.kind == "image":  # DEC-121: a photo, not a list: linked for a person, as before
+            return None
+        unit = {"pdf": "page", "image": "image"}.get(doc.kind, "row") + ("s" if doc.size != 1 else "")
         merged = f" ({doc.lines} after merging identical rows)" if doc.lines and doc.lines < doc.size else ""
         read = f"{kind}: {f'{doc.size} {unit}{merged}, ' if doc.size else ''}{items} items read" + (f", {failed} parts failed" if failed else "")
         # A price for the whole list goes to a buyer: it can't be split across the rows (DEC-026)

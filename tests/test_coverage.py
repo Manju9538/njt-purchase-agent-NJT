@@ -456,6 +456,49 @@ def test_stock_lists_get_records(monkeypatch, tmp_path):
     assert own("units").lot["units"] == 5 and (tmp_path / "quotations" / own("units").lot["quotation"]).exists()
 
 
+def test_a_stock_list_sent_as_an_image_is_read_as_a_lot(monkeypatch, tmp_path):
+    """DEC-121: a stock list sent as a picture (a screenshot of a table) is read like a file: one lot, its rows in
+    the quotation. A photo of the laptops themselves has no rows: stored and linked for a person, as every photo was
+    before. Switched off, no image is read. Invented images only (a header and a few bytes)."""
+    (tmp_path / "list.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"invented")
+    (tmp_path / "laptops.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"invented")
+    sent = []
+
+    def read(llm, message, chunk, context, model=None, max_output_tokens=None):
+        sent.append((message.message_id, chunk.file[2] if chunk.file else None))
+        items = [] if message.message_id == "laptops" else [
+            DocumentItem(**{**ITEM, "item_index": i, "page": None, "row": None, "brand": "HP", "model_raw": model, "qty": qty})
+            for i, (model, qty) in enumerate([("840 G6", 30), ("840 G7", 12)])]
+        return SimpleNamespace(parsed=DocumentExtraction(document_kind="stock_list" if items else "other", items=items,
+                                                         list_price_text=None,
+                                                         no_items_reason=None if items else "a photo of laptops"),
+                               from_cache=True, model="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract_document", read)
+    base = get_settings()
+    m = _messages()[0]
+
+    def run(enabled):
+        settings = base.model_copy(update={"documents": {**base.documents, "image_enabled": enabled},
+                                           "lots": {"quotation_dir": str(tmp_path / "quotations")}})
+        pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=None, export_files=True)
+        return {mid: pipe.process(m.model_copy(update={"message_id": mid, "text": "", "msg_type": "image",
+                                                        "attachment_kind": "photo", "media_ref": str(tmp_path / name)}), [])
+                for mid, name in (("list", "list.png"), ("laptops", "laptops.jpg"))}
+
+    out = run(True)
+    own = next(r for r in out["list"] if r.record_id.endswith("-att"))
+    rows = [r for r in out["list"] if r.item_index is not None]
+    assert (own.status, own.tab) == ("lot_quoted", "Lots") and own.lot["units"] == 42, own
+    assert len(rows) == 2 and all(r.lot_id == own.record_id and r.attachment_kind == "photo" for r in rows)
+    assert (tmp_path / "quotations" / own.lot["quotation"]).exists()
+    assert [(r.status, r.tab) for r in out["laptops"]] == [("attachment_linked", "Escalations")]  # as before
+    assert sent == [("list", "image/png"), ("laptops", "image/jpeg")]  # each image read once, as an image
+    sent.clear()
+    off = run(False)
+    assert not sent and all([(r.status, r.tab) for r in rs] == [("attachment_linked", "Escalations")] for rs in off.values())
+
+
 def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):
     """DEC-111: the reader returned only a list's laptops and desktops,
     and the monitors, switches and printers were left out of the quotation, the Lots row saying "check it". Every

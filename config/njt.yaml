@@ -13,6 +13,7 @@ llm:
   max_output_tokens: 16000            # includes reasoning tokens. 16,000 fits about 80 items; 4,000 cut off two 29-item messages (DEC-052)
   store: true                         # Each request and response is kept by OpenAI for at least 30 days and shows in its dashboard's Logs, for whoever the organization lets see logs (Settings > Organization > Data controls > Visibility). NJT's chats then sit with OpenAI too. false: nothing kept
   pdf_detail: high                    # Responses API detail for PDF page images (auto | low | high)
+  image_detail: high                  # DEC-121: a picture of a stock list (low | high | original | auto). high: up to 2,500 patches of 32x32 px, enough for a screenshot's text (OpenAI docs, images and vision, 14 Nov 2026)
   # Standard tier, USD per 1M tokens, from developers.openai.com/api/docs/pricing (checked 20 Oct 2026).
   # Each call is costed at the prices of the model it called; a model missing here logs no cost.
   # Writing the cache costs 1.25x normal input; the cache lives 30 min.
@@ -265,6 +266,7 @@ pushes:                               # requirement pushes
 documents:                            # stock lists sent as files, read into items
   pdf_enabled: true
   xlsx_enabled: true                  # Excel (.xlsx, .xls) and CSV lists. On since 18 Oct: lots arrive as Excel lists too
+  image_enabled: false                # DEC-121: a trader's picture read for a stock list (JPEG, PNG, WEBP, GIF): a list is a lot, as a file; a photo of the laptops is linked as before. Every picture costs a reading. Off until measured on real pictures
   max_pages: 20                       # above this → Escalations
   max_rows: 1000                      # a spreadsheet with more filled rows → Escalations, as max_pages does for PDFs
   max_file_mb: 50                     # OpenAI: each input file must be under 50 MB, 50 MB per request in all (official docs, 18 Oct 2026)
@@ -366,4 +368,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.64.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.65.0"               # on every record, with the model, prompt version and config hash

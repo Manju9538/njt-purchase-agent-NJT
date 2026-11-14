@@ -98,7 +98,8 @@ class LLM:
               files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
               max_output_tokens: int | None = None, web_search: dict | None = None,
               cache_only: bool = False) -> LLMResult[T]:
-        """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail.
+        """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail; a
+        picture (image/*) as an image input at llm.image_detail (DEC-121).
         model and max_output_tokens override the config's (document reading uses both). web_search: the call searches
         the web first (OpenAI's web_search tool, always used), with `allowed_domains` and `search_context_size` when
         given; a `sources` list in the answer keeps only links the search returned. cache_only: the answer only from
@@ -107,7 +108,8 @@ class LLM:
         model = model or c.model
         parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
         if files:  # a text-only call keeps the key it always had (the cache)
-            parts.append([[name, mime, hashlib.sha256(data).hexdigest(), c.pdf_detail] for name, data, mime in files])
+            parts.append([[name, mime, hashlib.sha256(data).hexdigest(),
+                           c.image_detail if mime.startswith("image/") else c.pdf_detail] for name, data, mime in files])
         if web_search is not None:
             parts.append(["web_search", web_search])
         key = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
@@ -131,7 +133,10 @@ class LLM:
         static = {"type": "input_text", "text": instructions}
         if c.prompt_cache == "explicit":
             static["prompt_cache_breakpoint"] = {"mode": "explicit"}  # end of the reusable prefix
-        attached = [{"type": "input_file", "filename": name,
+        attached = [{"type": "input_image", "image_url": f"data:{mime};base64,{base64.b64encode(data).decode()}",
+                     "detail": c.image_detail}  # DEC-121: a picture (OpenAI docs, images and vision, 14 Nov 2026)
+                    if mime.startswith("image/") else
+                    {"type": "input_file", "filename": name,
                      "file_data": f"data:{mime};base64,{base64.b64encode(data).decode()}",
                      **({"detail": c.pdf_detail} if mime == "application/pdf" else {})}
                     for name, data, mime in files or []]

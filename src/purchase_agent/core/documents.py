@@ -34,6 +34,8 @@ from pathlib import Path
 TOP_LINES = 12  # lines of page 1 (or rows of a sheet's top) repeated for later pieces
 TOP_ROWS = 6  # title and address rows can come before the column names
 MIME = {"pdf": "application/pdf", "xls": "application/vnd.ms-excel"}
+IMAGES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png", b"GIF87a": "image/gif",
+          b"GIF89a": "image/gif"}  # DEC-121: pictures the model reads (and WEBP, in image_type), by their first bytes
 
 
 class TooLarge(ValueError):
@@ -58,7 +60,7 @@ class Chunk:
 
 @dataclass
 class Document:
-    kind: str  # pdf, xlsx, csv or xls
+    kind: str  # pdf, xlsx, csv, xls or image
     size: int  # pages, or rows with something in them; 0 when unknown (xls)
     chunks: list[Chunk] = field(default_factory=list)
     lines: int = 0  # a sheet's rows as sent, after repeats were merged
@@ -68,9 +70,12 @@ class Document:
 
 
 def sniff(path: Path) -> str | None:
-    """pdf, xlsx, xls or csv from the file's first bytes (and its name, for CSV and old Excel); None otherwise."""
+    """pdf, xlsx, xls, csv or image from the file's first bytes (and its name, for CSV and old Excel); None
+    otherwise."""
     with path.open("rb") as f:
-        head = f.read(8)
+        head = f.read(12)
+    if image_type(head):
+        return "image"
     suffix = path.suffix.lower()
     if head.startswith(b"%PDF"):
         return "pdf"
@@ -85,17 +90,28 @@ def sniff(path: Path) -> str | None:
     return "csv" if suffix == ".csv" else None
 
 
+def image_type(head: bytes) -> str | None:
+    """DEC-121: the MIME type of a picture the model can read (JPEG, PNG, WEBP, GIF), from its first bytes."""
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return next((mime for magic, mime in IMAGES.items() if head.startswith(magic)), None)
+
+
 def read(path: Path, *, pages_per_call: int, rows_per_call: int, max_pages: int, max_rows: int,
          max_mb: float, source_sheet: str | None = None, merge: bool = True,
          layout: Callable[[dict[str, list[Line]]], dict[str, Grouping] | None] | None = None) -> Document:
     kind = sniff(path)
     if kind is None:
-        raise Unreadable("not a PDF, Excel or CSV file")
+        raise Unreadable("not a PDF, Excel, CSV or image file")
     size_mb = path.stat().st_size / 1_000_000
     if size_mb > max_mb:
         raise TooLarge(f"{size_mb:.0f} MB, above {max_mb:g} MB")
     if kind == "pdf":
         return _pdf(path, pages_per_call, max_pages)
+    if kind == "image":  # DEC-121: a picture of a list, sent to the model as it is, in one part
+        data = path.read_bytes()
+        return Document("image", 1, [Chunk("the image", f"FILE: {path.name} (an image)",
+                                           (path.name, data, image_type(data[:12])))])
     if kind == "xls":
         return Document("xls", 0, [Chunk("the whole file", f"FILE: {path.name}", (path.name, path.read_bytes(), MIME["xls"]))])
     raw = _xlsx(path, source_sheet) if kind == "xlsx" else {path.stem: _csv(path)}
