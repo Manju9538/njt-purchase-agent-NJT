@@ -43,6 +43,7 @@ from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core import documents, media, telemetry
 from purchase_agent.core.channel.base import Channel, Skipped, Status, Unreadable
 from purchase_agent.core.channel.infobip import Infobip
+from purchase_agent.core.channel.meta_cloud import MetaCloud
 from purchase_agent.core.google_files import DriveFolder
 from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
@@ -69,14 +70,23 @@ MIME_BY_EXTENSION = {ext: mime for mime, ext in media.EXTENSIONS.items()}
 SNIFFED = {"pdf": "pdf", "xlsx": "spreadsheet", "xls": "spreadsheet", "csv": "spreadsheet"}  # a file sent without a usable type
 
 
-_CHANNELS: dict[tuple[str, str, str], Channel] = {}  # one client per account for the process: its connection is reused (DEC-070)
+_CHANNELS: dict[tuple, Channel] = {}  # one client per account for the process: its connection is reused (DEC-070)
 
 
 def channel(s: Settings) -> Channel:
     """The provider's adapter. "fake" speaks Infobip's API from the local stand-in (Phase I)."""
     c = s.channel
-    if c["provider"] not in ("fake", "infobip"):
-        raise SystemExit(f"channel.provider {c['provider']!r} isn't built (fake or infobip)")
+    if c["provider"] not in ("fake", "infobip", "meta"):
+        raise SystemExit(f"channel.provider {c['provider']!r} isn't built (fake, infobip or meta)")
+    if c["provider"] == "meta":  # DEC-124: Meta's Cloud API directly
+        m, token = c.get("meta") or {}, get_secrets().meta_access_token
+        if not (token and m.get("phone_number_id")):
+            raise SystemExit("channel.provider is meta but META_ACCESS_TOKEN or channel.meta.phone_number_id isn't set")
+        key = ("meta", m["graph_url"], m["api_version"], str(m["phone_number_id"]))
+        if key not in _CHANNELS:
+            _CHANNELS[key] = MetaCloud(m["graph_url"], m["api_version"], str(m["phone_number_id"]),
+                                       token.get_secret_value(), IST)
+        return _CHANNELS[key]
     if c["provider"] == "fake":  # never NJT's address or key: a test run can't reach the real account
         url, key = c["fake_base_url"], "fake"
     else:

@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 14 Nov 2026 for the code as committed that day (`pipeline_version` 0.68.0, 403 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 14 Nov 2026 for the code as committed that day (`pipeline_version` 0.69.0, 405 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -112,7 +112,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only urgent rows |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
-| `versions.pipeline_version` | 0.68.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.69.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch, the telemetry token) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -136,7 +136,7 @@ These are enforced in code and covered by tests:
 | `webhook/app.py`, `webhook/subscriptions.py` | receives Infobip's calls; manages the agent's Infobip subscriptions |
 | `jobs.py` | one pass: read new messages, price, decide, reply, write the sheet |
 | `pipeline.py` | message → records (extraction, normalising, pricing, demand, outcome, lots); also runs offline over chat exports |
-| `core/channel/` | Infobip (and a fake for development) behind one interface |
+| `core/channel/` | Infobip (and a fake for development) behind one interface; Meta's Cloud API (`meta_cloud.py`, and `fake_meta.py`), for the groups number and testing on Meta's test number, not used by the DM agent on the server |
 | `core/llm.py` | the OpenAI calls: structured output, files and pictures, a local cache, cost logging |
 | `core/store.py`, `core/sinks.py` | the SQLite database; the sheet and CSV writers |
 | `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts (PDF, Excel, CSV, pictures); stored files; NJT's Drive files |
@@ -153,7 +153,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 403 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 405 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 

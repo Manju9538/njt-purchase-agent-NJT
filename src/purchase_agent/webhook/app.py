@@ -11,6 +11,12 @@ even one that isn't JSON: the job gives it a record (coverage). A redelivered bo
 the server's monitoring (DEC-040). Each new trader or buyer message wakes purchase_agent.serve's jobs at once
 (ARRIVALS, DEC-059); delivery and seen reports wait for the jobs' timer (DEC-070).
 
+Meta's Cloud API (DEC-124) calls one URL, /webhooks/meta, for everything. Meta checks it first with a GET carrying
+our META_VERIFY_TOKEN, answered with Meta's challenge; each POST is signed (X-Hub-Signature-256, an HMAC-SHA256 of
+the body with META_APP_SECRET) and kept only when the signature is right. Without the secret every POST is
+refused. A body with a message is kept as kind inbound (it wakes the jobs), one with only status reports as
+delivery.
+
 Each body is kept on a worker thread, not the server's own, so a slow write never holds up the next request, and
 is answered only once it is kept: a body Infobip was told we have is never lost. The log gets a line for each
 message, and for any body kept slowly, one that came more than LATE_SECONDS after Infobip had it (a retry after a
@@ -22,6 +28,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import threading
 import time
@@ -30,14 +38,16 @@ from functools import lru_cache
 from hmac import compare_digest
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
 from purchase_agent.config import ROOT, get_secrets, get_settings
+from purchase_agent.core.channel import meta_cloud
 from purchase_agent.core.channel.base import KINDS
 from purchase_agent.core.channel.infobip import event_time
 from purchase_agent.core.store import Store
 
-PROVIDERS = ("infobip",)
+PROVIDERS = ("infobip",)  # one URL per kind; Meta has its own route, /webhooks/meta
 USER = b"infobip"
 WAKE = ("inbound", "echo")  # a trader's or a buyer's message: the jobs run at once (DEC-070)
 LATE_SECONDS = 20  # a body this long after Infobip had it is logged
@@ -92,10 +102,10 @@ def _log(line: str) -> None:
     print(f"{datetime.now().astimezone().isoformat(timespec='seconds')} webhook {line}", flush=True)
 
 
-def _late(body: str) -> float | None:
-    """Seconds between Infobip having the event and this body reaching us."""
+def _late(body: str, when=event_time) -> float | None:
+    """Seconds between the provider having the event and this body reaching us."""
     try:
-        at = event_time(json.loads(body))
+        at = when(json.loads(body))
     except ValueError:
         return None
     return (datetime.now().astimezone() - at).total_seconds() if at else None
@@ -120,20 +130,60 @@ async def receive(provider: str, kind: str, request: Request) -> dict:
         _log(f"{kind}: refused, wrong or missing password")
         raise HTTPException(status_code=401, headers={"WWW-Authenticate": "Basic"})
     body = (await request.body()).decode("utf-8", errors="replace")
+    return await _take(provider, kind, body, _late(body))
+
+
+async def _take(provider: str, kind: str, body: str, late: float | None) -> dict:
+    """Keep the body (once), wake the jobs for a message, log it; answered only once kept."""
     started = time.monotonic()
     try:
         new = await run_in_threadpool(_keep, provider, kind, body)
-    except Exception as e:  # answered 500: Infobip sends it again a minute later
-        _log(f"{kind}: not kept ({type(e).__name__}); Infobip will send it again")
+    except Exception as e:  # answered 500: the provider sends it again later
+        _log(f"{kind}: not kept ({type(e).__name__}); {provider} will send it again")
         raise
     took = time.monotonic() - started
     if new and kind in WAKE:
         ARRIVALS.note()
-    late = _late(body)
     if kind in WAKE or took > 1 or (late or 0) > LATE_SECONDS:
         _log(f"{kind}{'' if new else ' again'}: kept in {took * 1000:.0f} ms"
-             + (f", {late:.1f} s after Infobip had it" if late is not None else ""))
+             + (f", {late:.1f} s after {provider} had it" if late is not None else ""))
     return {"ok": True, "duplicate": not new}
+
+
+@app.get("/webhooks/meta")
+async def meta_verify(request: Request) -> PlainTextResponse:
+    """Meta checks the callback URL (DEC-124): answered with its challenge only for our verify token."""
+    q, token = request.query_params, get_secrets().meta_verify_token
+    if not (token and q.get("hub.mode") == "subscribe" and
+            compare_digest((q.get("hub.verify_token") or "").encode(), token.get_secret_value().encode())):
+        _log("meta verification: refused, wrong or missing verify token")
+        raise HTTPException(status_code=403)
+    _log("meta verification: answered")
+    return PlainTextResponse(q.get("hub.challenge") or "")
+
+
+def _signed(raw: bytes, header: str | None) -> bool:
+    """Meta signed this body: X-Hub-Signature-256 is "sha256=" + its HMAC-SHA256 with the app secret."""
+    secret = get_secrets().meta_app_secret
+    if not secret or not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.get_secret_value().encode(), raw, hashlib.sha256).hexdigest()
+    return compare_digest(header[len("sha256="):].encode(), expected.encode())
+
+
+@app.post("/webhooks/meta")
+async def receive_meta(request: Request) -> dict:
+    raw = await request.body()
+    if not _signed(raw, request.headers.get("x-hub-signature-256")):
+        _log("meta: refused, missing or wrong signature")
+        raise HTTPException(status_code=401)
+    body = raw.decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    kind = "inbound" if isinstance(parsed, dict) and meta_cloud.has_messages(parsed) else "delivery"
+    return await _take("meta", kind, body, _late(body, meta_cloud.event_time))
 
 
 @app.get("/health")

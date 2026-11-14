@@ -1,0 +1,157 @@
+"""A local stand-in for Meta's Cloud API (DEC-124), so the Meta channel runs before the groups number exists.
+
+    uv run uvicorn purchase_agent.core.channel.fake_meta:app --port 8101     # the fake Graph API
+    uv run python -m purchase_agent.core.channel.fake_meta inbound --text "..." [--photo | --pdf | --file NAME] [--no-phone]
+    uv run python -m purchase_agent.core.channel.fake_meta status --message-id ID [--status delivered]
+
+The API side answers what the adapter uses, in the shapes of Meta's documentation (checked 14 Nov 2026): sending
+(each send is appended to data/out/fake_meta_sent.jsonl, nothing leaves the machine) and media (a media id's URL,
+then the file: a small invented image, an empty PDF, or an invented stock list from eval/synthetic/lots/). Point
+channel.meta.graph_url at it. The command side POSTs invented webhook bodies to our endpoint, signed with
+META_APP_SECRET as Meta signs them. Every number, id and text here is invented.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
+
+from purchase_agent.config import ROOT, get_secrets
+from purchase_agent.core.channel.fake_infobip import LOTS, PDF, PNG, TYPES
+
+SENT = ROOT / "data" / "out" / "fake_meta_sent.jsonl"
+PHONE_NUMBER_ID = "100000000000001"  # an invented business phone number id
+DISPLAY_NUMBER = "15550000001"
+TRADER = "919811111111"  # an invented trader number
+TRADER_BSUID = "IN.10000000000000000001"  # an invented business-scoped user id
+
+app = FastAPI(title="fake Meta", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def _auth(request: Request) -> None:
+    if not request.headers.get("authorization", "").startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authorization: Bearer <token> expected")
+
+
+@app.post("/{version}/{phone_number_id}/messages")
+async def send(version: str, phone_number_id: str, request: Request) -> dict:
+    _auth(request)
+    body = await request.json()
+    message_id = f"wamid.fake-out-{uuid.uuid4().hex}"
+    SENT.parent.mkdir(parents=True, exist_ok=True)
+    with SENT.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "id": message_id, "body": body}) + "\n")
+    to = body.get("to") or body.get("recipient")
+    return {"messaging_product": "whatsapp", "contacts": [{"input": to, "wa_id": to}], "messages": [{"id": message_id}]}
+
+
+def _content(media_id: str) -> tuple[bytes, str]:
+    if media_id.startswith("file-"):  # file-<id>-<name>: that invented list
+        path = LOTS / media_id.split("-", 2)[2]
+        if path.parent != LOTS or not path.is_file():
+            raise HTTPException(status_code=404, detail="no such media")
+        return path.read_bytes(), TYPES.get(path.suffix.lower(), "application/octet-stream")
+    if media_id.startswith("pdf-"):
+        return PDF, "application/pdf"
+    return PNG, "image/png"
+
+
+@app.get("/download/{media_id}")
+def download(media_id: str, request: Request) -> Response:
+    _auth(request)
+    content, mime = _content(media_id)
+    return Response(content, media_type=mime)
+
+
+@app.get("/{version}/{media_id}")
+def media(version: str, media_id: str, request: Request) -> dict:
+    _auth(request)
+    _, mime = _content(media_id)
+    return {"messaging_product": "whatsapp", "id": media_id, "mime_type": mime,
+            "url": f"{str(request.base_url).rstrip('/')}/download/{media_id}"}
+
+
+# --- the webhook side: invented events, as Meta would POST them ----------------------------------------
+
+def _envelope(value: dict) -> dict:
+    return {"object": "whatsapp_business_account",
+            "entry": [{"id": "200000000000002", "changes": [{"field": "messages", "value": {
+                "messaging_product": "whatsapp",
+                "metadata": {"display_phone_number": DISPLAY_NUMBER, "phone_number_id": PHONE_NUMBER_ID}, **value}}]}]}
+
+
+def inbound_body(text: str, frm: str = TRADER, kind: str = "text", name: str = "Invented Trader",
+                 at: datetime | None = None, reply_to: str | None = None, file: str | None = None,
+                 phone: bool = True) -> dict:
+    """kind: text, image or document; file: a document that is one of the invented lists in eval/synthetic/lots/.
+    phone=False: Meta shares only the business-scoped user id, no number."""
+    message: dict = {"from_user_id": TRADER_BSUID, "id": f"wamid.fake-{uuid.uuid4().hex}",
+                     "timestamp": str(int((at or datetime.now(timezone.utc)).timestamp())), "type": kind,
+                     **({"from": frm} if phone else {}), **({"context": {"from": DISPLAY_NUMBER, "id": reply_to}} if reply_to else {})}
+    if kind == "text":
+        message["text"] = {"body": text}
+    else:
+        media_id = f"file-{uuid.uuid4().hex[:8]}-{file}" if file else f"{'pdf' if kind == 'document' else 'img'}-{uuid.uuid4().hex[:8]}"
+        media: dict = {"id": media_id, "mime_type": "application/pdf" if kind == "document" else "image/jpeg",
+                       "sha256": "invented"}
+        if kind == "document":
+            media["filename"] = file or "stock.pdf"
+        if text:
+            media["caption"] = text
+        message[kind] = media
+    contact = {"profile": {"name": name}, "user_id": TRADER_BSUID, **({"wa_id": frm} if phone else {})}
+    return _envelope({"contacts": [contact], "messages": [message]})
+
+
+def status_body(message_id: str, status: str = "delivered", to: str = TRADER) -> dict:
+    row: dict = {"id": message_id, "status": status, "timestamp": str(int(datetime.now(timezone.utc).timestamp())),
+                 "recipient_id": to, "recipient_user_id": TRADER_BSUID}
+    if status == "failed":
+        row["errors"] = [{"code": 131047, "title": "Re-engagement message"}]
+    return _envelope({"statuses": [row]})
+
+
+def signature(body: bytes, secret: str) -> str:
+    """The X-Hub-Signature-256 header Meta sends: "sha256=" + the HMAC-SHA256 of the body with the app secret."""
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="POST invented Meta webhook events to our endpoint, signed.")
+    ap.add_argument("kind", choices=["inbound", "status"])
+    ap.add_argument("--text", default="")
+    ap.add_argument("--photo", action="store_true", help="an image (the text becomes its caption)")
+    ap.add_argument("--pdf", action="store_true", help="an empty PDF document (the text becomes its caption)")
+    ap.add_argument("--file", help="an invented list from eval/synthetic/lots/, by name (the text becomes its caption)")
+    ap.add_argument("--from", dest="frm", default=TRADER, help="the trader's number (invented)")
+    ap.add_argument("--no-phone", action="store_true", help="Meta shares only the business-scoped user id")
+    ap.add_argument("--message-id", help="status: the id our send got back")
+    ap.add_argument("--status", default="delivered", choices=["sent", "delivered", "read", "failed"])
+    ap.add_argument("--webhook", default="http://127.0.0.1:8000", help="our endpoint's base URL")
+    args = ap.parse_args()
+    secret = get_secrets().meta_app_secret
+    if not secret:
+        raise SystemExit("META_APP_SECRET isn't set (.env or the environment)")
+    if args.kind == "inbound":
+        kind = "image" if args.photo else "document" if args.pdf or args.file else "text"
+        body = inbound_body(args.text, args.frm, kind, file=args.file, phone=not args.no_phone)
+    else:
+        if not args.message_id:
+            raise SystemExit("status needs --message-id")
+        body = status_body(args.message_id, args.status, args.frm)
+    raw = json.dumps(body).encode()
+    response = httpx.post(f"{args.webhook.rstrip('/')}/webhooks/meta", content=raw, timeout=10,
+                          headers={"Content-Type": "application/json",
+                                   "X-Hub-Signature-256": signature(raw, secret.get_secret_value())})
+    print(response.status_code, response.text)
+
+
+if __name__ == "__main__":
+    main()

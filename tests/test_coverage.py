@@ -137,6 +137,60 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     store.close()
 
 
+def test_meta_webhooks_get_records(monkeypatch, tmp_path):
+    """DEC-124: the live path on Meta's Cloud API (the groups number, and the DM agent on Meta's test number): every
+    trader message in Meta's webhook bodies gets a record, once: text (sent twice), a photo, a PDF whose download
+    fails, a good message beside one without an id, a sender known only by Meta's business-scoped user id (no phone
+    number), and a body that isn't JSON. A status report and a message to another number on the account get none.
+    Invented numbers and ids only."""
+    from purchase_agent.core.channel import fake_meta
+    from purchase_agent.core.channel.meta_cloud import MetaCloud
+
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    settings = get_settings()
+    channel = MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.PHONE_NUMBER_ID, "token")
+
+    def fetch(url):  # no network: images download, PDFs fail
+        if "/pdf-" in url:
+            raise OSError("download failed")
+        return b"invented", "image/png"
+
+    monkeypatch.setattr(channel, "fetch_media", fetch)
+    store = Store(tmp_path / "live.db")
+    text = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")
+    photo = fake_meta.inbound_body("", kind="image")
+    pdf = fake_meta.inbound_body("stock list", kind="document")
+    good_and_bad = fake_meta.inbound_body("HP 840 G5 i5 8th 8/256 16.8k")
+    good_and_bad["entry"][0]["changes"][0]["value"]["messages"].append({"type": "text", "text": {"body": "no id"}})
+    other_number = fake_meta.inbound_body("for another number")
+    other_number["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"] = "999999999999999"
+    bsuid = fake_meta.inbound_body("Lenovo T480 i5 8th 8/256 18k", phone=False)
+    for body in (text, text, photo, pdf, good_and_bad, other_number, bsuid):
+        store.add_event("meta", "inbound", json.dumps(body))
+    store.add_event("meta", "delivery", json.dumps(fake_meta.status_body("wamid.sent-1", "read")))
+    store.add_event("meta", "inbound", "not json")
+    records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+
+    by_message = {}
+    for r in records:
+        by_message.setdefault(r.message_id, []).append(r)
+    first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
+    ids = {first(b)["id"] for b in (text, photo, pdf, good_and_bad, bsuid)}
+    unreadable = {m for m in by_message if m.startswith("event-")}
+    assert set(by_message) == ids | unreadable and len(unreadable) == 2, sorted(by_message)
+    assert all(r.outcome and r.tab for r in records), records
+    stored = [r for r in by_message[first(photo)["id"]] if r.status == "attachment_linked"]
+    assert stored and stored[0].media_ref and not stored[0].media_ref.startswith("http"), stored
+    assert all(r.media_ref is None and "media_download_failed" in r.flags for r in by_message[first(pdf)["id"]])
+    assert store.get_message(first(bsuid)["id"]).chat_id == first(bsuid)["from_user_id"]  # known by Meta's id
+    assert store.get_message(first(text)["id"]).chat_id == first(text)["from"]
+    assert not store.uncovered_inbound()
+    store.close()
+
+
 def test_parallel_reading_keeps_each_chat_apart(monkeypatch, tmp_path):
     """DEC-059: three traders' messages in one pass are read at once, each read seeing only its own chat's earlier
     messages; every message still gets its records, each carrying its own message's item, never another's."""

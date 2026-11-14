@@ -174,11 +174,16 @@ guardrails:
                      "order", "book", "booked", "reserve", "sure", "definitely", "final", "zaroor", "bilkul", "fix"]  # DEC-046: more for replies the LLM wrote
 
 channel:
-  provider: infobip                   # fake: the local stand-in for Infobip, for development; infobip: NJT's account (DEC-039)
+  provider: infobip                   # fake: the local stand-in for Infobip, for development; infobip: NJT's account (DEC-039); meta: Meta's Cloud API directly (DEC-124: the groups number; the DM agent on Meta's test number, from a separate copy, for testing)
   fake_base_url: "http://127.0.0.1:8100"  # the local stand-in's address: provider fake uses only this, with no API key
   infobip:
     base_url: "https://l2z89d.api.infobip.com"  # NJT's account; used only when provider is infobip
     sender: "917619278001"            # the purchase number as Infobip writes it (country code, no +)
+  meta:                               # DEC-124: Meta's Cloud API; used only when provider is meta. Secrets in .env (META_*)
+    graph_url: https://graph.facebook.com  # the fake's address (http://127.0.0.1:8101) for local runs
+    api_version: v27.0                # the version Meta's examples use (send-messages, checked 14 Nov 2026)
+    phone_number_id: null             # the number's id (the app's WhatsApp > API Setup); not secret
+    waba_id: null                     # the WhatsApp account's id; not secret
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
   live_sending: true                  # on for the pilot; only the agent's owner sets it. Still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
   allowed_test_recipients: []         # E.164 test numbers that may get messages while live_sending is off
@@ -370,4 +375,4 @@ telemetry:                            # DEC-100: the developers' own log of what
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
 versions:
-  pipeline_version: "0.68.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.69.0"               # on every record, with the model, prompt version and config hash

@@ -1769,3 +1769,64 @@ def test_the_developers_log_never_holds_a_phone_number_or_email(text, kept, gone
 
     out = scrub(text)
     assert all(k in out for k in kept) and not any(g in out for g in gone), out
+
+
+def test_only_meta_signed_webhooks_are_kept_and_replies_reach_the_right_person(monkeypatch, tmp_path):
+    """DEC-124: on Meta's Cloud API anyone can POST to our webhook URL, so a body is kept only when Meta signed it
+    (X-Hub-Signature-256: HMAC-SHA256 of the raw body with the app secret); without the secret nothing is kept.
+    Meta's verification GET is answered only with our verify token. A reply goes to exactly the person it answers:
+    their number, or Meta's business-scoped user id when Meta gave no number, quoting their message. Invented
+    numbers, ids and secrets only."""
+    import hashlib
+    import hmac
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from purchase_agent.core.channel import fake_meta
+    from purchase_agent.core.channel.meta_cloud import MetaCloud
+    from purchase_agent.core.store import Store
+    from purchase_agent.webhook import app as webhook
+
+    store = Store(tmp_path / "webhook.db")
+    monkeypatch.setattr(webhook, "_store", lambda: store)
+    secrets = SimpleNamespace(meta_app_secret=SecretStr("invented-app-secret"),
+                              meta_verify_token=SecretStr("invented-verify-token"), webhook_secret=None)
+    monkeypatch.setattr(webhook, "get_secrets", lambda: secrets)
+    client = TestClient(webhook.app)
+    body = json.dumps(fake_meta.inbound_body("Dell 5490 i5 8th 8/256 17.5k")).encode()
+    signed = "sha256=" + hmac.new(b"invented-app-secret", body, hashlib.sha256).hexdigest()
+
+    assert client.post("/webhooks/meta", content=body, headers={"X-Hub-Signature-256": signed}).status_code == 200
+    assert store.count_pending() == 1
+    for headers, sent in (({}, body), ({"X-Hub-Signature-256": "sha256=" + "0" * 64}, body),
+                          ({"X-Hub-Signature-256": signed}, body.replace(b"17.5k", b"11.5k"))):  # unsigned, forged, altered
+        assert client.post("/webhooks/meta", content=sent, headers=headers).status_code == 401
+    assert store.count_pending() == 1
+    secrets.meta_app_secret = None  # not set up: every body refused
+    assert client.post("/webhooks/meta", content=body, headers={"X-Hub-Signature-256": signed}).status_code == 401
+    ok = client.get("/webhooks/meta", params={"hub.mode": "subscribe", "hub.verify_token": "invented-verify-token",
+                                              "hub.challenge": "1158201444"})
+    assert (ok.status_code, ok.text) == (200, "1158201444")
+    assert client.get("/webhooks/meta", params={"hub.mode": "subscribe", "hub.verify_token": "guess",
+                                                "hub.challenge": "1"}).status_code == 403
+
+    sent_bodies = []
+
+    def graph(request: httpx.Request) -> httpx.Response:
+        sent_bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"messaging_product": "whatsapp", "messages": [{"id": "wamid.invented-out"}]})
+
+    meta = MetaCloud("https://graph.example.invalid", "v27.0", fake_meta.PHONE_NUMBER_ID, "token",
+                     transport=httpx.MockTransport(graph))
+    assert meta.send_text("+91 98111 11111", "Our rate is 16k, subject to confirmation", reply_to="wamid.in-1") == "wamid.invented-out"
+    meta.send_text("IN.13491208655302741918", "Noted sir")
+    meta.send_template("919811111111", "njt_daily_requirements", "en", ["Sir", "Dell i5 8th 50"])
+    phone, bsuid, template = sent_bodies
+    assert phone["to"] == "919811111111" and "recipient" not in phone and phone["context"] == {"message_id": "wamid.in-1"}
+    assert bsuid["recipient"] == "IN.13491208655302741918" and "to" not in bsuid
+    assert template["template"]["name"] == "njt_daily_requirements" and [p["text"] for p in
+           template["template"]["components"][0]["parameters"]] == ["Sir", "Dell i5 8th 50"]
