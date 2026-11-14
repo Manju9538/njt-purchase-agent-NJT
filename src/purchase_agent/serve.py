@@ -195,8 +195,11 @@ def main() -> None:
     tunnel = None
     if args.quick_tunnel:
         tunnel, url = quick_tunnel(c.get("port", 8000), c.get("cloudflared"))
-        print(f"{_now()} quick tunnel: {url}; pointing Infobip's webhooks there", flush=True)
-        subscriptions.point(url)
+        if s.channel["provider"] == "meta":  # DEC-124: never moves Infobip's webhooks (NJT's live number) to this run
+            print(f"{_now()} quick tunnel: {url}; set {url}/webhooks/meta as the callback URL in the Meta app", flush=True)
+        else:
+            print(f"{_now()} quick tunnel: {url}; pointing Infobip's webhooks there", flush=True)
+            subscriptions.point(url)
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()
