@@ -1,13 +1,13 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.39.0, 348 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 6 Nov 2026 for the code as committed that day (`pipeline_version` 0.39.0, 348 tests passing). Stock lists sent as pictures added 14 Nov 2026 (0.66.0, DEC-121).
 
 Installing and running it on a machine is in `DEPLOYMENT.md`.
 
 ## 1. What it does
 
 A WhatsApp purchase agent on NJT's purchase number (+91 76192 78001, through NJT's Infobip account). For every trader who messages the number and is switched on in the sheet, it:
-1. reads each message (text, and PDF or Excel stock lists) and finds every item offered;
+1. reads each message (text, PDF or Excel stock lists, and pictures of stock lists) and finds every item offered;
 2. prices each item against NJT's own quotation model and checks it against what NJT needs to buy;
 3. asks for whatever is missing, all in one message;
 4. negotiates within NJT's limits: three counters, below target, at target, then above it;
@@ -18,7 +18,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 ## 2. How one message goes through
 
 1. **Infobip** sends the message to the agent's webhook through a Cloudflare tunnel. The webhook stores it in a few milliseconds and answers Infobip at once.
-2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`; stock lists `document_v6`). It returns the items and their fields; it never sets a price.
+2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`; stock lists `document_v7`, which also reads a picture of a list and never reads an item off a photo of a device). It returns the items and their fields; it never sets a price.
 3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target.
 4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range", and a Priority column once NJT adds one). An offer NJT doesn't need hears "we don't need this right now".
 5. **Outcome and tab:** incomplete, Winning (at or near target), above the band (counter), or a person (Escalations) for what the agent can't handle.
@@ -65,7 +65,7 @@ What the log tells you:
 | Winning | offers at or near target, waiting for a buyer to confirm | buyers mark them bought or dropped |
 | Lost | offers that ended | read |
 | Escalations | offers and messages a person must handle, with the reason and a suggested next step | buyers |
-| Lots | every lot (a stock list sent as a file, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` and copied to the Quotations folder in NJT's shared drive. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
+| Lots | every lot (a stock list sent as a file or a picture, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs, with a quotation workbook per lot (a line per config, a row per unit, the seller's original sheets) in `data/out/quotations` and copied to the Quotations folder in NJT's shared drive. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The agent asks the lot's missing facts once (cash or GST bill, where the material is, full lot or part); what the trader says next about the lot (their price in lakhs, GST terms, full lot or part) shows on the row. The trader gets no price from the agent | buyers fill in decision, offer and notes |
 | Approve Replies | counters waiting for a buyer's tick (every counter, until `pricing.rules_confirmed`) | buyers tick `approve`, may edit |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
@@ -95,6 +95,7 @@ Every rule is a setting, with a comment saying what it does.
 | `autonomy.*` | see file | per message kind: off, suggest, approve or auto |
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id`, `lots.quotation_folder_id` | gdrive; the Media and Quotations folders in NJT's shared drive "NJT Quotations" | photos, files and lot quotations are copied there and linked in the sheet (the service account is a member of the shared drive: it may add files and move them to the bin, not delete them) |
+| `documents.image_enabled`, `llm.image_detail` | on, high | a trader's picture is read: a list or table written out (a screenshot, a photo of a printed or handwritten list) becomes a lot, as a file does; a photo of the laptops gives no rows and is linked for a person. Each picture costs one reading |
 | `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
@@ -128,7 +129,7 @@ These are enforced in code and covered by tests:
 | `core/channel/` | Infobip (and a fake for development) behind one interface |
 | `core/llm.py` | the OpenAI calls: structured output, a local cache, cost logging |
 | `core/store.py`, `core/sinks.py` | the SQLite database; the sheet and CSV writers |
-| `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts; stored files; NJT's Drive files |
+| `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts (PDF, Excel, CSV, pictures); stored files; NJT's Drive files |
 | `njt/extract.py`, `njt/prompts/` | what the model is asked, versioned |
 | `njt/normalise.py`, `njt/vocabulary.py` | cleaning fields; brands, processors, model lines |
 | `njt/pricing.py`, `njt/pricing_extras.py`, `njt/sources.py` | the Target-ROCE engine; Mac, Chromebook and graphics; NJT's files, checked and versioned |
