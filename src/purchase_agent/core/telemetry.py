@@ -71,8 +71,9 @@ class _Sink:
         atexit.register(self.flush)
 
     def chat(self, chat_id: str | None) -> str | None:
-        digits = re.sub(r"\D", "", chat_id or "")
-        return hmac.new(self.key, digits.encode(), hashlib.sha256).hexdigest()[:10] if digits else None
+        """A person's chat by their number's digits; a group's ("group:<id>") by its whole id, not the digits in it."""
+        key = chat_id if (chat_id or "").startswith("group:") else re.sub(r"\D", "", chat_id or "")
+        return hmac.new(self.key, key.encode(), hashlib.sha256).hexdigest()[:10] if key else None
 
     def _run(self) -> None:
         while not self.stop.wait(self.every):

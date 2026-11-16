@@ -216,7 +216,12 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
         store.add_event("meta", "inbound", json.dumps(body))
     for body in events:
         store.add_event("meta", "delivery", json.dumps(body))
-    records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+    buyer = fake_meta.group_message_body("ok, rate kya diya?", group, frm="919800000001", name="NJT Buyer",
+                                         user_id="IN.10000000000000000009")  # an NJT member of the group: a buyer
+    store.add_event("meta", "inbound", json.dumps(buyer))
+    run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
+    run.talk.group_members = {f"group:{group}": {"919800000001"}}  # as the Trader Groups row lists them
+    records = run.run()
 
     first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
     assert {r.message_id for r in records} == {first(with_phone)["id"], first(bsuid_only)["id"]}, records
@@ -228,6 +233,8 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
     kept = store.group_events()
     assert [e["type"] for e in kept] == ["group_create", "group_join_request_created", "group_participants_add"]
     assert kept[0]["group_id"] == group and kept[0]["details"]["invite_link"].startswith("https://chat.whatsapp.com/")
+    said = store.get_message(first(buyer)["id"])  # a buyer's message: context for the chat, never an offer of theirs
+    assert (said.direction, said.sender_role) == ("echo", "staff") and not store.has_records(said.message_id)
     assert not store.uncovered_inbound()
     store.close()
 

@@ -363,11 +363,12 @@ class Conversation:
     def _context(self, chat: str, now: datetime) -> guardrails.Context:
         g, c = self.s.guardrails, self.s.channel
         last, until = self.store.last_inbound_at(chat), self.store.takeover_until(chat)
+        held = max(filter(None, [datetime.fromisoformat(until) if until else None, self._paused_until(chat)]), default=None)
         return guardrails.Context(
             now=now, kill_env=get_secrets().agent_sending_enabled, kill_sheet=self.sending_enabled,
             live_sending=bool(c["live_sending"]), allowed={guardrails.chat_key(n) for n in c.get("allowed_test_recipients") or []},
             staff={guardrails.chat_key(n) for n in c.get("njt_staff_numbers") or []}, trader=self.traders.get(chat),
-            pilot_only=bool(c.get("pilot_traders_only")), takeover_until=datetime.fromisoformat(until) if until else None,
+            pilot_only=bool(c.get("pilot_traders_only")), takeover_until=held,
             last_inbound_at=datetime.fromisoformat(last) if last else None, window_hours=self.s.conversation["window_hours"],
             confirmation=g["subject_to_confirmation_text"], banned=g["banned_phrases"],
             llm_banned=g.get("llm_reply_banned") or [])
@@ -700,7 +701,10 @@ class Conversation:
         self._save(o, CLOSED, waiting=None, moved=True)
 
     def on_echo(self, m: Message, now: datetime) -> None:
-        """A buyer wrote from the Business app: the chat is theirs for a while (spec §10, takeover)."""
+        """A buyer wrote from the Business app: the chat is theirs for a while (spec §10, takeover). In a trader's group
+        (DEC-125) a buyer is a member like the trader: see _group_buyer."""
+        if (m.chat_id or "").startswith(guardrails.GROUP):
+            return self._group_buyer(m, now)
         chat = m.chat_id or ("*" if self.s.conversation["unknown_echo"] == "pause_all" else "")
         if not chat:
             return
@@ -721,6 +725,47 @@ class Conversation:
             else:
                 self.store.update_ask(a["ask_id"], status="buyer_replied", action="a buyer replied")
         self._count("takeovers")
+
+    def _group_buyer(self, m: Message, now: datetime) -> None:
+        """DEC-125: an NJT member wrote in a trader's group. Not a takeover of the group: the agent only holds its
+        messages there for groups.buyer_quiet_minutes, so it never talks over a person, then carries on. An offer passes
+        to the buyer only when the message touches it: it replies to the offer's message or to one of our messages
+        about it, or names its model. That offer's unsent drafts are cancelled; the others stay with the agent."""
+        chat = m.chat_id
+        quiet = (getattr(self.s, "groups", None) or {}).get("buyer_quiet_minutes", 10)
+        until, current = now + timedelta(minutes=quiet), self.store.takeover_until(chat)
+        if not current or datetime.fromisoformat(current) < until:  # never shortens a longer pause
+            self.store.set_takeover(chat, until.isoformat())
+        ours = self.store.outgoing_by_id(m.reply_to) if m.reply_to else None
+        quoted, text = set((ours or {}).get("offer_ids") or []), (m.text or "").lower()
+        touched = []
+        for o in self.store.offers(chat, ACTIVE):
+            r = o["record"]
+            model = str((r.get("extracted") or {}).get("model_raw") or "").strip().lower()
+            named = len(model) >= 3 and re.search(rf"(?<!\w){re.escape(model)}(?!\w)", text)
+            if (m.reply_to and r.get("message_id") == m.reply_to) or o["offer_id"] in quoted or named:
+                touched.append(o)
+        ids = {o["offer_id"] for o in touched}
+        for row in self.store.outgoing(UNSENT, chat):
+            if ids & set(row["offer_ids"] or []):
+                self.store.update_outgoing(row["reply_id"], status="cancelled", detail="a buyer took this offer in the group")
+                self._release(row)
+        for o in touched:
+            self._save(o, HUMAN)
+        telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=bool(touched), why="a buyer in the group",
+                       offers=len(touched))
+        self._count("group buyer messages: " + ("offers taken" if touched else "held only"))
+
+    def _paused_until(self, chat: str) -> datetime | None:
+        """DEC-125: the Trader Groups row's paused_until (a date, or a date and time, India time), else None."""
+        if not chat.startswith(guardrails.GROUP):
+            return None
+        value = str((self.traders.get(chat) or {}).get("paused_until") or "").strip()
+        try:
+            at = datetime.fromisoformat(value) if value else None
+        except ValueError:
+            return None
+        return at if at is None or at.tzinfo else at.replace(tzinfo=IST)
 
     def _live(self, chat: str, now: datetime) -> bool:
         """DEC-099: whether a buyer's message from the Business app takes the chat over: the trader wrote there within

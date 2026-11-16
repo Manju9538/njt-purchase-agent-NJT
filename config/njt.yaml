@@ -379,4 +379,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   buyer_quiet_minutes: 10             # after an NJT member writes in a group, the agent holds its messages there this long
 
 versions:
-  pipeline_version: "0.71.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.72.0"               # on every record, with the model, prompt version and config hash

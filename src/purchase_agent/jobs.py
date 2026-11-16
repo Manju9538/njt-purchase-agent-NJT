@@ -244,8 +244,8 @@ class Jobs:
             except Exception:  # unreadable: recorded by the loop
                 continue
             for m in items:
-                if not isinstance(m, Message) or m.direction != "inbound" or self._alert_message(m):
-                    continue
+                if not isinstance(m, Message) or m.direction != "inbound" or self._alert_message(m) or self._group_buyer(m):
+                    continue  # a buyer's message in a group (DEC-125) is kept by the loop, as theirs
                 self.store.add_message(m)  # so each message's context holds the ones before it
                 if self.store.has_records(m.message_id):
                     continue
@@ -315,7 +315,17 @@ class Jobs:
         return self.alerts.sender != _digits(self.s.channel["infobip"]["sender"]) and self.alerts.sender in (
             _digits(m.sender_phone), m.chat_id)
 
+    def _group_buyer(self, m: Message) -> bool:
+        """DEC-125: a message in a trader's group from one of NJT's people (the group's njt_members, or
+        channel.njt_staff_numbers), by number or by Meta's business-scoped id: a buyer's, never the trader's offer."""
+        if m.direction != "inbound" or not (m.chat_id or "").startswith(GROUP):
+            return False
+        keys = {k for k in (_digits(m.sender_phone), m.sender_id) if k}
+        return bool(keys & (self.talk.group_members.get(m.chat_id, set()) | self.staff))
+
     def _message(self, m: Message, now: datetime) -> list[Record]:
+        if self._group_buyer(m):  # kept as the chat's context, read as a buyer's (conversation._group_buyer)
+            m = m.model_copy(update={"direction": "echo", "sender_role": "staff"})
         new = self.store.add_message(m)
         if self._alert_message(m):
             self.counts["alert messages (not traders)"] += 1

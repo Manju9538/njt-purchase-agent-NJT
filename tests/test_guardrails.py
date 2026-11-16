@@ -1858,3 +1858,43 @@ def test_a_groups_row_decides_for_that_group_only(tmp_path):
     assert c.talk.traders["group:InventedG1"]["agent_enabled"] == "TRUE" and "919811111111" in c.talk.traders
     assert c.talk.group_members == {"group:InventedG1": {"919800000001", "IN.55500000000000000001"}}
     assert not any(k.startswith("group:") and k != "group:InventedG1" for k in c.talk.traders)  # no id: not a group yet
+
+
+def test_in_a_group_a_buyer_takes_over_only_the_offer_they_touch(tmp_path):
+    """DEC-125: in a trader's group, NJT's buyers are members too. A buyer's "ok 👍" takes nothing over: it only holds
+    the agent in that group for groups.buyer_quiet_minutes, so it never talks over a person. A buyer replying to an
+    offer's message, or naming its model, takes that offer only (its unsent drafts cancelled); the other offer stays
+    with the agent. The group row's paused_until pauses the whole group. Invented messages only."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.conversation import HUMAN, OPEN
+
+    group = "group:InventedG1"
+    quiet = get_settings().groups["buyer_quiet_minutes"]
+    c = Chat(tmp_path)
+    c.chat = group
+    c.talk.traders = {group: ENABLED}
+    hp = {**OTHER, "extracted": {"brand": "HP", "model_raw": "840 G5", "price_text": "17k", "gst_terms": "cash",
+                                 "price_kind": "per_unit"}}
+    c.says("dell", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.says("hp", 0.2, "HP 840 G5 i5 8th 8/256 20 pcs 17k cash", [item(**hp)])
+
+    def buyer(mid, minute, text, reply_to=None):
+        m = Message(message_id=mid, source="live", chat_id=group, chat_name="group", sender="NJT buyer",
+                    sender_role="staff", direction="echo", sent_at=c.start + timedelta(minutes=minute), text=text,
+                    msg_type="text", reply_to=reply_to)
+        c.store.add_message(m)
+        c.talk.on_echo(m, m.sent_at)
+
+    def status(model):
+        return next(o["status"] for o in c.store.offers(group, (OPEN, HUMAN))
+                    if o["record"]["extracted"]["model_raw"] == model)
+
+    buyer("b1", 1, "ok 👍")
+    assert status("5490") == status("840 G5") == OPEN  # nothing taken over
+    assert datetime.fromisoformat(c.store.takeover_until(group)) == c.start + timedelta(minutes=1 + quiet)  # only held
+    buyer("b2", 2, "isko thoda kam karo", reply_to="dell")
+    assert (status("5490"), status("840 G5")) == (HUMAN, OPEN)  # the offer replied to, only
+    buyer("b3", 3, "840 G5 ka final kya hai?")
+    assert status("840 G5") == HUMAN  # the offer named
+    c.talk.traders = {group: {**ENABLED, "paused_until": "2099-01-01"}}
+    assert c.talk._context(group, c.start).takeover_until.year == 2099  # the whole group, from its row
