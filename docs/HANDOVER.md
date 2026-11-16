@@ -49,6 +49,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | See where Meta sends the number's webhooks, and the app's fields | `uv run python -m purchase_agent.webhook.subscriptions show` |
 | Send them to another address for a while (a test), and back | `subscriptions set --url https://<address>`, then `subscriptions clear` |
 | Change the app's own address or fields | the app's dashboard, WhatsApp > Configuration (`DEPLOYMENT.md` §5) |
+| See the WhatsApp templates' review status and category; submit any the account lacks | `uv run python -m purchase_agent.njt.templates --status` (`--submit`) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |

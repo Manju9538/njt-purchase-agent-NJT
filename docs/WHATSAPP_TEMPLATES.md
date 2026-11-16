@@ -1,6 +1,6 @@
 # WhatsApp message templates (reworked to NJT's review, 7 Nov)
 
-Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number's WhatsApp account in NJT's Meta business and approved by Meta. All six below were submitted on 16 Nov 2026, as written here, and are in Meta's review (status in WhatsApp Manager).
+Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number's WhatsApp account in NJT's Meta business and approved by Meta. All six below were submitted on 16 Nov 2026, as written here, and approved, all as marketing (Meta moved the three asked as utility). `uv run python -m purchase_agent.njt.templates --status` shows them; `--submit` sends any the account lacks. The wording in `njt/templates.py` must match this page.
 
 Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 14:00 and 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
 
