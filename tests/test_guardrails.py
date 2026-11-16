@@ -453,7 +453,7 @@ class Chat:
         return self.store.offers(self.chat, ("open", "winning_pending_confirmation", "escalated", "lost"))[-1]
 
     def sent(self, minute: float) -> None:
-        """The agent's automatic messages waiting in the outbox, as if Infobip took them (what a send records)."""
+        """The agent's automatic messages waiting in the outbox, as if WhatsApp took them (what a send records)."""
         for row in self.store.outgoing(("waiting", "blocked"), self.chat):
             if row["mode"] == "auto":
                 self.talk._sent(row, row["text"], f"wamid.{row['reply_id']}", self.start + timedelta(minutes=minute))

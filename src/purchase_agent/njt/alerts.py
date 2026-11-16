@@ -5,7 +5,7 @@ once a day. Templates (business-initiated messages), counts only: never a price,
 
 Who gets them, alerts.sender → alerts.recipients, one of:
 - the purchase number to each buyer's own WhatsApp;
-- a second number on the Infobip account to the purchase number itself, so alerts land in the WhatsApp Business app
+- a second number on NJT's WhatsApp account to the purchase number itself, so alerts land in the WhatsApp Business app
   the buyers already use with traders (coexistence). The purchase number can't message itself: Meta's error 131021,
   "Sender and recipient phone number is the same". The jobs ignore what that second number sends and the buyers'
   replies to it: neither is a trader's message.
@@ -51,7 +51,7 @@ class Alerts:
     @property
     def sender(self) -> str:
         """The number alerts come from: alerts.sender, else the purchase number."""
-        return guardrails._digits(self.a.get("sender") or self.s.channel["infobip"]["sender"])
+        return guardrails._digits(self.a.get("sender") or self.s.channel["number"])
 
     def _count(self, what: str) -> None:
         self.counts[what] = self.counts.get(what, 0) + 1
@@ -132,7 +132,7 @@ class Alerts:
                 provider_id = self.ch.send_template(recipient, template, self.a.get("language", "en"), placeholders,
                                                     client_id=alert_id, sender=self.sender)
             except httpx.HTTPStatusError as e:
-                self.store.update_alert(alert_id, status="failed", detail=f"Infobip refused it: {e.response.status_code}")
+                self.store.update_alert(alert_id, status="failed", detail=f"WhatsApp refused it: {e.response.status_code}")
                 self._count("alerts failed")
                 continue
             except Exception as e:  # no answer: it may have gone; never resent blindly

@@ -1,4 +1,4 @@
-"""Play an invented trader conversation through the live path, on the fake Infobip (milestone B2's "done when":
+"""Play an invented trader conversation through the live path, on the fake Meta (milestone B2's "done when":
 offer → ask → answer → counter (approved) → revision → Winning).
 
     uv run python -m purchase_agent.simulate [--no-sheet] [--pushes | --documents | --asks | --alerts]
@@ -24,11 +24,12 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta
 
+import httpx
 from fastapi.testclient import TestClient
 
 from purchase_agent.config import ROOT, get_secrets, get_settings
-from purchase_agent.core.channel import fake_infobip
-from purchase_agent.core.channel.infobip import Infobip
+from purchase_agent.core.channel import fake_meta
+from purchase_agent.core.channel.meta_cloud import MetaCloud
 from purchase_agent.core.llm import LLM
 from purchase_agent.core.store import Store
 from purchase_agent.jobs import IST, Jobs, output_sheet, read_sheet, sync_sheet
@@ -39,7 +40,7 @@ from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.replies import shorthand
 from purchase_agent.pipeline import Pipeline
 
-TRADER = fake_infobip.TRADER
+TRADER = fake_meta.TRADER
 BUYER = "+919833333333"  # an invented NJT buyer who gets alerts (DEC-049)
 DB = ROOT / "data" / "processed" / "simulate.db"
 OFFER = ("Dell Latitude 5490 laptop i5 8th 8/256 14 inch non touch, all working, no graphics card, "
@@ -71,9 +72,14 @@ def main() -> None:
         s = s.model_copy(update={"pricing": s.pricing.model_copy(update={"rules_confirmed": True})})
     DB.unlink(missing_ok=True)
     store = Store(DB)
-    infobip = s.channel["infobip"]
-    channel = Infobip(s.channel["fake_base_url"], "fake", infobip["sender"], IST)
-    channel.http = TestClient(fake_infobip.app, base_url=s.channel["fake_base_url"], headers={"Authorization": "App fake"})
+    fake = TestClient(fake_meta.app, base_url=s.channel["fake_base_url"])  # the fake's API in this process
+
+    def through_fake(request: httpx.Request) -> httpx.Response:
+        r = fake.request(request.method, str(request.url), headers=dict(request.headers), content=request.content)
+        return httpx.Response(r.status_code, headers=r.headers, content=r.content)
+
+    channel = MetaCloud(s.channel["fake_base_url"], s.channel["meta"]["api_version"], fake_meta.PHONE_NUMBER_ID, "fake",
+                        IST, transport=httpx.MockTransport(through_fake))
     key = get_secrets().openai_api_key
     if not key:
         raise SystemExit("OPENAI_API_KEY isn't set")
@@ -89,7 +95,7 @@ def main() -> None:
     def trader(text: str) -> None:
         nonlocal clock
         clock += timedelta(seconds=30)
-        store.add_event("infobip", "inbound", json.dumps(fake_infobip.inbound_body(text, at=clock)))
+        store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body(text, at=clock)))
         print(f"\n  trader  {mask(text)}")
 
     def advance(hours: float) -> None:
@@ -130,7 +136,7 @@ def main() -> None:
         def photo() -> None:
             nonlocal clock
             clock += timedelta(seconds=30)
-            store.add_event("infobip", "inbound", json.dumps(fake_infobip.inbound_body("", kind="IMAGE", at=clock)))
+            store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("", kind="image", at=clock)))
             print("\n  trader  [a photo]")
 
         return alerts_scenario(store, trader, photo, run, advance, lambda: clock)
@@ -141,10 +147,10 @@ def main() -> None:
         def send_file(name: str, caption: str = "") -> str:
             nonlocal clock
             clock += timedelta(seconds=30)
-            body = fake_infobip.inbound_body(caption, kind="DOCUMENT", at=clock, file=name)
-            store.add_event("infobip", "inbound", json.dumps(body))
+            body = fake_meta.inbound_body(caption, kind="document", at=clock, file=name)
+            store.add_event("meta", "inbound", json.dumps(body))
             print(f"\n  trader  [{name}] {caption}")
-            return body["results"][0]["messageId"]
+            return body["entry"][0]["changes"][0]["value"]["messages"][0]["id"]
 
         return documents_scenario(store, send_file, run)
 
@@ -164,7 +170,7 @@ def main() -> None:
     still = store.offers(None, ("winning_pending_confirmation",))
     counters = [r for r in store.outgoing(("sent", "waiting")) if r["action"] == "counter_at_target"]
     print(f"\nWinning offers: {len(won)}, after the check answer: {len(still)}; counters: {len(counters)}; "
-          f"sends recorded by the fake: {fake_infobip.SENT}")
+          f"sends recorded by the fake: {fake_meta.SENT}")
     ok = won and still and len(counters) == 1
     print("B2 loop: " + ("PASS" if ok else "FAIL: no offer reached Winning, or it didn't stay there"))
 

@@ -8,7 +8,7 @@ Examples below are invented.
 
 - **Like NJT's buyers.** They write short, plain English on WhatsApp ("is this available ?", "Ok brand ?"): 98% of their messages in the exports. The agent does the same.
 - **In the trader's language.** English by default; Hinglish (in English letters) when the trader's newest message of 3+ words has two common Hindi words. About 5% of traders' messages do (exports, 23 Oct). The Traders tab's `language` column (english / hinglish) or `conversation.reply_language` can fix it. Hinglish uses "hum" and "aap" forms ("batate hain"), so no gender is assumed.
-- **Quoting, not naming.** A message about one of the trader's messages quotes it, as a person replies on WhatsApp (Infobip's `context.replyToMessageId`). A question about one item names nothing. One question covering several items lists them below it (DEC-034). More than 3 items of a stock list: "(for the items in your list)".
+- **Quoting, not naming.** A message about one of the trader's messages quotes it, as a person replies on WhatsApp (Meta's `context.message_id`). A question about one item names nothing. One question covering several items lists them below it (DEC-034). More than 3 items of a stock list: "(for the items in your list)".
 - **Not the same words every time.** The common lines have two phrasings, taken in turn per chat.
 - **"Sir" and "ji"** only in holding and closing replies, never in questions.
 

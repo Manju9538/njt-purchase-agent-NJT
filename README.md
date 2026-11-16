@@ -23,4 +23,4 @@ uv run pytest
 uv run python -m purchase_agent.simulate
 ```
 
-Fill in `.env` first: reading messages calls OpenAI, even on the fake Infobip (`DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.
+Fill in `.env` first: reading messages calls OpenAI, even on the fake Meta (`DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.

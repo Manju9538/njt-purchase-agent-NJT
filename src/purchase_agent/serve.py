@@ -3,8 +3,8 @@
     uv run python -m purchase_agent.serve [--no-sheet] [--log data/logs/serve.log] [--quick-tunnel]
 
 The webhook listens on serve.host:serve.port. 127.0.0.1 means only this machine can reach it; Cloudflare Tunnel gives
-Infobip the public HTTPS address (DEC-087): a permanent tunnel runs as a Windows service (DEPLOYMENT.md), or, with
---quick-tunnel, a temporary one starts with the agent, Infobip's webhooks are pointed at its new address, and it stops
+Meta the public HTTPS address (DEC-087): a permanent tunnel runs as a Windows service (DEPLOYMENT.md), or, with
+--quick-tunnel, a temporary one starts with the agent, its callback URL is printed for the Meta app, and it stops
 with the agent (DEC-088). The jobs run one pass at a
 time, exactly as `jobs --once`: at once when the webhook keeps a trader's or a buyer's message (the message is read
 while its quiet window runs), again just after that window ends (the reply goes then), and every
@@ -35,7 +35,6 @@ import uvicorn
 from purchase_agent import jobs
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core import telemetry
-from purchase_agent.webhook import subscriptions
 from purchase_agent.webhook.app import ARRIVALS, app
 
 CLOUDFLARED = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"  # where winget installs it
@@ -170,7 +169,7 @@ def main() -> None:
     ap.add_argument("--no-sheet", action="store_true", help="records to the store only; nothing is sent")
     ap.add_argument("--log", type=Path, help="append everything printed to this file (a scheduled task has no console)")
     ap.add_argument("--quick-tunnel", action="store_true",
-                    help="start a Cloudflare quick tunnel and point Infobip's webhooks at it (testing; a permanent "
+                    help="start a Cloudflare quick tunnel and print Meta's callback URL on it (testing; a permanent "
                          "tunnel runs as a Windows service instead)")
     args = ap.parse_args()
     terminal = sys.stdout
@@ -195,11 +194,7 @@ def main() -> None:
     tunnel = None
     if args.quick_tunnel:
         tunnel, url = quick_tunnel(c.get("port", 8000), c.get("cloudflared"))
-        if s.channel["provider"] == "meta":  # DEC-124: never moves Infobip's webhooks (NJT's live number) to this run
-            print(f"{_now()} quick tunnel: {url}; set {url}/webhooks/meta as the callback URL in the Meta app", flush=True)
-        else:
-            print(f"{_now()} quick tunnel: {url}; pointing Infobip's webhooks there", flush=True)
-            subscriptions.point(url)
+        print(f"{_now()} quick tunnel: {url}; set {url}/webhooks/meta as the callback URL in the Meta app", flush=True)
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()

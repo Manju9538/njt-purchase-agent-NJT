@@ -41,7 +41,7 @@ How a message goes: config autonomy per action: auto (sent now), approve (a draf
 a buyer ticks approve; edits allowed and checked), suggest (a draft the buyer sends from the app), off. A stock
 list's items (B4) are suggest only, asked after the chat's other offers, and never take an answer or revision: a
 buyer handles the list (DEC-026). Every send passes njt/guardrails.py and is claimed in the outbox first, under our own
-message id: one run sends it, once. A send Infobip refuses is tried again (conversation.send_retries); one
+message id: one run sends it, once. A send WhatsApp refuses is tried again (conversation.send_retries); one
 whose answer never came is left "unconfirmed" for a person, never resent blindly.
 """
 
@@ -76,7 +76,7 @@ EVERY = (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSE
 EVERY_SEND = ("waiting", "failed", "blocked", "suggested", "sending", "sent", "unconfirmed", "undelivered")
 UNSENT = ("waiting", "failed", "blocked", "suggested")  # not sent yet: approved, retried, or waiting for a person
 STUCK = ("sending", "unconfirmed")  # a send whose result isn't known: never resent automatically
-UNDELIVERED = {"undeliverable", "rejected", "expired"}  # Infobip's delivery groups for a message that didn't arrive
+UNDELIVERED = {"undeliverable", "rejected", "expired"}  # the store's words for a message that didn't arrive
 LINKED_INTENTS = {"details_answer", "price_revision"}
 # The agent's messages a trader answers: the latest of them decides what a reply naming no item is about (DEC-081)
 ANSWERABLE = {"ask_missing", "grade_a_check", "counter_at_target", "ask_best_price", "llm_reply", "requirement_list"}
@@ -782,7 +782,7 @@ class Conversation:
         return bool(self.store.offers(chat, ACTIVE) or self.store.asks(chat, ("open", "replying", "needs_reply")))
 
     def on_status(self, message_id: str, status: str, error: str | None, now: datetime) -> None:
-        """A delivery report on a message we sent (by Infobip's id, or our own client id)."""
+        """A delivery report on a message we sent (by WhatsApp's id, or our own client id)."""
         row = self.store.outgoing_by_id(message_id)
         if not row:
             return
@@ -1746,7 +1746,7 @@ class Conversation:
             return False  # another run has it, or it already went
         try:
             provider_id = self.ch.send_text(row["phone"], text, client_id=row["reply_id"], reply_to=row.get("reply_to"))
-        except httpx.HTTPStatusError as e:  # Infobip answered no: it didn't go
+        except httpx.HTTPStatusError as e:  # WhatsApp answered no: it didn't go
             self.store.update_outgoing(row["reply_id"], status="failed", detail=f"refused: {e.response.status_code}")
             self._count("send refused")
             telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],

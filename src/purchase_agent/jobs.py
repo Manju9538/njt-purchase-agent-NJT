@@ -41,8 +41,8 @@ from typing import Callable
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core import documents, media, telemetry
+from purchase_agent.core.channel import fake_meta
 from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
-from purchase_agent.core.channel.infobip import Infobip
 from purchase_agent.core.channel.meta_cloud import GROUP, MetaCloud
 from purchase_agent.core.google_files import DriveFolder
 from purchase_agent.core.llm import LLM
@@ -76,29 +76,23 @@ _CHANNELS: dict[tuple, Channel] = {}  # one client per account for the process: 
 
 
 def channel(s: Settings) -> Channel:
-    """The provider's adapter. "fake" speaks Infobip's API from the local stand-in (Phase I)."""
+    """Meta's Cloud API (DEC-124, DEC-126): "meta", NJT's number; "fake", the local stand-in
+    (core/channel/fake_meta.py) with an invented number and no token, so a test run can't reach NJT's account."""
     c = s.channel
-    if c["provider"] not in ("fake", "infobip", "meta"):
-        raise SystemExit(f"channel.provider {c['provider']!r} isn't built (fake, infobip or meta)")
-    if c["provider"] == "meta":  # DEC-124: Meta's Cloud API directly
-        m, token = c.get("meta") or {}, get_secrets().meta_access_token
-        if not (token and m.get("phone_number_id")):
-            raise SystemExit("channel.provider is meta but META_ACCESS_TOKEN or channel.meta.phone_number_id isn't set")
-        key = ("meta", m["graph_url"], m["api_version"], str(m["phone_number_id"]))
-        if key not in _CHANNELS:
-            _CHANNELS[key] = MetaCloud(m["graph_url"], m["api_version"], str(m["phone_number_id"]),
-                                       token.get_secret_value(), IST)
-        return _CHANNELS[key]
-    if c["provider"] == "fake":  # never NJT's address or key: a test run can't reach the real account
-        url, key = c["fake_base_url"], "fake"
+    if c["provider"] not in ("fake", "meta"):
+        raise SystemExit(f"channel.provider {c['provider']!r} isn't built (meta, or fake for development)")
+    m = c.get("meta") or {}
+    if c["provider"] == "fake":
+        graph, number, token = c["fake_base_url"], fake_meta.PHONE_NUMBER_ID, "fake"
     else:
-        secret = get_secrets().infobip_api_key
-        if not secret:
-            raise SystemExit("channel.provider is infobip but INFOBIP_API_KEY isn't set in .env")
-        url, key = c["infobip"]["base_url"], secret.get_secret_value()
-    if (url, key, c["infobip"]["sender"]) not in _CHANNELS:
-        _CHANNELS[(url, key, c["infobip"]["sender"])] = Infobip(url, key, c["infobip"]["sender"], IST)
-    return _CHANNELS[(url, key, c["infobip"]["sender"])]
+        secret = get_secrets().meta_access_token
+        if not (secret and m.get("phone_number_id")):
+            raise SystemExit("channel.provider is meta but META_ACCESS_TOKEN or channel.meta.phone_number_id isn't set")
+        graph, number, token = m["graph_url"], str(m["phone_number_id"]), secret.get_secret_value()
+    key = (graph, m["api_version"], number, token)
+    if key not in _CHANNELS:
+        _CHANNELS[key] = MetaCloud(graph, m["api_version"], number, token, IST)
+    return _CHANNELS[key]
 
 
 def _digits(number: str | None) -> str:
@@ -312,7 +306,7 @@ class Jobs:
 
     def _alert_message(self, m: Message) -> bool:
         """An alert from the second number, or a buyer's reply to one (DEC-049): not a trader's."""
-        return self.alerts.sender != _digits(self.s.channel["infobip"]["sender"]) and self.alerts.sender in (
+        return self.alerts.sender != _digits(self.s.channel["number"]) and self.alerts.sender in (
             _digits(m.sender_phone), m.chat_id)
 
     def _group_buyer(self, m: Message) -> bool:

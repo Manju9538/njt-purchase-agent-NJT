@@ -1,11 +1,11 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 14 Nov 2026 for the code as committed that day (`pipeline_version` 0.66.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.75.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 
 - **One process on one server.** `python -m purchase_agent.serve` runs two things together:
-  - the webhook, which receives WhatsApp messages and delivery reports from Infobip;
+  - the webhook, which receives WhatsApp messages and delivery reports from Meta;
   - the jobs, which read each message, price it, reply, and write the Google Sheet.
 - **On NJT's server:**
   - the code in `~/njt-purchase-agent-NJT`, a clone of NJT's repository (branch `main`), with its own Python environment in `.venv`;
@@ -14,20 +14,18 @@ For whoever at NJT runs the agent. Updated 14 Nov 2026 for the code as committed
 - **Outside services:**
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the shared drive "NJT Quotations" (photos, files and lot quotations);
-  - Infobip sends and receives WhatsApp;
+  - Meta's WhatsApp Cloud API sends and receives WhatsApp on the purchase number, which buyers also keep in the WhatsApp Business app on a phone (coexistence);
   - Axiom receives the developers' log (optional, section 2).
-- **If the agent is down,** nothing is lost, but nothing is answered either: Infobip resends what it couldn't deliver after 1, 3, 8, 18 … minutes, for up to 41.5 hours.
+- **If the agent is down,** nothing is lost, but nothing is answered either: Meta resends what it couldn't deliver, for up to 7 days.
 
 ## 2. Accounts and keys
 
 | What | Where it comes from | Where it goes |
 |---|---|---|
 | OpenAI API key, on an account NJT pays for | platform.openai.com | `.env`: `OPENAI_API_KEY` |
-| Infobip API key that may send WhatsApp messages and manage subscriptions (`subscriptions:manage`) | NJT's Infobip account | `.env`: `INFOBIP_API_KEY` |
+| Meta's WhatsApp Cloud API: the system user's permanent token (with `whatsapp_business_messaging` and `whatsapp_business_management` on NJT's WhatsApp account), the app's secret (App settings > Basic), and a verify token you make up | NJT's Meta business and its app "Newjaisa Technologies API" | `.env`: `META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`. Without the app secret, `/webhooks/meta` refuses everything; without the token nothing is sent |
 | A Google service account and its JSON key | Google Cloud console: create a project, a service account, then a key (JSON). Enable the Google Sheets API and the Google Drive API | the JSON file stays outside the code folder (on the server: `~/njt-secrets/`); its path goes in `.env`: `GOOGLE_SA_JSON` |
-| A webhook password: a long random string you make up | you | `.env`: `WEBHOOK_SECRET` |
 | The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` (set on the server since 14 Nov) |
-| Meta's Cloud API (only for the groups number, or a test on Meta's test number; the DM agent on the server doesn't use it): the system user's permanent token, the app's secret, and a verify token you make up | NJT's Meta Business account and the app's settings | `.env`: `META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`; the number's id in `channel.meta.phone_number_id`. Without the app secret, `/webhooks/meta` refuses everything |
 | A GitHub login that may read NJT's repository (a personal access token, or a deploy key on the server) | GitHub | asked for by `git pull` when updating (section 7) |
 
 `.env` sits in the code folder. The sending switch is there too: `AGENT_SENDING_ENABLED=true` only when the agent should send.
@@ -60,8 +58,9 @@ The settings file holds every rule and switch; each setting's comment says what 
 
 | Setting | What it is | Now |
 |---|---|---|
-| `channel.infobip.base_url` | NJT's Infobip API address | as set |
-| `channel.infobip.sender` | the purchase number, country code first, no `+` | `917619278001` |
+| `channel.provider` | `meta`: Meta's Cloud API on NJT's number; `fake`: the local stand-in, for development | `meta` |
+| `channel.number` | the purchase number, country code first, no `+` | `917619278001` |
+| `channel.meta.phone_number_id`, `channel.meta.waba_id` | the number's id and NJT's WhatsApp account's id on Meta (not secret) | as set |
 | `channel.live_sending` | on: the agent may message pilot traders; off: only the numbers in `allowed_test_recipients` | on |
 | `channel.pilot_traders_only` | reply only to traders ticked `pilot` on the Traders tab (everyone is still recorded) | on |
 | `channel.njt_staff_numbers` | NJT staff who forward offers from groups: their messages are tagged, never answered | none yet |
@@ -78,8 +77,8 @@ The settings file holds every rule and switch; each setting's comment says what 
 ## 5. First start
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
-2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `telemetry: on (Axiom dataset njt-agent)` when the token is set, `serving: provider infobip …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
-3. **Infobip's webhooks:** `uv run python -m purchase_agent.webhook.subscriptions set --url https://purchase-agent.newjaisa.com --kinds inbound,echo,delivery,seen`, then check them with `uv run python -m purchase_agent.webhook.subscriptions list`. Only the agent's own subscriptions (ids starting `purchase-agent`) are created or changed. Nothing else on the Infobip account is touched.
+2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `telemetry: on (Axiom dataset njt-agent)` when the token is set, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
+3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://purchase-agent.newjaisa.com/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`.
 4. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
    - the Offers Log has a row;
@@ -118,9 +117,10 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 | What you see | Look at |
 |---|---|
-| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Do Infobip's webhooks point at the server's address (`subscriptions list`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
-| `webhook …: refused, wrong or missing password` | `WEBHOOK_SECRET` changed: run `subscriptions set --url …` again |
-| `webhook …: … s after Infobip had it` | Infobip delivered late or retried; nothing is lost. A minute or more means Infobip's first try failed and it retried (after about 1, then 3, then 8 minutes): the agent or nginx was unreachable. Repeated, check both |
+| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does the Meta app's callback URL point at the server (section 5, step 3)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
+| `webhook meta: refused, missing or wrong signature` | `META_APP_SECRET` in `.env` isn't the app's secret (App settings > Basic) |
+| `webhook meta verification: refused` | the verify token typed in the app isn't `META_VERIFY_TOKEN` |
+| `webhook …: … s after meta had it` | Meta delivered late or retried; nothing is lost. A minute or more means Meta's first try failed and it retried: the agent or nginx was unreachable. Repeated, check both |
 | `sheet: couldn't read it (APIError 429)` or `couldn't write it (… 429)` | Google's limit of 60 sheet reads a minute; it recovers by itself within a minute |
 | `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to the agent's maintainers |
 | No `telemetry: on` line at a start | `TELEMETRY_TOKEN` is missing from `.env`: the agent runs, but the developers see nothing |
@@ -130,8 +130,8 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 With Python 3.11+ and uv (`powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows): clone the code, `uv sync`, fill in `.env`, `uv run pytest`.
 
-- `uv run python -m purchase_agent.simulate`: an invented conversation on a fake Infobip; nothing is sent.
-- `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`: against the real Infobip, through a temporary Cloudflare address (`cloudflared` must be installed) that the agent points Infobip's webhooks at. Only while the server is stopped: Infobip sends the number's messages to one address. When done, point the webhooks back at the server (section 5, step 3).
+- `uv run python -m purchase_agent.simulate` (with `channel.provider: fake`): an invented conversation on a fake Meta; nothing is sent.
+- `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`: against the real number, through a temporary Cloudflare address (`cloudflared` must be installed); set the callback URL it prints in the Meta app. Only while the server is stopped: Meta sends the number's messages to one address. When done, set the server's address back (section 5, step 3).
 
 ## 10. More
 

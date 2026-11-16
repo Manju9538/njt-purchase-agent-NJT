@@ -174,16 +174,14 @@ guardrails:
                      "order", "book", "booked", "reserve", "sure", "definitely", "final", "zaroor", "bilkul", "fix"]  # DEC-046: more for replies the LLM wrote
 
 channel:
-  provider: infobip                   # fake: the local stand-in for Infobip, for development; infobip: NJT's account (DEC-039); meta: Meta's Cloud API directly (DEC-124: the groups number; the DM agent on Meta's test number, from a separate copy, for testing)
-  fake_base_url: "http://127.0.0.1:8100"  # the local stand-in's address: provider fake uses only this, with no API key
-  infobip:
-    base_url: "https://l2z89d.api.infobip.com"  # NJT's account; used only when provider is infobip
-    sender: "917619278001"            # the purchase number as Infobip writes it (country code, no +)
+  provider: meta                      # meta: Meta's Cloud API on NJT's purchase number (DEC-126; Infobip left 16 Nov 2026, its code kept at git tag infobip-final); fake: the local stand-in (core/channel/fake_meta.py), for development
+  number: "917619278001"              # the purchase number (country code, no +): alerts and the business's own messages are told apart by it
+  fake_base_url: "http://127.0.0.1:8101"  # the fake Meta's address: provider fake uses only this, with no token
   meta:                               # DEC-124: Meta's Cloud API; used only when provider is meta. Secrets in .env (META_*)
-    graph_url: https://graph.facebook.com  # the fake's address (http://127.0.0.1:8101) for local runs
+    graph_url: https://graph.facebook.com
     api_version: v27.0                # the version Meta's examples use (send-messages, checked 14 Nov 2026)
-    phone_number_id: null             # the number's id (the app's WhatsApp > API Setup); not secret
-    waba_id: null                     # the WhatsApp account's id; not secret
+    phone_number_id: "1376403732232008"  # the purchase number's id on Meta (WhatsApp Manager > Phone numbers); not secret
+    waba_id: "1687977186077891"        # NJT's WhatsApp (messaging) account; not secret
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
   live_sending: true                  # on for the pilot; only the agent's owner sets it. Still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
   allowed_test_recipients: []         # E.164 test numbers that may get messages while live_sending is off
@@ -198,7 +196,7 @@ po_tracking:                          # DEC-028: NJT's purchase lead's measure, 
   received_statuses: [Closed, Received, Delivered]  # To Purchase Status values that mean the goods arrived (TBC). "In Transit" and "Payment pending" don't
 
 serve:                                # DEC-057: one machine at NJT runs `uv run python -m purchase_agent.serve`
-  host: 127.0.0.1                     # this machine only: the tunnel gives Infobip the public HTTPS address
+  host: 127.0.0.1                     # this machine only: the tunnel gives Meta the public HTTPS address
   port: 8000
   jobs_every_seconds: 10              # DEC-059, DEC-065 (so a buyer's approval goes within about 10 s): a pass at least this often; also one on each new message and one as its quiet window ends. Each idle pass reads the sheet once
   approval_poll_seconds: 3           # DEC-070: while a draft waits for a buyer's approval, the sheet is read this often, so a tick goes out within seconds
@@ -223,7 +221,7 @@ senders:                              # exports only
 
 alerts:                               # DEC-049: WhatsApp alerts to NJT's buyers; the sheet stays the record
   enabled: false                      # on once the two templates are approved (WHATSAPP_TEMPLATES.md §5-6) and recipients set
-  sender: null                        # null: the purchase number, to buyers' own WhatsApp. Or a second number on the Infobip account, to the purchase number itself, so alerts land in the Business app (the purchase number can't message itself: Meta error 131021)
+  sender: null                        # null: the purchase number, to buyers' own WhatsApp. Or a second number on NJT's WhatsApp account, to the purchase number itself, so alerts land in the Business app (the purchase number can't message itself: Meta error 131021)
   recipients: []                      # E.164: the buyers' numbers, or the purchase number when sender is the second number. While live sending is off, only allowlisted ones get them
   every_minutes: 30                   # a digest at most this often, only when something new needs a person
   approvals_at_once: true             # DEC-068: a reply waiting for a buyer's approval is alerted in the run it appears (it holds a trader up), the rest in the digest
@@ -265,9 +263,12 @@ pushes:                               # requirement pushes
     offer_follow_up: njt_offer_followup  # drafted; not used yet (a counter's follow-up outside the window)
   language: en
   categories:                         # template name → utility / marketing, as Meta assigns at review (stored per send, for cost)
-    njt_daily_requirements: marketing # approved by Meta 7 Nov
-    njt_new_requirements: marketing   # approved by Meta 7 Nov
-    njt_intro_requirements: marketing # approved by Meta; not sent by the agent since 11 Nov (DEC-101's first-message use removed)
+    njt_daily_requirements: marketing # all six resubmitted on NJT's own WhatsApp account 16 Nov (DEC-126) and approved as marketing
+    njt_new_requirements: marketing
+    njt_intro_requirements: marketing # not sent by the agent since 11 Nov (DEC-101's first-message use removed)
+    njt_offer_followup: marketing     # submitted as utility; Meta moved it (a follow-up on a price is marketing)
+    njt_buyer_alert: marketing        # submitted as utility; Meta moved it, as it did the summary
+    njt_daily_summary: marketing
   rates_inr: {}                       # category → ₹ per template, from Meta's India rate card at setup: each send's cost is logged
 
 documents:                            # stock lists sent as files, read into items
@@ -382,4 +383,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   templates: {}                       # the groups number's own template names by kind (daily, new, requirement_follow_up); unset: pushes.templates' names
 
 versions:
-  pipeline_version: "0.74.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.75.0"               # on every record, with the model, prompt version and config hash

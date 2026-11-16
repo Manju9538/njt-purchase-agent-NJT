@@ -3,31 +3,24 @@ to the jobs (`purchase_agent.jobs`), so a slow LLM call never makes the provider
 
     uv run uvicorn purchase_agent.webhook.app:app --port 8000
 
-The provider calls POST /webhooks/<provider>/<kind>, one URL per kind (inbound, echo, delivery, seen), with
-HTTP Basic authentication: user "infobip", password WEBHOOK_SECRET from .env. Infobip's subscriptions offer
-Basic, HMAC or OAuth 2.0 per notification profile (docs: subscriptions/manage/authentication-settings); Basic
-keeps the secret out of URLs and access logs. Without WEBHOOK_SECRET every call is refused. Every body is kept,
-even one that isn't JSON: the job gives it a record (coverage). A redelivered body is kept once. /health is for
-the server's monitoring (DEC-040). Each new trader or buyer message wakes purchase_agent.serve's jobs at once
-(ARRIVALS, DEC-059); delivery and seen reports wait for the jobs' timer (DEC-070).
-
-Meta's Cloud API (DEC-124) calls one URL, /webhooks/meta, for everything. Meta checks it first with a GET carrying
-our META_VERIFY_TOKEN, answered with Meta's challenge; each POST is signed (X-Hub-Signature-256, an HMAC-SHA256 of
-the body with META_APP_SECRET) and kept only when the signature is right. Without the secret every POST is
-refused. A body with a message is kept as kind inbound (it wakes the jobs), one with only status reports as
-delivery.
+Meta's Cloud API (DEC-124, DEC-126) calls one URL, /webhooks/meta, for everything. Meta checks it first with a GET
+carrying our META_VERIFY_TOKEN, answered with Meta's challenge; each POST is signed (X-Hub-Signature-256, an
+HMAC-SHA256 of the body with META_APP_SECRET) and kept only when the signature is right. Without the secret every
+POST is refused. A body with a message is kept as kind inbound (it wakes the jobs), one with only status reports
+as delivery. Every signed body is kept, even one that isn't JSON: the job gives it a record (coverage). A
+redelivered body is kept once. /health is for the server's monitoring (DEC-040). Each new trader or buyer message
+wakes purchase_agent.serve's jobs at once (ARRIVALS, DEC-059); delivery and read reports wait for the jobs' timer
+(DEC-070).
 
 Each body is kept on a worker thread, not the server's own, so a slow write never holds up the next request, and
-is answered only once it is kept: a body Infobip was told we have is never lost. The log gets a line for each
-message, and for any body kept slowly, one that came more than LATE_SECONDS after Infobip had it (a retry after a
-first try that failed: Infobip tries again 1, 3, 8, 18 ... minutes later), a refused call and one not kept; never
-the body (DEC-070, Hard rule 5).
+is answered only once it is kept: a body Meta was told we have is never lost. The log gets a line for each
+message, and for any body kept slowly, one that came more than LATE_SECONDS after Meta had it (a retry after a
+first try that failed: Meta tries again for up to 7 days), a refused call and one not kept; never the body
+(DEC-070, Hard rule 5).
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -43,14 +36,10 @@ from starlette.concurrency import run_in_threadpool
 
 from purchase_agent.config import ROOT, get_secrets, get_settings
 from purchase_agent.core.channel import meta_cloud
-from purchase_agent.core.channel.base import KINDS
-from purchase_agent.core.channel.infobip import event_time
 from purchase_agent.core.store import Store
 
-PROVIDERS = ("infobip",)  # one URL per kind; Meta has its own route, /webhooks/meta
-USER = b"infobip"
 WAKE = ("inbound", "echo")  # a trader's or a buyer's message: the jobs run at once (DEC-070)
-LATE_SECONDS = 20  # a body this long after Infobip had it is logged
+LATE_SECONDS = 20  # a body this long after Meta had it is logged
 
 app = FastAPI(title="purchase agent webhook", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -102,35 +91,13 @@ def _log(line: str) -> None:
     print(f"{datetime.now().astimezone().isoformat(timespec='seconds')} webhook {line}", flush=True)
 
 
-def _late(body: str, when=event_time) -> float | None:
+def _late(body: str, when=meta_cloud.event_time) -> float | None:
     """Seconds between the provider having the event and this body reaching us."""
     try:
         at = when(json.loads(body))
     except ValueError:
         return None
     return (datetime.now().astimezone() - at).total_seconds() if at else None
-
-
-def _authorised(header: str | None) -> bool:
-    secret = get_secrets().webhook_secret
-    if not secret or not header or not header.startswith("Basic "):
-        return False
-    try:
-        user, _, password = base64.b64decode(header[6:], validate=True).partition(b":")
-    except (binascii.Error, ValueError):
-        return False
-    return compare_digest(user, USER) & compare_digest(password, secret.get_secret_value().encode())
-
-
-@app.post("/webhooks/{provider}/{kind}")
-async def receive(provider: str, kind: str, request: Request) -> dict:
-    if provider not in PROVIDERS or kind not in KINDS:
-        raise HTTPException(status_code=404)
-    if not _authorised(request.headers.get("authorization")):
-        _log(f"{kind}: refused, wrong or missing password")
-        raise HTTPException(status_code=401, headers={"WWW-Authenticate": "Basic"})
-    body = (await request.body()).decode("utf-8", errors="replace")
-    return await _take(provider, kind, body, _late(body))
 
 
 async def _take(provider: str, kind: str, body: str, late: float | None) -> dict:
@@ -183,7 +150,7 @@ async def receive_meta(request: Request) -> dict:
     except ValueError:
         parsed = None
     kind = "inbound" if isinstance(parsed, dict) and meta_cloud.has_messages(parsed) else "delivery"
-    return await _take("meta", kind, body, _late(body, meta_cloud.event_time))
+    return await _take("meta", kind, body, _late(body))
 
 
 @app.get("/health")

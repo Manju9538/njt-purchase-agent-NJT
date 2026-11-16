@@ -1,4 +1,4 @@
-"""A local stand-in for Meta's Cloud API (DEC-124), so the Meta channel runs before the groups number exists.
+"""A local stand-in for Meta's Cloud API (DEC-124, DEC-126): development and tests run the agent against it.
 
     uv run uvicorn purchase_agent.core.channel.fake_meta:app --port 8101     # the fake Graph API
     uv run python -m purchase_agent.core.channel.fake_meta inbound --text "..." [--photo | --pdf | --file NAME] [--no-phone]
@@ -6,14 +6,15 @@
 
 The API side answers what the adapter uses, in the shapes of Meta's documentation (checked 14 Nov 2026): sending
 (each send is appended to data/out/fake_meta_sent.jsonl, nothing leaves the machine) and media (a media id's URL,
-then the file: a small invented image, an empty PDF, or an invented stock list from eval/synthetic/lots/). Point
-channel.meta.graph_url at it. The command side POSTs invented webhook bodies to our endpoint, signed with
+then the file: a small invented image, an empty PDF, or an invented stock list from eval/synthetic/lots/).
+channel.provider: fake points the agent at it (channel.fake_base_url), with an invented number and no token. The command side POSTs invented webhook bodies to our endpoint, signed with
 META_APP_SECRET as Meta signs them. Every number, id and text here is invented.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -24,7 +25,6 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from purchase_agent.config import ROOT, get_secrets
-from purchase_agent.core.channel.fake_infobip import LOTS, PDF, PNG, TYPES
 
 SENT = ROOT / "data" / "out" / "fake_meta_sent.jsonl"
 PHONE_NUMBER_ID = "100000000000001"  # an invented business phone number id
@@ -33,6 +33,12 @@ TRADER = "919811111111"  # an invented trader number
 TRADER_BSUID = "IN.10000000000000000001"  # an invented business-scoped user id
 GROUP_ID = "Y2FwaV9ncm91cDpJTlZFTlRFRDox"  # an invented group id, in the shape of Meta's examples
 INVITE = "https://chat.whatsapp.com/InventedInviteLink"
+LOTS = ROOT / "eval" / "synthetic" / "lots"  # invented stock lists (B4)
+TYPES = {".pdf": "application/pdf", ".csv": "text/csv", ".xls": "application/vnd.ms-excel",
+         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+# a 1x1 PNG and a one-page PDF, enough to store and link
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 
 app = FastAPI(title="fake Meta", docs_url=None, redoc_url=None, openapi_url=None)
 

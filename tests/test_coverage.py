@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from purchase_agent import jobs, pipeline
-from purchase_agent.core.channel import fake_infobip
-from purchase_agent.core.channel.infobip import Infobip
+from purchase_agent.core.channel import fake_meta
+from purchase_agent.core.channel.meta_cloud import MetaCloud
 from purchase_agent.core.store import Store
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt.demand import Demand
@@ -35,6 +35,11 @@ ITEM = dict(  # an invented offer line
     gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=10,
     price_text="17.5", price_kind="per_unit", gst_terms="cash", location=None, llm_confidence="high",
 )
+
+
+def meta(cls=MetaCloud):
+    """The Meta channel as the jobs build it for the fake (DEC-126): its invented number, no token, no network."""
+    return cls("http://127.0.0.1:8101", "v27.0", fake_meta.PHONE_NUMBER_ID, "token")
 
 
 class BrokenSheet:
@@ -84,68 +89,11 @@ def test_every_inbound_message_gets_a_record(monkeypatch, failure):
 
 
 def test_live_webhooks_get_records(monkeypatch, tmp_path):
-    """The live path: every trader message in Infobip webhook bodies gets a record, once: text, a photo, a PDF
-    whose download fails, a good item beside an unreadable one, a body that isn't JSON, and a message kept by
-    a run that died before recording it. Echoes (on either URL), delivery reports and messages to another
-    number on the account get none."""
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
-        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
-        model="stub", prompt_version="stub", usage=None))
-    monkeypatch.setattr(jobs, "ROOT", tmp_path)  # stored files go to the test's folder
-    settings = get_settings()
-    sender = settings.channel["infobip"]["sender"]
-    channel = Infobip(settings.channel["fake_base_url"], "key", sender)
-
-    def fetch(url):  # no network: images download, PDFs fail
-        if "/pdf-" in url:
-            raise OSError("download failed")
-        return b"invented", "image/png"
-
-    monkeypatch.setattr(channel, "fetch_media", fetch)
-    store = Store(tmp_path / "live.db")
-    text = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")
-    photo = fake_infobip.inbound_body("", kind="IMAGE")
-    pdf = fake_infobip.inbound_body("stock list", kind="DOCUMENT")
-    good_and_bad = fake_infobip.inbound_body("HP 840 G5 i5 8th 8/256 16.8k")
-    good_and_bad["results"].append({"to": sender})  # no messageId, no sender
-    other_number = fake_infobip.inbound_body("for another number")
-    other_number["results"][0]["to"] = "919700000000"
-    own = fake_infobip.inbound_body("sent from the business app")
-    own["results"][0]["from"] = sender  # an echo arriving on the inbound URL
-    crashed = channel.parse("inbound", fake_infobip.inbound_body("Lenovo T480 i5 8th 8/256 18k"))[0]
-    store.add_message(crashed)  # kept by a run that died before recording it
-    for kind, body in [("inbound", text), ("inbound", text), ("inbound", photo), ("inbound", pdf),
-                       ("inbound", good_and_bad), ("inbound", other_number), ("inbound", own),
-                       ("echo", fake_infobip.echo_body("rate kal confirm")),
-                       ("delivery", fake_infobip.delivery_body("wamid.sent-1"))]:
-        store.add_event("infobip", kind, json.dumps(body))
-    store.add_event("infobip", "inbound", "not json")
-    records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
-
-    by_message = {}
-    for r in records:
-        by_message.setdefault(r.message_id, []).append(r)
-    ids = {b["results"][0]["messageId"] for b in (text, photo, pdf, good_and_bad)} | {crashed.message_id}
-    unreadable = {m for m in by_message if m.startswith("event-")}
-    assert set(by_message) == ids | unreadable and len(unreadable) == 2, sorted(by_message)
-    assert all(r.outcome and r.tab for r in records), records
-    stored = [r for r in by_message[photo["results"][0]["messageId"]] if r.status == "attachment_linked"]
-    assert stored and stored[0].media_ref and not stored[0].media_ref.startswith("http"), stored
-    failed = by_message[pdf["results"][0]["messageId"]]
-    assert all(r.media_ref is None and "media_download_failed" in r.flags for r in failed), failed
-    assert not store.uncovered_inbound()
-    store.close()
-
-
-def test_meta_webhooks_get_records(monkeypatch, tmp_path):
-    """DEC-124: the live path on Meta's Cloud API (the groups number, and the DM agent on Meta's test number): every
-    trader message in Meta's webhook bodies gets a record, once: text (sent twice), a photo, a PDF whose download
-    fails, a good message beside one without an id, a sender known only by Meta's business-scoped user id (no phone
-    number), and a body that isn't JSON. A status report and a message to another number on the account get none.
-    Invented numbers and ids only."""
-    from purchase_agent.core.channel import fake_meta
-    from purchase_agent.core.channel.meta_cloud import MetaCloud
-
+    """The live path on Meta's Cloud API (DEC-124, DEC-126): every trader message in Meta's webhook bodies gets a
+    record, once: text (sent twice), a photo, a PDF whose download fails, a good message beside one without an id, a
+    sender known only by Meta's business-scoped user id (no phone number), a body that isn't JSON, and a message kept
+    by a run that died before recording it. A status report and a message to another number on the account get
+    none. Invented numbers and ids only."""
     monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
@@ -168,6 +116,8 @@ def test_meta_webhooks_get_records(monkeypatch, tmp_path):
     other_number = fake_meta.inbound_body("for another number")
     other_number["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"] = "999999999999999"
     bsuid = fake_meta.inbound_body("Lenovo T480 i5 8th 8/256 18k", phone=False)
+    crashed = channel.parse("inbound", fake_meta.inbound_body("Dell 7490 i5 8th 8/256 19k"))[0]
+    store.add_message(crashed)  # kept by a run that died before recording it
     for body in (text, text, photo, pdf, good_and_bad, other_number, bsuid):
         store.add_event("meta", "inbound", json.dumps(body))
     store.add_event("meta", "delivery", json.dumps(fake_meta.status_body("wamid.sent-1", "read")))
@@ -178,7 +128,7 @@ def test_meta_webhooks_get_records(monkeypatch, tmp_path):
     for r in records:
         by_message.setdefault(r.message_id, []).append(r)
     first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
-    ids = {first(b)["id"] for b in (text, photo, pdf, good_and_bad, bsuid)}
+    ids = {first(b)["id"] for b in (text, photo, pdf, good_and_bad, bsuid)} | {crashed.message_id}
     unreadable = {m for m in by_message if m.startswith("event-")}
     assert set(by_message) == ids | unreadable and len(unreadable) == 2, sorted(by_message)
     assert all(r.outcome and r.tab for r in records), records
@@ -196,9 +146,6 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
     with who wrote it: a member Meta gives a number for, and one it knows only by the business-scoped user id. The
     group's events (created with its invite link, a join request, a member added) are kept for the group setup and
     get no record. Invented ids only."""
-    from purchase_agent.core.channel import fake_meta
-    from purchase_agent.core.channel.meta_cloud import MetaCloud
-
     monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
@@ -262,15 +209,15 @@ def test_parallel_reading_keeps_each_chat_apart(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "extract", fake_extract)
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
     settings = get_settings()
-    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    channel = meta()
     store = Store(tmp_path / "live.db")
     sent = {}  # message id → (its chat, its model)
     for n, trader in enumerate(("919811111111", "919822222222", "919833333333")):
         for k in range(2):
             text = f"Dell {5400 + 10 * n + k} i5 8th 8/256 10 pcs 17.5k cash"
-            body = fake_infobip.inbound_body(text, frm=trader)
-            sent[body["results"][0]["messageId"]] = (trader, text.split()[1])
-            store.add_event("infobip", "inbound", json.dumps(body))
+            body = fake_meta.inbound_body(text, frm=trader)
+            sent[body["entry"][0]["changes"][0]["value"]["messages"][0]["id"]] = (trader, text.split()[1])
+            store.add_event("meta", "inbound", json.dumps(body))
     records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
 
     assert peak[0] > 1, "read one at a time"
@@ -312,11 +259,11 @@ def test_an_answer_never_erases_the_offer(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "extract", fake_extract)
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
     settings = get_settings()
-    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    channel = meta()
     store = Store(tmp_path / "live.db")
     pipe = pipeline.Pipeline(settings, Unpriced(), llm=None)
     for text in readings:
-        store.add_event("infobip", "inbound", json.dumps(fake_infobip.inbound_body(text)))
+        store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body(text)))
         jobs.Jobs(settings, store, channel, pipe).run()
 
     latest = [o["record"] for o in store.offers(None, ("open",))]
@@ -353,11 +300,11 @@ def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path)
     monkeypatch.setattr(jobs, "datetime", Clock)
     settings = get_settings()
     chat = _digits(settings.channel["allowed_test_recipients"][0])  # drafts may be made for it
-    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    channel = meta()
     store = Store(tmp_path / "live.db")
-    body = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
+    body = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
                                      at=start - timedelta(seconds=1))
-    store.add_event("infobip", "inbound", json.dumps(body))
+    store.add_event("meta", "inbound", json.dumps(body))
     run = jobs.Jobs(settings, store, channel,
                     pipeline.Pipeline(settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))
     run.talk.traders = {chat: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
@@ -383,7 +330,7 @@ def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monke
         return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
                                from_cache=True, model="stub", prompt_version="stub", usage=None)
 
-    class Channel(Infobip):
+    class Channel(MetaCloud):
         def send_text(self, phone, text, client_id=None, reply_to=None):
             order.append("send")
             return f"wamid.{client_id}"
@@ -396,10 +343,10 @@ def test_the_sheet_is_read_alongside_the_message_and_still_before_any_send(monke
     for worked in (True, False):
         order.clear()
         store = Store(tmp_path / f"live-{worked}.db")
-        body = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
+        body = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
                                          at=jobs.datetime.now(jobs.IST) - timedelta(seconds=40))
-        store.add_event("infobip", "inbound", json.dumps(body))
-        run = jobs.Jobs(settings, store, Channel(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"]),
+        store.add_event("meta", "inbound", json.dumps(body))
+        run = jobs.Jobs(settings, store, meta(Channel),
                         pipeline.Pipeline(settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))
 
         def sheet():  # what run_once hands over: waits for the read running alongside, then applies it
@@ -430,20 +377,20 @@ def test_no_reply_while_the_traders_next_message_is_being_read(monkeypatch, tmp_
     chat = _digits(settings.channel["allowed_test_recipients"][0])
     store = Store(tmp_path / "live.db")
     at = jobs.datetime.now(jobs.IST) - timedelta(seconds=40)
-    first = fake_infobip.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k", frm=chat, at=at)
-    store.add_event("infobip", "inbound", json.dumps(first))
-    later = [fake_infobip.inbound_body("cash", frm=chat, at=at + timedelta(seconds=4))]
+    first = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k", frm=chat, at=at)
+    store.add_event("meta", "inbound", json.dumps(first))
+    later = [fake_meta.inbound_body("cash", frm=chat, at=at + timedelta(seconds=4))]
 
     def read(llm, message, context, per_call, asked=None):
         while later:  # the trader's next message reaches the webhook while this one is read
-            store.add_event("infobip", "inbound", json.dumps(later.pop()))
+            store.add_event("meta", "inbound", json.dumps(later.pop()))
         return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
                                from_cache=True, model="stub", prompt_version="stub", usage=None)
 
     monkeypatch.setattr(pipeline, "extract", read)
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
     monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
-    channel = Infobip(settings.channel["fake_base_url"], "key", settings.channel["infobip"]["sender"])
+    channel = meta()
 
     def one_pass():
         run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(

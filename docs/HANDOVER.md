@@ -1,12 +1,12 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 14 Nov 2026 for the code as committed that day (`pipeline_version` 0.69.0, 405 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.75.0, 414 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
 ## 1. What it does
 
-A WhatsApp purchase agent on NJT's purchase number (+91 76192 78001, through NJT's Infobip account). For every trader who messages the number and is switched on in the sheet, it:
+A WhatsApp purchase agent on NJT's purchase number (+91 76192 78001, on Meta's WhatsApp Cloud API directly, since 16 Nov 2026; buyers keep the same number in the WhatsApp Business app). For every trader who messages the number and is switched on in the sheet, it:
 1. reads each message (text, and stock lists sent as PDF, Excel or CSV files or as pictures) and finds every item offered;
 2. prices each item against NJT's own quotation model and checks it against what NJT needs to buy;
 3. asks for whatever is missing, all in one message; after two asks it assumes NJT's agreed defaults and says so;
@@ -18,7 +18,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 
 ## 2. How one message goes through
 
-1. **Infobip** sends the message to the agent's webhook on NJT's server (`https://purchase-agent.newjaisa.com`: nginx, passing it to the agent on the server's port 8000). The webhook stores it in a few milliseconds and answers Infobip at once.
+1. **Meta** sends the message to the agent's webhook on NJT's server (`https://purchase-agent.newjaisa.com/webhooks/meta`: nginx, passing it to the agent on the server's port 8000). The webhook checks Meta's signature, stores it in a few milliseconds and answers Meta at once.
 2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`). Stock lists go to the list prompt (`document_v7`): a PDF's pages, a spreadsheet's rows, or a picture. A picture of a list or table is read row by row; a photo of the devices gives no items, and nothing is ever read off a device, its badge, sticker or screen. The model returns the items and their fields; it never sets a price.
 3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target. `pricing_logic.md` has the rules.
 4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range"). A column named Priority or High Priority holding High, Yes or Urgent marks a row as urgent; the column now on the tab is spelt differently and holds codes, so no row is read as urgent yet. An offer NJT doesn't need hears "we don't need this right now".
@@ -39,15 +39,14 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 
 ## 3. Running it
 
-On NJT's server the agent is the systemd service `njt-purchase-agent`, run from `~/njt-purchase-agent-NJT` and restarted automatically if it stops; nginx passes Infobip's calls to it. Installing and updating: `DEPLOYMENT.md`.
+On NJT's server the agent is the systemd service `njt-purchase-agent`, run from `~/njt-purchase-agent-NJT` and restarted automatically if it stops; nginx passes Meta's calls to it. Installing and updating: `DEPLOYMENT.md`.
 
 | To | Run (on the server, in `~/njt-purchase-agent-NJT`) |
 |---|---|
 | See whether it runs | `systemctl status njt-purchase-agent` |
 | Restart, stop or start it | `sudo systemctl restart njt-purchase-agent` (or `stop`, `start`; a pass in progress finishes first) |
 | Follow its log | `tail -f data/logs/serve.log` |
-| See Infobip's webhooks for the number | `uv run python -m purchase_agent.webhook.subscriptions list` |
-| Point them at a new address | `uv run python -m purchase_agent.webhook.subscriptions set --url https://<address> --kinds inbound,echo,delivery,seen` |
+| Point Meta's webhook at a new address | the app's dashboard, WhatsApp > Configuration (`DEPLOYMENT.md` §5) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
@@ -56,11 +55,11 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 
 `uv` is in `~/.local/bin`. Run one copy only: a second one can't take the port and stops. The log never holds message text or phone numbers.
 
-On a laptop, for development: `uv run python -m purchase_agent.simulate` plays an invented conversation on a fake Infobip (nothing sent); `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel` runs against the real Infobip through a temporary Cloudflare address and points Infobip's webhooks at it. Never do that while the server runs: Infobip would send the number's messages to the laptop instead.
+On a laptop, for development: `uv run python -m purchase_agent.simulate` plays an invented conversation on a fake Meta (nothing sent); `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel` runs against the real number through a temporary Cloudflare address, whose callback URL goes in the Meta app. Never do that while the server runs: Meta would send the number's messages to the laptop instead.
 
 What the log tells you:
-- `telemetry: on (Axiom dataset njt-agent)`, then `serving: provider infobip …` at each start: the developers' log is on and the agent is up.
-- `webhook inbound: kept in 15 ms, 2.6 s after Infobip had it`: a message arrived. A minute or more after Infobip had it means Infobip's first try failed and it retried (after about 1, 3, then 8 minutes): check the service and nginx.
+- `telemetry: on (Axiom dataset njt-agent)`, then `serving: provider meta …` at each start: the developers' log is on and the agent is up.
+- `webhook inbound: kept in 15 ms, 2.6 s after meta had it`: a message arrived. A minute or more after Meta had it means Meta's first try failed and it retried: check the service and nginx.
 - `run: {...}`: one pass, with what it did and how long each part took.
 
 ## 4. The sheet ("NJT Purchase Agent")
@@ -114,7 +113,7 @@ Every rule is a setting, with a comment saying what it does.
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `versions.pipeline_version` | 0.69.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
-Secrets (OpenAI, Infobip, Google, the webhook password, the sending switch, the telemetry token) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
+Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
 ## 6. Rules that never change
 
@@ -124,7 +123,7 @@ These are enforced in code and covered by tests:
 - **Prices come from code, never from the model:** a message with a price must be a counter, a recap or a lot's offer, say "subject to confirmation", and stay at or below the walk-away. A lot's price goes only as the offer a buyer approved, never above the drafted amount.
 - **Coverage is 100%:** every trader message gets a record; every offer item gets a row with an outcome; a lot is one offer, its units in its quotation.
 - **NJT's data stays private:** chats, traders, prices and NJT's files live in `data/`, which never leaves the server or goes into the code.
-- **Official channels only:** the WhatsApp Business API through Infobip; never WhatsApp Web or app automation.
+- **Official channels only:** Meta's WhatsApp Cloud API; never WhatsApp Web or app automation.
 
 ## 7. The code
 
@@ -133,10 +132,10 @@ These are enforced in code and covered by tests:
 | Part | What it does |
 |---|---|
 | `serve.py` | runs the webhook and the jobs in one process; `--log`, and `--quick-tunnel` for testing on a laptop |
-| `webhook/app.py`, `webhook/subscriptions.py` | receives Infobip's calls; manages the agent's Infobip subscriptions |
+| `webhook/app.py` | receives Meta's calls (signed), keeps each one, wakes the jobs |
 | `jobs.py` | one pass: read new messages, price, decide, reply, write the sheet |
 | `pipeline.py` | message → records (extraction, normalising, pricing, demand, outcome, lots); also runs offline over chat exports |
-| `core/channel/` | Infobip (and a fake for development) behind one interface; Meta's Cloud API (`meta_cloud.py`, and `fake_meta.py`), for the groups number and testing on Meta's test number, not used by the DM agent on the server |
+| `core/channel/` | Meta's Cloud API (`meta_cloud.py`) and its local stand-in for development (`fake_meta.py`) behind one interface. The Infobip channel used until 16 Nov 2026 is kept in git at tag `infobip-final` |
 | `core/llm.py` | the OpenAI calls: structured output, files and pictures, a local cache, cost logging |
 | `core/store.py`, `core/sinks.py` | the SQLite database; the sheet and CSV writers |
 | `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts (PDF, Excel, CSV, pictures); stored files; NJT's Drive files |

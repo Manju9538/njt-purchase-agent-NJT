@@ -359,7 +359,7 @@ class Pushes:
             self._send(row, "follow_up", (None,), self._template("requirement_follow_up", row["chat_id"]), now)
 
     def on_status(self, message_id: str, status: str, now: datetime) -> None:
-        """A delivery report on a push or follow-up (by Infobip's id or our own client id)."""
+        """A delivery report on a push or follow-up (by WhatsApp's id or our own client id)."""
         for row in self.store.pushes("provider_message_id = ? OR push_id = ? OR push_id || '-f' = ?",
                                      (message_id, message_id, message_id)):
             follow = message_id.endswith("-f")

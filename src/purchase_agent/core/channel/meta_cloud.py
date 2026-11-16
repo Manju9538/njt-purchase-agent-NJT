@@ -1,5 +1,5 @@
-"""Meta's WhatsApp Cloud API, directly (DEC-124): the groups number's channel, and the DM agent's on Meta's test number
-for testing. From Meta's developer documentation, checked 14 Nov 2026:
+"""Meta's WhatsApp Cloud API, directly (DEC-124, DEC-126): the purchase number's only channel since 16 Nov 2026, when
+NJT left Infobip. From Meta's developer documentation, checked 14 Nov 2026:
 
 - webhooks: one callback URL for every field; Meta verifies it with GET hub.mode=subscribe, hub.verify_token and
   hub.challenge (answer 200 with the challenge), and signs each POST with X-Hub-Signature-256: "sha256=" + the
@@ -50,7 +50,8 @@ TYPES = {
 }
 MEDIA = ("image", "document", "audio", "video", "sticker")
 DOCUMENT_KINDS = {".pdf": "pdf", ".xlsx": "spreadsheet", ".xls": "spreadsheet", ".csv": "spreadsheet"}
-STATUSES = {"sent": "pending", "delivered": "delivered", "read": "seen", "failed": "undeliverable"}  # Infobip's words
+STATUSES = {"sent": "pending", "delivered": "delivered", "read": "seen", "failed": "undeliverable"}  # the store's words (kept
+# from the first channel, so earlier delivery reports read the same)
 BSUID = re.compile(r"^[A-Z]{2}\.[A-Za-z0-9]{1,128}$")  # a business-scoped user id: country code, a period, the id
 GROUP_FIELDS = {"group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update"}
 GROUP = "group:"  # a group's chat id: GROUP + Meta's group id

@@ -155,8 +155,6 @@ class Secrets(BaseSettings):
 
     openai_api_key: SecretStr | None = None
     google_sa_json: str | None = None  # path to the service account's JSON key (outputs.google_service_account_json_env)
-    infobip_api_key: SecretStr | None = None  # NJT's Infobip API key (Phase II); any value for the fake
-    webhook_secret: SecretStr | None = None  # the Basic-auth password Infobip sends with webhooks; without it all are refused
     agent_sending_enabled: bool = False  # the kill switch's .env half (AGENT_SENDING_ENABLED); the Control tab is the other
     telemetry_token: SecretStr | None = None  # DEC-100: the developers' Axiom ingest token; without it nothing is logged there
     meta_access_token: SecretStr | None = None  # DEC-124: the system user's permanent token for Meta's Cloud API
