@@ -173,6 +173,23 @@ def participant_added(group_id: str = GROUP_ID, wa_id: str | None = TRADER, user
             "added_participants": [{**({"wa_id": wa_id} if wa_id else {}), "user_id": user_id}]}
 
 
+def echo_body(text: str, to: str = TRADER, kind: str = "text", original: str | None = None) -> dict:
+    """A buyer's message from the WhatsApp Business app on the purchase number (coexistence): field
+    smb_message_echoes, its items in message_echoes, from the business to the trader. kind edit: the buyer changed an
+    earlier message (original) to `text`; kind revoke: they deleted it."""
+    echo: dict = {"from": DISPLAY_NUMBER, "to": to, "to_user_id": TRADER_BSUID, "id": f"wamid.fake-echo-{uuid.uuid4().hex}",
+                  "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": kind}
+    if kind == "text":
+        echo["text"] = {"body": text}
+    elif kind == "edit":
+        echo["edit"] = {"original_message_id": original, "message": {"type": "text", "text": {"body": text}}}
+    elif kind == "revoke":
+        echo["revoke"] = {"original_message_id": original}
+    body = _envelope({"contacts": [{"user_id": TRADER_BSUID, "wa_id": to}], "message_echoes": [echo]})
+    body["entry"][0]["changes"][0]["field"] = "smb_message_echoes"
+    return body
+
+
 def status_body(message_id: str, status: str = "delivered", to: str = TRADER) -> dict:
     row: dict = {"id": message_id, "status": status, "timestamp": str(int(datetime.now(timezone.utc).timestamp())),
                  "recipient_id": to, "recipient_user_id": TRADER_BSUID}

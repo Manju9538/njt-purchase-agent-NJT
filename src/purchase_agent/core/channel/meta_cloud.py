@@ -27,8 +27,15 @@ Groups (DEC-125; groups/groups-messaging, groups/reference, groups/webhooks, che
   /{group}/invite_link; GET, POST (approve) and DELETE (reject) /{group}/join_requests {join_requests: [ids]};
   GET /{group}?fields=...; GET /{phone-number-id}/groups. A group is invite-only: people join by its link.
 
-Meta takes no message id of ours, so a send whose answer never came stays "unconfirmed" for a person, as with any
-provider (njt/conversation.py never resends one blindly).
+Coexistence (DEC-126; embedded-signup/onboarding-business-app-users and webhooks/reference/smb_message_echoes,
+checked 16 Nov 2026): buyers keep the number in the WhatsApp Business app. What they send from it arrives in the
+field smb_message_echoes, its items in `message_echoes`: from the business, `to` the trader (and `to_user_id`), of
+type text, image, video, document, edit (`edit.message`, the new text) or revoke (a deleted message). The app's
+one-off sync of past chats (`history`) and contacts (`smb_app_state_sync`) are never offers: skipped.
+
+Our own id goes with every send as biz_opaque_callback_data, which Meta returns on that message's status reports
+(webhooks/reference/messages/status): a report is known by it, as Infobip's were by the client id, so a send whose
+answer never came is still settled by its report, and a follow-up's ("-f") report is told from its push's.
 """
 
 from __future__ import annotations
@@ -66,19 +73,31 @@ def event_time(body: dict) -> datetime | None:
     """When Meta says the first message or status in a webhook body happened, or None (the webhook logs lateness)."""
     try:
         value = body["entry"][0]["changes"][0]["value"]
-        item = (value.get("messages") or value.get("statuses") or [{}])[0]
+        item = (value.get("messages") or value.get("message_echoes") or value.get("statuses") or [{}])[0]
         return datetime.fromtimestamp(int(item["timestamp"]), tz=timezone.utc) if item.get("timestamp") else None
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return None
 
 
-def has_messages(body: dict) -> bool:
-    """A body holding a message (a trader's), not only status reports: it is kept as kind "inbound"."""
+def _has(body: dict, key: str) -> bool:
     try:
-        return any(change.get("value", {}).get("messages") for entry in body.get("entry") or []
+        return any(change.get("value", {}).get(key) for entry in body.get("entry") or []
                    for change in entry.get("changes") or [])
     except AttributeError:
         return False
+
+
+def has_messages(body: dict) -> bool:
+    """A body holding a message (a trader's), not only status reports."""
+    return _has(body, "messages")
+
+
+def webhook_kind(body) -> str:
+    """How the webhook keeps a body: "inbound" (a message: wakes the jobs), "echo" (a buyer's message from the
+    Business app: wakes them too, so the agent steps back at once) or "delivery" (status reports, group events)."""
+    if not isinstance(body, dict):
+        return "delivery"
+    return "inbound" if _has(body, "messages") else "echo" if _has(body, "message_echoes") else "delivery"
 
 
 class MetaCloud:
@@ -115,6 +134,19 @@ class MetaCloud:
                         except Exception as e:
                             items.append(Unreadable(n, f"{type(e).__name__}: {e}"[:300]))
                         n += 1
+                    continue
+                if field == "smb_message_echoes":  # DEC-126: a buyer wrote from the WhatsApp Business app
+                    for row in value.get("message_echoes") or []:
+                        try:
+                            if not isinstance(row, dict):
+                                raise ValueError("not an object")
+                            items.append(self._echo(row, value))
+                        except Exception as e:
+                            items.append(Unreadable(n, f"{type(e).__name__}: {e}"[:300]))
+                        n += 1
+                    continue
+                if field in ("history", "smb_app_state_sync"):
+                    items.append(Skipped(f"{field}: the Business app's past chats or contacts, synced once: never offers"))
                     continue
                 if field != "messages":  # account updates, template statuses
                     items.append(Skipped(f"webhook field {field!r} isn't read"))
@@ -180,6 +212,33 @@ class MetaCloud:
             forwarded=True if context.get("forwarded") or context.get("frequently_forwarded") else None,
         )
 
+    def _echo(self, e: dict, value: dict) -> Message | Skipped:
+        """A buyer's message from the WhatsApp Business app, in the trader's chat (DEC-126): the conversation steps
+        back there (spec §10, takeover), as with Infobip's echoes. An edit carries the new text; a deleted message is
+        skipped. No `to` and no `to_user_id`: the chat can't be told, and conversation.unknown_echo decides."""
+        number = str((value.get("metadata") or {}).get("phone_number_id") or "")
+        if number and number != self.phone_number_id:
+            return Skipped("sent from another number on the account")
+        kind = e.get("type") or "text"
+        if kind == "revoke":
+            return Skipped("a buyer deleted a message in the Business app")
+        if not e.get("id"):
+            raise ValueError("echo without an id")
+        phone, bsuid = _digits(e.get("to")), e.get("to_user_id") or ""
+        body = e.get(kind) if isinstance(e.get(kind), dict) else {}
+        if kind == "edit":
+            body = body.get("message") if isinstance(body.get("message"), dict) else {}
+            kind = body.get("type") or "text"
+            body = body.get(kind) if isinstance(body.get(kind), dict) else {}
+        msg_type, attachment = TYPES.get(kind, ("other", None))
+        text = body.get("body") if kind == "text" else body.get("caption")
+        chat = phone or bsuid
+        return Message(
+            message_id=e["id"], source="live", chat_id=chat, chat_name=f"+{phone}" if phone else (bsuid or "unknown"),
+            sender="business app", sender_phone=f"+{_digits(e.get('from'))}" if e.get("from") else None,
+            sender_role="staff", direction="echo", sent_at=self._time(e), text=text or "", msg_type=msg_type,
+            attachment_kind=attachment, reply_to=(e.get("context") or {}).get("id"))
+
     def _status(self, s: dict, value: dict) -> Status:
         errors = s.get("errors") or []
         error = None
@@ -188,7 +247,7 @@ class MetaCloud:
             error = f"{e.get('code', '')} {e.get('title') or e.get('message') or ''}".strip() or "failed"
         status = s.get("status") or "unknown"
         at = self._time(s).isoformat() if s.get("timestamp") else None
-        return Status(s["id"], STATUSES.get(status, status), at, error)
+        return Status(s.get("biz_opaque_callback_data") or s["id"], STATUSES.get(status, status), at, error)
 
     # --- sending (only njt/conversation.py's send() and njt/pushes.py's _send() call these, after the guardrails) --
 
@@ -209,7 +268,8 @@ class MetaCloud:
     def send_text(self, to: str, text: str, client_id: str | None = None, reply_to: str | None = None) -> str:
         return self._post({"messaging_product": "whatsapp", **self._to(to),
                            "type": "text", "text": {"body": text, "preview_url": False},
-                           **({"context": {"message_id": reply_to}} if reply_to else {})})  # shown quoting their message
+                           **({"context": {"message_id": reply_to}} if reply_to else {}),  # shown quoting their message
+                           **({"biz_opaque_callback_data": client_id} if client_id else {})})  # back on its reports
 
     def send_template(self, to: str, name: str, language: str, placeholders: list[str],
                       client_id: str | None = None, sender: str | None = None) -> str:
@@ -218,7 +278,8 @@ class MetaCloud:
         template: dict = {"name": name, "language": {"code": language}}
         if placeholders:
             template["components"] = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in placeholders]}]
-        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template})
+        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template,
+                           **({"biz_opaque_callback_data": client_id} if client_id else {})})
 
     # --- groups (DEC-125): only njt/groups.py calls these ------------------------------------------
 

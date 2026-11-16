@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.75.0, 414 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.76.0, 414 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -46,7 +46,9 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | See whether it runs | `systemctl status njt-purchase-agent` |
 | Restart, stop or start it | `sudo systemctl restart njt-purchase-agent` (or `stop`, `start`; a pass in progress finishes first) |
 | Follow its log | `tail -f data/logs/serve.log` |
-| Point Meta's webhook at a new address | the app's dashboard, WhatsApp > Configuration (`DEPLOYMENT.md` §5) |
+| See where Meta sends the number's webhooks, and the app's fields | `uv run python -m purchase_agent.webhook.subscriptions show` |
+| Send them to another address for a while (a test), and back | `subscriptions set --url https://<address>`, then `subscriptions clear` |
+| Change the app's own address or fields | the app's dashboard, WhatsApp > Configuration (`DEPLOYMENT.md` §5) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
@@ -55,7 +57,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 
 `uv` is in `~/.local/bin`. Run one copy only: a second one can't take the port and stops. The log never holds message text or phone numbers.
 
-On a laptop, for development: `uv run python -m purchase_agent.simulate` plays an invented conversation on a fake Meta (nothing sent); `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel` runs against the real number through a temporary Cloudflare address, whose callback URL goes in the Meta app. Never do that while the server runs: Meta would send the number's messages to the laptop instead.
+On a laptop, for development: `uv run python -m purchase_agent.simulate` plays an invented conversation on a fake Meta (nothing sent); `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel` runs against the real number through a temporary Cloudflare address (`subscriptions set --url` it, `clear` after). Never do that while the server runs: Meta would send the number's messages to the laptop instead.
 
 What the log tells you:
 - `telemetry: on (Axiom dataset njt-agent)`, then `serving: provider meta …` at each start: the developers' log is on and the agent is up.
@@ -132,7 +134,7 @@ These are enforced in code and covered by tests:
 | Part | What it does |
 |---|---|
 | `serve.py` | runs the webhook and the jobs in one process; `--log`, and `--quick-tunnel` for testing on a laptop |
-| `webhook/app.py` | receives Meta's calls (signed), keeps each one, wakes the jobs |
+| `webhook/app.py`, `webhook/subscriptions.py` | receives Meta's calls (signed), keeps each one, wakes the jobs; shows where Meta sends them and sets the number's own address |
 | `jobs.py` | one pass: read new messages, price, decide, reply, write the sheet |
 | `pipeline.py` | message → records (extraction, normalising, pricing, demand, outcome, lots); also runs offline over chat exports |
 | `core/channel/` | Meta's Cloud API (`meta_cloud.py`) and its local stand-in for development (`fake_meta.py`) behind one interface. The Infobip channel used until 16 Nov 2026 is kept in git at tag `infobip-final` |
@@ -168,6 +170,6 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 - Group chats; voice notes (stored and linked, not transcribed); photos of devices (linked, not read).
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
-- Taking over a chat by replying from the WhatsApp Business app is built but not yet seen on NJT's number (coexistence isn't working there yet).
+- Taking over a chat by replying from the WhatsApp Business app: Meta's echoes are read as documented (DEC-126), to be confirmed in the first live test on NJT's number. Replies from WhatsApp for Windows or WearOS never reach the agent, so they don't pause it.
 - The pilot report.
 - Buyer alerts are built but off until their WhatsApp templates are approved.

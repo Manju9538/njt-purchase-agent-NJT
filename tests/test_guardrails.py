@@ -1840,6 +1840,25 @@ def test_only_meta_signed_webhooks_are_kept_and_replies_reach_the_right_person(m
     meta.send_text(f"group:{fake_meta.GROUP_ID}", "Noted sir", reply_to="wamid.in-2")
     assert sent_bodies[-1]["recipient_type"] == "group" and sent_bodies[-1]["to"] == fake_meta.GROUP_ID
     assert "recipient" not in sent_bodies[-1] and sent_bodies[-1]["context"] == {"message_id": "wamid.in-2"}
+    # DEC-126: our own id goes with every send (biz_opaque_callback_data) and comes back on its delivery reports, as
+    # Infobip's client id did: a send whose answer never came is still settled by its report, and a requirement
+    # message's follow-up ("-f") is told apart from the message itself
+    meta.send_text("919811111111", "Noted sir", client_id="reply-1")
+    meta.send_template("919811111111", "njt_daily_requirements", "en", ["Sir", "Dell i5 8th 50"], client_id="push-1-f")
+    assert [b.get("biz_opaque_callback_data") for b in sent_bodies[-2:]] == ["reply-1", "push-1-f"]
+    report = fake_meta.status_body("wamid.invented-out", "delivered")
+    report["entry"][0]["changes"][0]["value"]["statuses"][0]["biz_opaque_callback_data"] = "push-1-f"
+    [status] = meta.parse("delivery", report)
+    assert (status.provider_message_id, status.status) == ("push-1-f", "delivered")
+    [plain] = meta.parse("delivery", fake_meta.status_body("wamid.invented-out", "read"))
+    assert (plain.provider_message_id, plain.status) == ("wamid.invented-out", "seen")  # not ours: Meta's id
+    echo = json.dumps(fake_meta.echo_body("main dekh leta hoon")).encode()  # a buyer's reply from the Business app
+    store.add_event("meta", "inbound", "{}")  # (the pending count before it)
+    before = store.count_pending()
+    secrets.meta_app_secret = SecretStr("invented-app-secret")
+    signed_echo = "sha256=" + hmac.new(b"invented-app-secret", echo, hashlib.sha256).hexdigest()
+    assert client.post("/webhooks/meta", content=echo, headers={"X-Hub-Signature-256": signed_echo}).status_code == 200
+    assert store.count_pending() == before + 1
 
 
 def test_a_groups_row_decides_for_that_group_only(tmp_path):

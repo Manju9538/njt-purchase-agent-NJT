@@ -1,6 +1,6 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.75.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.76.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 
@@ -78,7 +78,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
 2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `telemetry: on (Axiom dataset njt-agent)` when the token is set, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
-3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://purchase-agent.newjaisa.com/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`.
+3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://purchase-agent.newjaisa.com/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`. Check it with `uv run python -m purchase_agent.webhook.subscriptions show`: the app's URL, its fields (it names any that are missing) and where Meta sends the number's webhooks.
 4. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
    - the Offers Log has a row;
@@ -89,7 +89,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | To | Do |
 |---|---|
 | Stop all sending at once | untick `sending_enabled` on the Control tab (the agent keeps recording); or set `AGENT_SENDING_ENABLED=false` in `.env` and restart the service |
-| Take over a chat | untick `agent_enabled` for that trader on the Traders tab, then reply from your own WhatsApp (the pilot number can't be used in the Business app yet) |
+| Take over a chat | reply to the trader from the WhatsApp Business app on the purchase number: when the trader wrote in the last 24 hours, or has an offer or question open, the agent steps back from that chat for 12 hours (`conversation.echo_takeover_hours`, `guardrails.takeover_pause_hours`). Replies from WhatsApp for Windows or WearOS don't reach the agent (Meta doesn't pass them on), so use the phone, WhatsApp Web or another linked app. To keep the agent out of a chat for good, untick `agent_enabled` for that trader |
 | Approve a counter or a lot's offer | tick `approve` on Approve Replies; to change the wording first, type it in `edited_text` (a lot's offer can't go above the drafted amount). It goes within a few seconds |
 | Make a lot's offer | type it in `our_offer` on the lot's row of the Lots tab (lakhs, in the trader's terms); it is drafted in Approve Replies for a tick |
 | See that it is running | the Control tab's `last_job_run` is updated at least every 5 minutes and shows the `pipeline_version`; `systemctl status njt-purchase-agent`; `curl http://127.0.0.1:8000/health` on the server |
@@ -117,7 +117,7 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 | What you see | Look at |
 |---|---|
-| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does the Meta app's callback URL point at the server (section 5, step 3)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
+| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does Meta send the number's webhooks to the server (`webhook.subscriptions show`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
 | `webhook meta: refused, missing or wrong signature` | `META_APP_SECRET` in `.env` isn't the app's secret (App settings > Basic) |
 | `webhook meta verification: refused` | the verify token typed in the app isn't `META_VERIFY_TOKEN` |
 | `webhook …: … s after meta had it` | Meta delivered late or retried; nothing is lost. A minute or more means Meta's first try failed and it retried: the agent or nginx was unreachable. Repeated, check both |
@@ -131,7 +131,7 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 With Python 3.11+ and uv (`powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows): clone the code, `uv sync`, fill in `.env`, `uv run pytest`.
 
 - `uv run python -m purchase_agent.simulate` (with `channel.provider: fake`): an invented conversation on a fake Meta; nothing is sent.
-- `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`: against the real number, through a temporary Cloudflare address (`cloudflared` must be installed); set the callback URL it prints in the Meta app. Only while the server is stopped: Meta sends the number's messages to one address. When done, set the server's address back (section 5, step 3).
+- `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel`: against the real number, through a temporary Cloudflare address (`cloudflared` must be installed); `uv run python -m purchase_agent.webhook.subscriptions set --url <the address it prints>` sends the number's webhooks there. Only while the server is stopped: Meta sends the number's messages to one address. When done, `subscriptions clear` sends them back to the app's URL (the server).
 
 ## 10. More
 

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from purchase_agent import jobs, pipeline
-from purchase_agent.core.channel import fake_meta
+from purchase_agent.core.channel import fake_meta, meta_cloud
 from purchase_agent.core.channel.meta_cloud import MetaCloud
 from purchase_agent.core.store import Store
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
@@ -93,7 +93,9 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     record, once: text (sent twice), a photo, a PDF whose download fails, a good message beside one without an id, a
     sender known only by Meta's business-scoped user id (no phone number), a body that isn't JSON, and a message kept
     by a run that died before recording it. A status report and a message to another number on the account get
-    none. Invented numbers and ids only."""
+    none. A buyer's reply from the WhatsApp Business app (coexistence, DEC-126) gets none either: it is kept in the
+    trader's chat as the buyer's and takes that chat over, as its edit does; a deleted one and the app's one-off
+    sync of past chats are skipped. Invented numbers and ids only."""
     monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
@@ -122,6 +124,14 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
         store.add_event("meta", "inbound", json.dumps(body))
     store.add_event("meta", "delivery", json.dumps(fake_meta.status_body("wamid.sent-1", "read")))
     store.add_event("meta", "inbound", "not json")
+    echo = fake_meta.echo_body("rate kal confirm karte hain")
+    said = echo["entry"][0]["changes"][0]["value"]["message_echoes"][0]
+    edited = fake_meta.echo_body("rate kal confirm karenge", kind="edit", original=said["id"])
+    revoked = fake_meta.echo_body("", kind="revoke", original=said["id"])
+    history = fake_meta.inbound_body("an old message from before the agent")
+    history["entry"][0]["changes"][0]["field"] = "history"
+    for body in (echo, edited, revoked, history):
+        store.add_event("meta", meta_cloud.webhook_kind(body), json.dumps(body))
     records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
 
     by_message = {}
@@ -137,6 +147,11 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     assert all(r.media_ref is None and "media_download_failed" in r.flags for r in by_message[first(pdf)["id"]])
     assert store.get_message(first(bsuid)["id"]).chat_id == first(bsuid)["from_user_id"]  # known by Meta's id
     assert store.get_message(first(text)["id"]).chat_id == first(text)["from"]
+    buyer = store.get_message(said["id"])
+    assert (buyer.direction, buyer.sender_role, buyer.chat_id) == ("echo", "staff", said["to"]), buyer
+    assert store.get_message(edited["entry"][0]["changes"][0]["value"]["message_echoes"][0]["id"]).text == "rate kal confirm karenge"
+    assert store.takeover_until(said["to"]), "the buyer's reply didn't take the chat over"
+    assert [meta_cloud.webhook_kind(b) for b in (text, echo, fake_meta.status_body("wamid.x"))] == ["inbound", "echo", "delivery"]
     assert not store.uncovered_inbound()
     store.close()
 

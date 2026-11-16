@@ -194,7 +194,8 @@ def main() -> None:
     tunnel = None
     if args.quick_tunnel:
         tunnel, url = quick_tunnel(c.get("port", 8000), c.get("cloudflared"))
-        print(f"{_now()} quick tunnel: {url}; set {url}/webhooks/meta as the callback URL in the Meta app", flush=True)
+        print(f"{_now()} quick tunnel: {url}; to send the number's webhooks here (only while no other agent runs): "
+              f"python -m purchase_agent.webhook.subscriptions set --url {url}, and clear it after", flush=True)
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()

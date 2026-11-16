@@ -7,7 +7,8 @@ Meta's Cloud API (DEC-124, DEC-126) calls one URL, /webhooks/meta, for everythin
 carrying our META_VERIFY_TOKEN, answered with Meta's challenge; each POST is signed (X-Hub-Signature-256, an
 HMAC-SHA256 of the body with META_APP_SECRET) and kept only when the signature is right. Without the secret every
 POST is refused. A body with a message is kept as kind inbound (it wakes the jobs), one with only status reports
-as delivery. Every signed body is kept, even one that isn't JSON: the job gives it a record (coverage). A
+as delivery, and one with a buyer's message from the Business app as echo (it wakes the jobs too, so the
+agent steps back at once). Every signed body is kept, even one that isn't JSON: the job gives it a record (coverage). A
 redelivered body is kept once. /health is for the server's monitoring (DEC-040). Each new trader or buyer message
 wakes purchase_agent.serve's jobs at once (ARRIVALS, DEC-059); delivery and read reports wait for the jobs' timer
 (DEC-070).
@@ -149,7 +150,7 @@ async def receive_meta(request: Request) -> dict:
         parsed = json.loads(body)
     except ValueError:
         parsed = None
-    kind = "inbound" if isinstance(parsed, dict) and meta_cloud.has_messages(parsed) else "delivery"
+    kind = meta_cloud.webhook_kind(parsed)
     return await _take("meta", kind, body, _late(body))
 
 
