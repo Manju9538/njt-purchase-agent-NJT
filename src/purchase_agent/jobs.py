@@ -49,7 +49,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import plain, po_tracking, profiles, replies, sources
+from purchase_agent.njt import guardrails, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
@@ -648,6 +648,16 @@ def read_sheet(sheet: GoogleSheet, talk: Conversation) -> list[dict]:
     return apply_sheet(fetch_sheet(sheet), talk)
 
 
+def _set_trader(sheet: GoogleSheet, chat: str, values: dict) -> bool:
+    """Cells on a chat's row: a Traders row by its number; a group's (DEC-125) on its Trader Groups row, never a new
+    Traders row (so True even when the group has no row). False: no Traders row has the number."""
+    if chat.startswith(GROUP):
+        if _groups_on():
+            sheet.set_where(TRADER_GROUPS_TAB, "group_id", lambda v, g=chat[len(GROUP):]: str(v or "").strip() == g, values)
+        return True
+    return bool(sheet.set_where("Traders", "phone", lambda v: _digits(v) == chat, values))
+
+
 def _groups_on() -> bool:
     return bool((getattr(get_settings(), "groups", None) or {}).get("enabled"))
 
@@ -772,7 +782,7 @@ def needs_reply_row(store: Store, a: dict) -> dict:
     if offers:
         did.append(f"Open offers in this chat (as of {datetime.now(IST):%H:%M}): " + "; ".join(_offer_line(o) for o in offers) + ".")
     return {"ask_id": a["ask_id"], "date": a["created_at"][:16].replace("T", " "),
-            "trader": (m.sender or m.chat_name) if m else "", "trader_phone": f"+{a['chat_id']}", "asked": asked,
+            "trader": (m.sender or m.chat_name) if m else "", "trader_phone": guardrails.address(a["chat_id"]), "asked": asked,
             "summary": f"{ASK_WORDS.get(a['kind']) or plain.clean(a['kind'])}: {a['summary'] or ''}".rstrip(": "),
             "status": ASK_STATUS.get(a["status"], a["status"]), "agent_did": _clip(" ".join(did), 900),
             "handled": False, "notes": ""}
@@ -825,7 +835,7 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
     pushes = store.unsynced_pushes()
     if pushes:
         rows = [{"push_id": p["push_id"], "date": (p["sent_at"] or p["created_at"])[:16].replace("T", " "),
-                 "trader": p["trader"], "trader_phone": f"+{p['chat_id']}", "requirements": p["summary"],
+                 "trader": p["trader"], "trader_phone": guardrails.address(p["chat_id"]), "requirements": p["summary"],
                  "template": p["template"], "category": p["category"] or "", "status": plain.send_status(p["status"]),
                  "delivery": p["delivery"] or "", "detail": plain.clean(p["detail"]),
                  "follow_up": plain.send_status(p["follow_up"]) if p["follow_up"] else "",
@@ -835,15 +845,13 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
         store.mark_pushes_synced([p["push_id"] for p in pushes])
     for o in store.unsynced_opt_outs():  # STOP: untick opted_in on the trader's row (spec §12); the note is added to
         note = f"sent STOP {o['at'][:10]}"
-        if not sheet.set_where("Traders", "phone", lambda v, phone=o["phone"]: _digits(v) == phone,
-                               {"opted_in": False, "notes": lambda old: f"{old}; {note}" if old else note}):
+        if not _set_trader(sheet, o["phone"], {"opted_in": False, "notes": lambda old: f"{old}; {note}" if old else note}):
             sheet.append("Traders", {"phone": f"+{o['phone']}", "opted_in": False, "notes": note})  # so NJT sees it
         print(f"sheet tab Traders: …{o['phone'][-4:]} opted out")
         store.mark_opt_outs_synced([o["phone"]])
     for u in store.unsynced_trader_updates():  # DEC-098: what traders said about their business, with a dated note
         note = u["note"]
-        if not sheet.set_where("Traders", "phone", lambda v, phone=u["phone"]: _digits(v) == phone,
-                               {**u["fields"], "notes": lambda old, note=note: f"{old}; {note}" if old else note}):
+        if not _set_trader(sheet, u["phone"], {**u["fields"], "notes": lambda old, note=note: f"{old}; {note}" if old else note}):
             sheet.append("Traders", {"phone": f"+{u['phone']}", **u["fields"], "notes": note})
         print(f"sheet tab Traders: …{u['phone'][-4:]} updated from their message")
         store.mark_trader_updates_synced([u["message_id"]])

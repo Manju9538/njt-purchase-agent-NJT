@@ -158,6 +158,11 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "lot_seller": "Tick if the trader mostly sells lots: every counter in the group waits for a buyer's approval.",
         "auto_counter": "Tick to let the agent's counters in this group go without your approval, when the offer is "
                         "otherwise safe.",
+        "laptop": "Tick if the trader deals in laptops: laptop requirements go to the group. None ticked: every group's.",
+        "desktop": "Tick if they deal in desktops: desktop requirements go to the group.",
+        "mac": "Tick if they deal in Macs: Mac requirements go to the group.",
+        "chromebook": "Tick if they deal in Chromebooks: Chromebook requirements go to the group.",
+        "aio": "Tick if they deal in all-in-ones: all-in-one requirements go to the group.",
         "language": "English or Hinglish for the agent's messages here. Blank: the agent follows the trader's language.",
         "paused_until": "A date (or date and time): no agent message in the group before then. Blank: not paused.",
         "notes": "Your notes, and dated notes the agent adds (the group asked for, made, deleted).",

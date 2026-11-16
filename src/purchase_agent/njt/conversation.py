@@ -850,7 +850,7 @@ class Conversation:
             until, last = self.store.takeover_until(chat), self.store.last_inbound_at(chat)
             if (until and datetime.fromisoformat(until) > now) or not last or now - datetime.fromisoformat(last) > window:
                 continue  # a person has the chat, or only a template could reach the trader now
-            if guardrails.recipient_problems(f"+{chat}", self._context(chat, now)):
+            if guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
                 continue
             if unsent:
                 self.store.update_outgoing(unsent["reply_id"], status="cancelled", detail="replaced: a new offer for the lot")
@@ -858,7 +858,7 @@ class Conversation:
             text = replies.lot_quote(lot["units"], amount, terms, self.s.guardrails["subject_to_confirmation_text"],
                                      self.lang(chat, now))
             source = "your our_offer on the Lots tab" if by == "buyer" else "NJT's As Is quote"
-            row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": f"+{chat}",
+            row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": guardrails.address(chat),
                    "offer_ids": [rec["record_id"]], "action": "lot_quote", "mode": how, "text": text,
                    "status": "waiting" if how == "approve" else "suggested", "created_at": now.isoformat(),
                    "detail": f"NJT's price for the lot ({source}): tick approve to send it", "label_numbers": [],
@@ -1112,7 +1112,7 @@ class Conversation:
     def _next(self, chat: str, free: list[dict], now: datetime) -> None:
         """The next message for offers not waiting on anything: an ask, else counters, else a Grade A check."""
         open_ = [o for o in free if o["status"] == OPEN]
-        if blocked := guardrails.recipient_problems(f"+{chat}", self._context(chat, now)):
+        if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
             for o in open_:  # nothing the agent writes can reach this trader: a person takes every open offer
                 r = o["record"]
                 what = f"missing {plain.fields(r.get('missing'))}" if r.get("outcome") == "incomplete" else "above our price"
@@ -1308,7 +1308,7 @@ class Conversation:
                          now, label_models=[replies.label(r) for r in records], reply_to=reply_to)
 
     def _llm_reply(self, chat: str, a: dict, now: datetime) -> None:
-        if blocked := guardrails.recipient_problems(f"+{chat}", self._context(chat, now)):
+        if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
             self._needs_reply(a, f"the agent can't message this trader ({blocked[0]})", now)
             return
         m = self.store.get_message(a["message_id"])
@@ -1653,11 +1653,11 @@ class Conversation:
             how = "off" if mode(self.s, "document_items") == "off" else "suggest"
         if how == "off":
             return None
-        if blocked := guardrails.recipient_problems(f"+{chat}", self._context(chat, now)):
+        if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
             self._count(f"not drafted: {blocked[0]}")
             return None
         self._greet(chat, action, now)
-        row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": f"+{chat}",
+        row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": guardrails.address(chat),
                "offer_ids": [o["thread_id"] for o in offers], "action": action, "mode": how, "text": text,
                "status": {"auto": "waiting", "approve": "waiting"}.get(how, "suggested"), "detail": detail,
                "created_at": now.isoformat(), "label_numbers": sorted(guardrails.label_numbers(label_models or [])),
@@ -1685,7 +1685,7 @@ class Conversation:
         if not (part := self._greeting_due(chat, now)):
             return
         text = replies.day_greeting(self.lang(chat, now), part)
-        row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": f"+{chat}",
+        row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": guardrails.address(chat),
                "offer_ids": [], "action": "greeting", "mode": "auto", "text": text, "status": "waiting", "detail": None,
                "created_at": now.isoformat(), "label_numbers": [], "reply_to": None}
         self.store.add_outgoing(row)

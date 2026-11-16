@@ -87,6 +87,12 @@ def chat_key(chat: str | None) -> str:
     return chat if chat.startswith(GROUP) else _digits(chat)
 
 
+def address(chat: str) -> str:
+    """Where a chat's messages go: a group as "group:<id>" (the channel writes to it as a group), a person as
+    "+<digits>". Never "+group:...", which would read as a number."""
+    return chat if chat.startswith(GROUP) else f"+{chat}"
+
+
 def _yes(value) -> bool:
     return str(value).strip().upper() in ("TRUE", "YES", "Y", "1")
 

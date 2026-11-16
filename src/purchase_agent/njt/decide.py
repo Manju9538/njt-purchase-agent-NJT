@@ -165,8 +165,9 @@ TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counte
 TRADER_DROPDOWNS = {"language": ["english", "hinglish"]}  # DEC-096: picked, not typed
 TRADER_GROUPS_TAB = "Trader Groups"  # DEC-125: one row per trader's group; made only with groups.enabled
 TRADER_GROUPS = ("group_name", "group_id", "trader", "trader_numbers", "invite_link", "members_joined", "njt_members", "opted_in",
-                 "pilot", "agent_enabled", "lot_seller", "auto_counter", "language", "paused_until", "notes")
-TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter")
+                 "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS, "language", "paused_until",
+                 "notes")  # ITEM_GROUPS: what the trader deals in, for requirement messages (DEC-096)
+TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
 

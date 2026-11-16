@@ -59,6 +59,9 @@ BRANDS = {"dell": "Dell", "hp": "HP", "lenovo": "Lenovo", "apple": "Apple", "asu
 LIST_MAX_CHARS = 3500  # a WhatsApp text holds 4096 characters
 
 
+FREE_TEXT = "plain text"  # DEC-125: a push to a group inside its window, as text, not a template
+
+
 def _one_line(text: str) -> str:
     """Single spaces, no line breaks or tabs: Meta rejects them in template variables."""
     return " ".join(str(text or "").split())
@@ -145,6 +148,30 @@ class Pushes:
         ticked = {g for g in ITEM_GROUPS if guardrails._yes(trader.get(g))}
         return ticked or (set(ITEM_GROUPS) if self.p.get("untagged_get_all", True) else set())
 
+    @staticmethod
+    def _chat(trader: dict) -> str:
+        """DEC-125: the chat a row's messages go to: a Trader Groups row's group, a Traders row's number."""
+        group = str(trader.get("group_id") or "").strip()
+        return f"{guardrails.GROUP}{group}" if group else guardrails._digits(trader.get("phone"))
+
+    @staticmethod
+    def _to(chat: str) -> str:
+        return guardrails.address(chat)
+
+    def _template(self, kind: str, chat: str) -> str:
+        """The template for a message kind; a group's from groups.templates when set there (DEC-125: the groups
+        number's own templates), else the same name."""
+        own = (self.s.groups or {}).get("templates") or {} if chat.startswith(guardrails.GROUP) else {}
+        return own.get(kind) or self.p["templates"][kind]
+
+    def _free_text(self, chat: str, now: datetime) -> bool:
+        """DEC-125: a group whose 24-hour window is open gets the message as plain text, with no template to pay for
+        (groups.push_free_form_in_window)."""
+        if not (chat.startswith(guardrails.GROUP) and (self.s.groups or {}).get("push_free_form_in_window", True)):
+            return False
+        last = self.store.last_inbound_at(chat)
+        return bool(last) and now - datetime.fromisoformat(last) < timedelta(hours=self.s.conversation["window_hours"])
+
     def _sent_today(self, phone: str, now: datetime) -> set[str]:
         """The requirement lines this trader got today (India time)."""
         start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -159,7 +186,7 @@ class Pushes:
         mine = [r for r in wanted if r.group in self.groups(trader)]
         mine.sort(key=lambda r: not r.priority)
         if kind == "new":
-            seen = self._sent_today(guardrails._digits(trader.get("phone")), now)
+            seen = self._sent_today(self._chat(trader), now)
             mine = [r for r in mine if requirement_line(r) not in seen]
             if self.p.get("new_only_priority"):
                 mine = [r for r in mine if r.priority]
@@ -187,7 +214,7 @@ class Pushes:
         """Traders who may get a template now; why the others can't is counted."""
         out = []
         for phone, trader in self.talk.traders.items():
-            problems = guardrails.recipient_problems(f"+{phone}", self.talk._context(phone, now))
+            problems = guardrails.recipient_problems(self._to(phone), self.talk._context(phone, now))
             if self._opted_out(phone, trader) or not guardrails._yes(trader.get("opted_in")):
                 problems.append("not opted in")
             if problems:
@@ -217,15 +244,14 @@ class Pushes:
         if not wanted:
             self._count("no open requirements")
             return []
-        template = self.p["templates"][kind]
         reached, made = self.reached(now), []
         room = max(0, self.p["daily_cap"] - len(reached))
         last = self.store.template_recipients_since()
         # when there is room, traders never reached come first, then the longest ago (DEC-101). With more traders
         # than the cap and messages every day, the same traders stay in the rolling 24 hours: the cap must be set
         # above the trader count (NJT's Meta tier), not used to share messages out
-        for trader in sorted(self.recipients(now), key=lambda t: last.get(guardrails._digits(t.get("phone")), "")):
-            phone = guardrails._digits(trader.get("phone"))
+        for trader in sorted(self.recipients(now), key=lambda t: last.get(self._chat(t), "")):
+            phone = self._chat(trader)
             if phone not in reached and room < 1:
                 self._count("left for later: daily cap")
                 continue
@@ -236,9 +262,10 @@ class Pushes:
             text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
             plain_lines = {r.req_id: requirement_line(r) for r in wanted}
             models = [r.model_text for r in wanted if r.req_id in ids]
-            use = template
+            use = FREE_TEXT if self._free_text(phone, now) else self._template(kind, phone)
             category = (self.p.get("categories") or {}).get(use)
-            row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone, "trader": _one_line(trader.get("name")),
+            row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone,
+                   "trader": _one_line(trader.get("name") or trader.get("trader") or trader.get("group_name")),
                    "req_ids": ids, "lines": [plain_lines[i] for i in ids], "summary": text, "more": more, "template": use,
                    "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category),
                    "kind": kind,
@@ -248,24 +275,27 @@ class Pushes:
                 self.store.add_push({**row, "status": "waiting"})
                 self._send(row, "status", ("waiting",), use, now)
                 row["status"] = self.store.pushes("push_id = ?", (row["push_id"],))[0]["status"]
-            if phone not in reached:
+            if phone not in reached and use != FREE_TEXT:  # plain text in the window isn't a template: no room used
                 room -= 1
                 reached.add(phone)
             made.append(row)
         return made
 
     def _send(self, row: dict, column: str, from_states: tuple, template: str, now: datetime) -> bool:
-        """A template through the guardrails, under its own id (the push id, "-f" for the follow-up)."""
+        """A template through the guardrails, under its own id (the push id, "-f" for the follow-up); to a group in its
+        window (template FREE_TEXT), the same words as plain text."""
         name = self.p.get("greet_as") or row["trader"] or "there"  # "Sir" for everyone: saved names carry notes
         follow = column != "status"
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
+        plain = template == FREE_TEXT
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))
         preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
             name=name, summary=row["summary"], greeting=hello)
         context = self.talk._context(row["chat_id"], now)
         context.label_numbers = set(row.get("label_numbers") or [])
         action = "requirement_follow_up" if follow else "requirement_push"
-        problems = guardrails.problems(guardrails.Outgoing(f"+{row['chat_id']}", preview, action, template=True), context)
+        problems = guardrails.problems(guardrails.Outgoing(self._to(row["chat_id"]), preview, action, template=not plain),
+                                       context)
         if problems:
             self.store.update_push(row["push_id"], **{column: "blocked", "detail": "; ".join(problems)[:500]})
             self._count(f"{action} blocked")
@@ -276,8 +306,10 @@ class Pushes:
             return False
         try:
             placeholders = [name, hello, row["summary"]] if new and not follow else [name, row["summary"]]
-            provider_id = self.ch.send_template(f"+{row['chat_id']}", template, self.p["language"], placeholders,
-                                                client_id=row["push_id"] + ("-f" if follow else ""))
+            client_id = row["push_id"] + ("-f" if follow else "")
+            provider_id = (self.ch.send_text(self._to(row["chat_id"]), preview, client_id=client_id) if plain else
+                           self.ch.send_template(self._to(row["chat_id"]), template, self.p["language"], placeholders,
+                                                 client_id=client_id))
         except Exception as e:
             unknown = not hasattr(e, "response")  # no answer: it may have gone; a delivery report may settle it
             self.store.update_push(row["push_id"], **{column: "unconfirmed" if unknown else "failed",
@@ -300,7 +332,7 @@ class Pushes:
         else:
             fields["provider_message_id"] = provider_id
         self.store.update_push(row["push_id"], **fields)
-        self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"], chat_name=f"+{row['chat_id']}",
+        self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"], chat_name=guardrails.address(row["chat_id"]),
                                        sender="NJT agent", sender_role="agent", direction="outbound", sent_at=now,
                                        text=preview, msg_type="text"))
         self._count(f"{'requirement_follow_up' if follow else 'requirement_push'} sent")
@@ -324,7 +356,7 @@ class Pushes:
             if row["chat_id"] not in self.reached(now) and self.room(now) < 1:
                 self._count("follow-ups left for later: daily cap")
                 return
-            self._send(row, "follow_up", (None,), self.p["templates"]["requirement_follow_up"], now)
+            self._send(row, "follow_up", (None,), self._template("requirement_follow_up", row["chat_id"]), now)
 
     def on_status(self, message_id: str, status: str, now: datetime) -> None:
         """A delivery report on a push or follow-up (by Infobip's id or our own client id)."""
