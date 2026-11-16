@@ -29,6 +29,8 @@ class Message(BaseModel):
     msg_type: MsgType
     attachment_kind: AttachmentKind | None = None
     media_ref: str | None = None
+    sender_id: str | None = None  # the provider's own id for the sender (Meta's business-scoped user id): in a group,
+    # the one id Meta always gives (DEC-125)
     file_name: str | None = None  # a document's own name as the sender's app gave it ("Lot 654.xlsx"), when known
     forwarded: bool | None = None  # True when an export shows "[Forwarded]"; None when it can't tell
     reply_to: str | None = None

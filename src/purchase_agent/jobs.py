@@ -41,7 +41,7 @@ from typing import Callable
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core import documents, media, telemetry
-from purchase_agent.core.channel.base import Channel, Skipped, Status, Unreadable
+from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.channel.infobip import Infobip
 from purchase_agent.core.channel.meta_cloud import MetaCloud
 from purchase_agent.core.google_files import DriveFolder
@@ -212,6 +212,9 @@ class Jobs:
                     self.talk.on_status(item.provider_message_id, item.status, item.error, now)
                     self.pushes.on_status(item.provider_message_id, item.status, now)
                     self.counts[f"status {item.status}"] += 1
+                elif isinstance(item, GroupEvent):  # DEC-125: kept for the group setup; not a message
+                    self.store.add_group_event(item.group_id, item.type, item.details, item.at)
+                    self.counts[f"group event {item.type}"] += 1
                 elif isinstance(item, Skipped):
                     self.counts[f"skipped: {item.reason}"] += 1
                 elif isinstance(item, Unreadable):

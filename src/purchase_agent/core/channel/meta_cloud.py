@@ -16,8 +16,19 @@ for testing. From Meta's developer documentation, checked 14 Nov 2026:
   quoting the trader's message: messages/contextual-replies); the answer's messages[0].id is the message's id. The
   examples use version v27.0 (messages/send-messages).
 
+Groups (DEC-125; groups/groups-messaging, groups/reference, groups/webhooks, checked 16 Nov 2026):
+- a group's message carries `group_id`; its sender is `from_user_id` (the BSUID, always there) and `from` (the
+  number, when Meta may share it). The chat is "group:<group id>".
+- sending to a group: recipient_type "group", `to` the group id; status reports come once per status.
+- group events, in `value.groups[]` of the fields group_lifecycle_update (group_create with its invite_link,
+  group_delete), group_participants_update (group_participants_add / _remove, group_join_request_created /
+  _revoked with join_request_id, wa_id, user_id), group_settings_update and group_status_update (group_suspend).
+- calls: POST /{phone-number-id}/groups {subject (128), description, join_approval_mode}; GET and POST
+  /{group}/invite_link; GET, POST (approve) and DELETE (reject) /{group}/join_requests {join_requests: [ids]};
+  GET /{group}?fields=...; GET /{phone-number-id}/groups. A group is invite-only: people join by its link.
+
 Meta takes no message id of ours, so a send whose answer never came stays "unconfirmed" for a person, as with any
-provider (njt/conversation.py never resends one blindly). Group messages and group events come in phase 2.
+provider (njt/conversation.py never resends one blindly).
 """
 
 from __future__ import annotations
@@ -28,7 +39,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from purchase_agent.core.channel.base import Skipped, Status, Unreadable
+from purchase_agent.core.channel.base import GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.message import Message
 
 # Meta message type → (msg_type, attachment_kind)
@@ -41,6 +52,8 @@ MEDIA = ("image", "document", "audio", "video", "sticker")
 DOCUMENT_KINDS = {".pdf": "pdf", ".xlsx": "spreadsheet", ".xls": "spreadsheet", ".csv": "spreadsheet"}
 STATUSES = {"sent": "pending", "delivered": "delivered", "read": "seen", "failed": "undeliverable"}  # Infobip's words
 BSUID = re.compile(r"^[A-Z]{2}\.[A-Za-z0-9]{1,128}$")  # a business-scoped user id: country code, a period, the id
+GROUP_FIELDS = {"group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update"}
+GROUP = "group:"  # a group's chat id: GROUP + Meta's group id
 MEDIA_HOSTS = ("fbsbx.com", "facebook.com", "whatsapp.net")  # where Meta's media URLs point; the token goes nowhere else
 
 
@@ -90,7 +103,19 @@ class MetaCloud:
         for entry in payload["entry"]:
             for change in (entry or {}).get("changes") or []:
                 field, value = change.get("field"), change.get("value") or {}
-                if field != "messages":  # group events (phase 2), account updates, template statuses
+                if field in GROUP_FIELDS:  # DEC-125: something that happened to a group
+                    for g in value.get("groups") or []:
+                        try:
+                            if not (isinstance(g, dict) and g.get("group_id") and g.get("type")):
+                                raise ValueError("group event without a group id or type")
+                            stamp = g.get("timestamp")
+                            at = datetime.fromtimestamp(int(stamp), tz=timezone.utc).isoformat() if stamp else None
+                            items.append(GroupEvent(str(g["group_id"]), g["type"], g, at))
+                        except Exception as e:
+                            items.append(Unreadable(n, f"{type(e).__name__}: {e}"[:300]))
+                        n += 1
+                    continue
+                if field != "messages":  # account updates, template statuses
                     items.append(Skipped(f"webhook field {field!r} isn't read"))
                     continue
                 for read, rows in ((self._message, value.get("messages") or []), (self._status, value.get("statuses") or [])):
@@ -142,10 +167,13 @@ class MetaCloud:
         elif kind == "reaction":
             text = body.get("emoji") or ""
         context = m.get("context") or {}
-        chat = phone or bsuid
+        group = m.get("group_id")  # DEC-125: a message in a group: the group is the chat
+        chat = f"{GROUP}{group}" if group else phone or bsuid
+        who = name or (f"+{phone}" if phone else bsuid)
         return Message(
-            message_id=m["id"], source="live", chat_id=chat, chat_name=name or (f"+{phone}" if phone else bsuid),
-            sender=name, sender_phone=f"+{phone}" if phone else None, sender_role="trader", direction="inbound",
+            message_id=m["id"], source="live", chat_id=chat, chat_name=f"group {str(group)[-6:]}" if group else who,
+            sender=name, sender_phone=f"+{phone}" if phone else None, sender_id=bsuid or None, sender_role="trader",
+            direction="inbound",
             sent_at=self._time(m), text=text, msg_type=msg_type, attachment_kind=attachment, media_ref=media_ref,
             file_name=file_name, reply_to=context.get("id") or (body.get("message_id") if kind == "reaction" else None),
             forwarded=True if context.get("forwarded") or context.get("frequently_forwarded") else None,
@@ -165,9 +193,12 @@ class MetaCloud:
 
     @staticmethod
     def _to(to: str) -> dict:
-        """A number goes in `to`; Meta's business-scoped user id, when that is all Meta gave, in `recipient`."""
+        """A group by its id (recipient_type group); a person by number in `to`, or by Meta's business-scoped user id,
+        when that is all Meta gave, in `recipient`."""
         to = (to or "").strip()
-        return {"recipient": to} if BSUID.match(to) else {"to": _digits(to)}
+        if to.startswith(GROUP):
+            return {"recipient_type": "group", "to": to[len(GROUP):]}
+        return {"recipient_type": "individual", **({"recipient": to} if BSUID.match(to) else {"to": _digits(to)})}
 
     def _post(self, body: dict) -> str:
         response = self.http.post(f"{self.base}/{self.phone_number_id}/messages", json=body)
@@ -175,7 +206,7 @@ class MetaCloud:
         return response.json()["messages"][0]["id"]
 
     def send_text(self, to: str, text: str, client_id: str | None = None, reply_to: str | None = None) -> str:
-        return self._post({"messaging_product": "whatsapp", "recipient_type": "individual", **self._to(to),
+        return self._post({"messaging_product": "whatsapp", **self._to(to),
                            "type": "text", "text": {"body": text, "preview_url": False},
                            **({"context": {"message_id": reply_to}} if reply_to else {})})  # shown quoting their message
 
@@ -186,8 +217,43 @@ class MetaCloud:
         template: dict = {"name": name, "language": {"code": language}}
         if placeholders:
             template["components"] = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in placeholders]}]
-        return self._post({"messaging_product": "whatsapp", "recipient_type": "individual", **self._to(to),
-                           "type": "template", "template": template})
+        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template})
+
+    # --- groups (DEC-125): only njt/groups.py calls these ------------------------------------------
+
+    def _call(self, method: str, path: str, **kwargs) -> dict:
+        response = self.http.request(method, f"{self.base}/{path}", **kwargs)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+
+    def create_group(self, subject: str, description: str | None = None, approval: bool = True) -> dict:
+        """A new group; its id and invite link come in a group_create event. approval: each join request waits for
+        us, so only the people a group is meant for get in."""
+        body = {"messaging_product": "whatsapp", "subject": subject[:128],
+                "join_approval_mode": "approval_required" if approval else "auto_approve",
+                **({"description": description[:2048]} if description else {})}
+        return self._call("POST", f"{self.phone_number_id}/groups", json=body)
+
+    def invite_link(self, group_id: str, reset: bool = False) -> str:
+        """The group's invite link; reset makes a new one, and every earlier link stops working."""
+        answer = (self._call("POST", f"{group_id}/invite_link", json={"messaging_product": "whatsapp"}) if reset
+                  else self._call("GET", f"{group_id}/invite_link"))
+        return answer["invite_link"]
+
+    def join_requests(self, group_id: str) -> list[dict]:
+        """Open join requests: join_request_id, wa_id (when Meta may share it), user_id."""
+        return self._call("GET", f"{group_id}/join_requests").get("data") or []
+
+    def answer_join_requests(self, group_id: str, ids: list[str], approve: bool) -> dict:
+        return self._call("POST" if approve else "DELETE", f"{group_id}/join_requests",
+                          json={"messaging_product": "whatsapp", "join_requests": list(ids)})
+
+    def group_info(self, group_id: str, fields: str = "subject,description,participants,join_approval_mode") -> dict:
+        return self._call("GET", group_id, params={"fields": fields})
+
+    def groups(self, limit: int = 1024) -> list[dict]:
+        """The number's active groups: id, subject, created_at."""
+        return (self._call("GET", f"{self.phone_number_id}/groups", params={"limit": limit}).get("data") or {}).get("groups") or []
 
     # --- media ---------------------------------------------------------------------------------------
 

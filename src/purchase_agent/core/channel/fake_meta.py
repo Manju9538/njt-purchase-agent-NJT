@@ -31,6 +31,8 @@ PHONE_NUMBER_ID = "100000000000001"  # an invented business phone number id
 DISPLAY_NUMBER = "15550000001"
 TRADER = "919811111111"  # an invented trader number
 TRADER_BSUID = "IN.10000000000000000001"  # an invented business-scoped user id
+GROUP_ID = "Y2FwaV9ncm91cDpJTlZFTlRFRDox"  # an invented group id, in the shape of Meta's examples
+INVITE = "https://chat.whatsapp.com/InventedInviteLink"
 
 app = FastAPI(title="fake Meta", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -61,6 +63,26 @@ def _content(media_id: str) -> tuple[bytes, str]:
     if media_id.startswith("pdf-"):
         return PDF, "application/pdf"
     return PNG, "image/png"
+
+
+@app.post("/{version}/{phone_number_id}/groups")
+async def create_group(version: str, phone_number_id: str, request: Request) -> dict:
+    """Meta answers the call and sends the group's id and invite link in a group_create event (see group_created)."""
+    _auth(request)
+    body = await request.json()
+    return {"messaging_product": "whatsapp", "request_id": f"fake-{uuid.uuid4().hex[:8]}", "subject": body.get("subject")}
+
+
+@app.get("/{version}/{group_id}/invite_link")
+def invite_link(version: str, group_id: str, request: Request) -> dict:
+    _auth(request)
+    return {"messaging_product": "whatsapp", "invite_link": INVITE}
+
+
+@app.post("/{version}/{group_id}/join_requests")
+async def approve(version: str, group_id: str, request: Request) -> dict:
+    _auth(request)
+    return {"messaging_product": "whatsapp", "approved_join_requests": (await request.json()).get("join_requests", [])}
 
 
 @app.get("/download/{media_id}")
@@ -108,6 +130,41 @@ def inbound_body(text: str, frm: str = TRADER, kind: str = "text", name: str = "
         message[kind] = media
     contact = {"profile": {"name": name}, "user_id": TRADER_BSUID, **({"wa_id": frm} if phone else {})}
     return _envelope({"contacts": [contact], "messages": [message]})
+
+
+def group_message_body(text: str, group_id: str = GROUP_ID, frm: str = TRADER, name: str = "Invented Trader",
+                       phone: bool = True, user_id: str = TRADER_BSUID) -> dict:
+    """A member's text in a group: Meta adds group_id; the sender is from_user_id, and from when it may share it."""
+    body = inbound_body(text, frm, name=name, phone=phone)
+    value = body["entry"][0]["changes"][0]["value"]
+    value["messages"][0].update(group_id=group_id, from_user_id=user_id)
+    value["contacts"][0]["user_id"] = user_id
+    return body
+
+
+def group_event_body(field: str, *groups: dict) -> dict:
+    """A group webhook: field group_lifecycle_update, group_participants_update, ...; the events in value.groups."""
+    body = _envelope({"groups": list(groups)})
+    body["entry"][0]["changes"][0]["field"] = field
+    return body
+
+
+def group_created(group_id: str = GROUP_ID, subject: str = "Invented Traders") -> dict:
+    return {"timestamp": str(int(datetime.now(timezone.utc).timestamp())), "group_id": group_id, "type": "group_create",
+            "request_id": f"fake-{uuid.uuid4().hex[:8]}", "subject": subject, "invite_link": INVITE,
+            "join_approval_mode": "approval_required"}
+
+
+def join_request(group_id: str = GROUP_ID, wa_id: str | None = TRADER, user_id: str = TRADER_BSUID) -> dict:
+    return {"timestamp": str(int(datetime.now(timezone.utc).timestamp())), "group_id": group_id,
+            "type": "group_join_request_created", "reason": "invite_link", "join_request_id": f"jr-{uuid.uuid4().hex[:8]}",
+            **({"wa_id": wa_id} if wa_id else {}), "user_id": user_id}
+
+
+def participant_added(group_id: str = GROUP_ID, wa_id: str | None = TRADER, user_id: str = TRADER_BSUID) -> dict:
+    return {"timestamp": str(int(datetime.now(timezone.utc).timestamp())), "group_id": group_id,
+            "type": "group_participants_add", "reason": "invite_link",
+            "added_participants": [{**({"wa_id": wa_id} if wa_id else {}), "user_id": user_id}]}
 
 
 def status_body(message_id: str, status: str = "delivered", to: str = TRADER) -> dict:

@@ -1830,3 +1830,7 @@ def test_only_meta_signed_webhooks_are_kept_and_replies_reach_the_right_person(m
     assert bsuid["recipient"] == "IN.13491208655302741918" and "to" not in bsuid
     assert template["template"]["name"] == "njt_daily_requirements" and [p["text"] for p in
            template["template"]["components"][0]["parameters"]] == ["Sir", "Dell i5 8th 50"]
+    # DEC-125: a group is written to as a group, never as a person; Meta's group calls as documented
+    meta.send_text(f"group:{fake_meta.GROUP_ID}", "Noted sir", reply_to="wamid.in-2")
+    assert sent_bodies[-1]["recipient_type"] == "group" and sent_bodies[-1]["to"] == fake_meta.GROUP_ID
+    assert "recipient" not in sent_bodies[-1] and sent_bodies[-1]["context"] == {"message_id": "wamid.in-2"}

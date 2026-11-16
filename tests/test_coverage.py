@@ -191,6 +191,47 @@ def test_meta_webhooks_get_records(monkeypatch, tmp_path):
     store.close()
 
 
+def test_meta_group_messages_get_records(monkeypatch, tmp_path):
+    """DEC-125 (groups, phase 2a): every message in a trader's group gets a record, in a chat of its own (the group),
+    with who wrote it: a member Meta gives a number for, and one it knows only by the business-scoped user id. The
+    group's events (created with its invite link, a join request, a member added) are kept for the group setup and
+    get no record. Invented ids only."""
+    from purchase_agent.core.channel import fake_meta
+    from purchase_agent.core.channel.meta_cloud import MetaCloud
+
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    settings = get_settings()
+    channel = MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.PHONE_NUMBER_ID, "token")
+    store = Store(tmp_path / "live.db")
+    group = fake_meta.GROUP_ID
+    with_phone = fake_meta.group_message_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash", group)
+    bsuid_only = fake_meta.group_message_body("HP 840 G5 i5 8th 8/256 16.8k", group, phone=False)
+    events = [fake_meta.group_event_body("group_lifecycle_update", fake_meta.group_created(group, "Invented Traders")),
+              fake_meta.group_event_body("group_participants_update", fake_meta.join_request(group)),
+              fake_meta.group_event_body("group_participants_update", fake_meta.participant_added(group))]
+    for body in (with_phone, bsuid_only):
+        store.add_event("meta", "inbound", json.dumps(body))
+    for body in events:
+        store.add_event("meta", "delivery", json.dumps(body))
+    records = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+
+    first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
+    assert {r.message_id for r in records} == {first(with_phone)["id"], first(bsuid_only)["id"]}, records
+    assert all(r.outcome and r.tab for r in records)
+    a, b = store.get_message(first(with_phone)["id"]), store.get_message(first(bsuid_only)["id"])
+    assert a.chat_id == b.chat_id == f"group:{group}"
+    assert (a.sender_phone, a.sender_id) == (f"+{fake_meta.TRADER}", fake_meta.TRADER_BSUID)
+    assert (b.sender_phone, b.sender_id) == (None, fake_meta.TRADER_BSUID)
+    kept = store.group_events()
+    assert [e["type"] for e in kept] == ["group_create", "group_join_request_created", "group_participants_add"]
+    assert kept[0]["group_id"] == group and kept[0]["details"]["invite_link"].startswith("https://chat.whatsapp.com/")
+    assert not store.uncovered_inbound()
+    store.close()
+
+
 def test_parallel_reading_keeps_each_chat_apart(monkeypatch, tmp_path):
     """DEC-059: three traders' messages in one pass are read at once, each read seeing only its own chat's earlier
     messages; every message still gets its records, each carrying its own message's item, never another's."""

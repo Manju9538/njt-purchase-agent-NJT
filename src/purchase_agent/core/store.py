@@ -175,6 +175,14 @@ CREATE TABLE IF NOT EXISTS uploads (
     link TEXT NOT NULL,                -- the copy's link: what the sheet shows (S9)
     uploaded_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS group_events (
+    id INTEGER PRIMARY KEY,
+    group_id TEXT NOT NULL,            -- DEC-125: Meta's group id
+    type TEXT NOT NULL,                -- group_create, group_join_request_created, group_participants_add...
+    at TEXT,
+    details TEXT NOT NULL,             -- the event as Meta sent it (JSON)
+    handled_at TEXT                    -- set once the group setup has acted on it
+);
 """
 
 
@@ -397,6 +405,19 @@ class Store:
         return row["link"] if row else None
 
     # --- statuses and records ------------------------------------------------------------------------
+
+    def add_group_event(self, group_id: str, type_: str, details: dict, at: str | None = None) -> None:
+        """DEC-125: something that happened to a group, kept for the group setup."""
+        self.db.execute("INSERT INTO group_events (group_id, type, at, details) VALUES (?, ?, ?, ?)",
+                        (group_id, type_, at or _now(), json.dumps(details)))
+
+    def group_events(self, unhandled: bool = False) -> list[dict]:
+        sql = "SELECT id, group_id, type, at, details, handled_at FROM group_events"
+        rows = self.db.execute(sql + (" WHERE handled_at IS NULL" if unhandled else "") + " ORDER BY id")
+        return [{**dict(r), "details": json.loads(r["details"])} for r in rows]
+
+    def group_event_done(self, event_id: int) -> None:
+        self.db.execute("UPDATE group_events SET handled_at = ? WHERE id = ?", (_now(), event_id))
 
     def add_status(self, provider_message_id: str, status: str, at: str | None, error: str | None) -> None:
         self.db.execute("INSERT OR REPLACE INTO statuses VALUES (?, ?, ?, ?)", (provider_message_id, status, at, error))

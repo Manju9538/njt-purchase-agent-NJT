@@ -34,6 +34,17 @@ class Skipped:
 
 
 @dataclass
+class GroupEvent:
+    """Something that happened to a group (Meta's Groups API): created with its invite link, a join request, a
+    member added or removed, settings changed, suspended. Not a message: kept for the group setup, no record."""
+
+    group_id: str
+    type: str
+    details: dict
+    at: str | None = None
+
+
+@dataclass
 class Unreadable:
     """An item of a webhook body that couldn't be read; the others in the body are still used."""
 
