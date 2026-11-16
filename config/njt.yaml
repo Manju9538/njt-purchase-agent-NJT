@@ -377,6 +377,7 @@ telemetry:                            # DEC-100: the developers' own log of what
 groups:                               # DEC-125: the agent in traders' WhatsApp groups, on Meta's Cloud API (the groups number)
   enabled: false                      # on only where the groups number runs; the Trader Groups tab is made and read only then
   buyer_quiet_minutes: 10             # after an NJT member writes in a group, the agent holds its messages there this long
+  approve_listed_joins: true          # a join request from a number on the group's row is approved; false: every one to a person
 
 versions:
-  pipeline_version: "0.72.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.73.0"               # on every record, with the model, prompt version and config hash

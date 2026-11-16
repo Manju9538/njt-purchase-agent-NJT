@@ -416,6 +416,9 @@ class Store:
         rows = self.db.execute(sql + (" WHERE handled_at IS NULL" if unhandled else "") + " ORDER BY id")
         return [{**dict(r), "details": json.loads(r["details"])} for r in rows]
 
+    def update_group_event(self, event_id: int, details: dict) -> None:
+        self.db.execute("UPDATE group_events SET details = ? WHERE id = ?", (json.dumps(details), event_id))
+
     def group_event_done(self, event_id: int) -> None:
         self.db.execute("UPDATE group_events SET handled_at = ? WHERE id = ?", (_now(), event_id))
 

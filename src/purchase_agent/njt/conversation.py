@@ -291,6 +291,7 @@ class Conversation:
         self.s, self.store, self.ch = s, store, channel
         self.traders: dict[str, dict] = {}  # the Traders tab by phone digits (the job sets it each run)
         self.group_members: dict[str, set[str]] = {}  # DEC-125: a group's NJT members (numbers' digits, Meta ids)
+        self.group_rows: list[dict] = []  # DEC-125: the Trader Groups tab as this pass read it
         self.lot_offers: dict[str, str] = {}  # the Lots tab's our_offer by lot id, as buyers wrote it (DEC-116; the job sets it)
         self.sending_enabled = False  # the Control tab's sending_enabled; False without a sheet (fail safe)
         self.sheet_read = False  # the job read the Control and Traders tabs this run

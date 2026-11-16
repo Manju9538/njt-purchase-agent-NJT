@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 import time
 from collections import Counter
@@ -53,6 +52,7 @@ from purchase_agent.core.store import Event, Store
 from purchase_agent.njt import plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
+from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, LOTS, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
                                        TRADER_DROPDOWNS, TRADER_GROUP_TICKS, TRADER_GROUPS, TRADER_GROUPS_TAB,
@@ -662,19 +662,13 @@ def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS])  # one read (Sheets' quota)
 
 
-def _member(entry: str) -> str:
-    """A group member as written on the Trader Groups tab: Meta's business-scoped id as it is, a number by its digits."""
-    entry = entry.strip()
-    return entry if re.fullmatch(r"[A-Z]{2}\.[A-Za-z0-9]+", entry) else _digits(entry)
-
-
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
-    groups = [r for r in tabs.get(TRADER_GROUPS_TAB) or [] if str(r.get("group_id") or "").strip()]  # DEC-125
+    talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
+    groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
     talk.traders.update({f"{GROUP}{str(r['group_id']).strip()}": r for r in groups})
-    talk.group_members = {f"{GROUP}{str(r['group_id']).strip()}": {m for m in map(_member, str(r.get('njt_members') or '').split(',')) if m}
-                          for r in groups}
+    talk.group_members = {f"{GROUP}{str(r['group_id']).strip()}": trader_groups.members(r, "njt_members") for r in groups}
     talk.lot_offers = {r["lot_id"]: str(r["our_offer"]) for r in tabs.get(LOTS) or []  # DEC-116
                        if r.get("lot_id") and str(r.get("our_offer") or "").strip()}
     control, approvals = tabs[CONTROL.name], tabs[PENDING_REPLIES.name]
@@ -948,6 +942,13 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     took.pop("_run")
     took.update(jobs.took)  # loading NJT's files, reading, replies
     summary = f"run: {dict(jobs.counts)}; records: {len(records)} {dict(Counter(r.outcome for r in records))}"
+    if sheet and _groups_on() and jobs.talk.sheet_read and hasattr(jobs.ch, "answer_join_requests"):
+        try:  # DEC-125: new groups' links, join requests (Meta waits for an answer), members joining
+            if done := trader_groups.apply_events(sheet, jobs.ch, store, datetime.now(timezone.utc), jobs.talk.group_rows,
+                                                  s.groups.get("approve_listed_joins", True)):
+                print(f"groups: {dict(done)}")
+        except Exception as e:  # the events stay: the next pass tries again
+            print(f"groups: couldn't act on the group events ({_why(e)}); the next run tries again")
     if sheet:
         try:
             sync_sheet(s, store, sheet, warning)

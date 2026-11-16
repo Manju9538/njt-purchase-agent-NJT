@@ -1898,3 +1898,64 @@ def test_in_a_group_a_buyer_takes_over_only_the_offer_they_touch(tmp_path):
     assert status("840 G5") == HUMAN  # the offer named
     c.talk.traders = {group: {**ENABLED, "paused_until": "2099-01-01"}}
     assert c.talk._context(group, c.start).takeover_until.year == 2099  # the whole group, from its row
+
+
+def test_only_the_people_listed_get_into_a_traders_group(tmp_path):
+    """DEC-125: a trader's group is made for its row (join approval on); Meta's group_create event puts its id and
+    invite link on the row. A join request from a number on the row (the trader's, or NJT's people) is approved;
+    anyone else's goes to Escalations once and waits, never let in by the agent, until a person adds their number to
+    the row. A member joining is counted. A row already asked for isn't made twice. Invented names, numbers, ids."""
+    from purchase_agent.core.channel import fake_meta
+    from purchase_agent.core.store import Store
+    from purchase_agent.njt import groups
+
+    class Sheet:
+        def __init__(self, rows):
+            self.tabs, self.upserts = {groups.TRADER_GROUPS_TAB: rows, "Escalations": []}, 0
+
+        def rows(self, tab):
+            return [dict(r) for r in self.tabs.get(tab, [])]
+
+        def set_where(self, tab, column, match, values):
+            hit = [r for r in self.tabs[tab] if match(r.get(column, ""))]
+            for r in hit:
+                r.update({k: v(r.get(k, "")) if callable(v) else v for k, v in values.items()})
+            return len(hit)
+
+        def upsert(self, tab, rows, columns, buyer_columns=()):
+            self.upserts += 1
+            kept = {r["offer_id"]: r for r in [*self.tabs[tab], *rows]}
+            self.tabs[tab] = list(kept.values())
+
+    class Channel:
+        def __init__(self):
+            self.made, self.answered = [], []
+
+        def create_group(self, subject, description=None, approval=True):
+            self.made.append((subject, approval))
+            return {"request_id": "fake-1"}
+
+        def answer_join_requests(self, group_id, ids, approve):
+            self.answered.append((group_id, list(ids), approve))
+
+    sheet = Sheet([{"group_name": "Invented Traders", "group_id": "", "trader": "Invented Trader",
+                    "trader_numbers": "+91 98111 11111", "njt_members": "+91 98000 00001", "notes": ""}])
+    channel, store = Channel(), Store(tmp_path / "groups.db")
+    groups.create_missing(sheet, channel, NOW)
+    groups.create_missing(sheet, channel, NOW)  # asked for already: not made twice
+    assert channel.made == [("Invented Traders", True)]
+    gid = fake_meta.GROUP_ID
+    for event in (fake_meta.group_created(gid, "Invented Traders"), fake_meta.join_request(gid, "919811111111"),
+                  fake_meta.join_request(gid, "919899999999", "IN.10000000000000000077"), fake_meta.participant_added(gid)):
+        store.add_group_event(gid, event["type"], event)
+    groups.apply_events(sheet, channel, store, NOW)
+    row = sheet.rows(groups.TRADER_GROUPS_TAB)[0]
+    assert (row["group_id"], row["invite_link"]) == (gid, fake_meta.INVITE) and str(row["members_joined"]) == "1"
+    assert [(a[0], len(a[1]), a[2]) for a in channel.answered] == [(gid, 1, True)]  # the trader only
+    [escalation] = sheet.tabs["Escalations"]  # the stranger: for a person
+    assert "919899999999" in escalation["summary"] and escalation["trader"] == "Invented Trader"
+    groups.apply_events(sheet, channel, store, NOW)  # still waiting: not escalated again, not let in
+    assert sheet.upserts == 1 and len(channel.answered) == 1 and len(store.group_events(unhandled=True)) == 1
+    sheet.tabs[groups.TRADER_GROUPS_TAB][0]["njt_members"] += ", +91 98999 99999"  # a person lists them
+    groups.apply_events(sheet, channel, store, NOW)
+    assert [a[2] for a in channel.answered] == [True, True] and not store.group_events(unhandled=True)

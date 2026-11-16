@@ -142,6 +142,26 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "chromebook": "Tick if they deal in Chromebooks: Chromebook requirements go to them.",
         "aio": "Tick if they deal in all-in-ones: all-in-one requirements go to them.",
     },
+    "Trader Groups": {
+        "group_name": "The group's name on WhatsApp. Fill it in for a new group; the group setup makes the group.",
+        "group_id": "WhatsApp's id for the group. The agent fills it in when the group is made. Don't edit.",
+        "trader": "The trader the group is for: their offers in the group are this trader's.",
+        "trader_numbers": "The trader's side: their numbers, with the country code, separated by commas. Only numbers "
+                          "here or in njt_members are let into the group.",
+        "invite_link": "The group's invite link, filled in by the agent. Share it from your phone with the people listed.",
+        "members_joined": "How many people have joined, counted by the agent.",
+        "njt_members": "NJT's people in the group: their numbers, with the country code, separated by commas. What they "
+                       "write is a buyer's, never the trader's.",
+        "opted_in": "Tick when the trader has agreed to get NJT's requirement messages in this group.",
+        "pilot": "Tick to let the agent reply in this group during the pilot.",
+        "agent_enabled": "Tick to let the agent talk in this group. Untick to handle the group yourselves.",
+        "lot_seller": "Tick if the trader mostly sells lots: every counter in the group waits for a buyer's approval.",
+        "auto_counter": "Tick to let the agent's counters in this group go without your approval, when the offer is "
+                        "otherwise safe.",
+        "language": "English or Hinglish for the agent's messages here. Blank: the agent follows the trader's language.",
+        "paused_until": "A date (or date and time): no agent message in the group before then. Blank: not paused.",
+        "notes": "Your notes, and dated notes the agent adds (the group asked for, made, deleted).",
+    },
     "Pushes": {
         "push_id": _ROW_KEY,
         "date": "When the requirement message went.",
