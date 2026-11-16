@@ -161,9 +161,13 @@ def refresh(s: Settings, force: bool = False, retry: bool = False) -> list[str]:
         except Exception as e:  # network, permissions, quota: never stop a run over it
             notes += _warn(state, name, [f"{name}: couldn't check ({type(e).__name__}: {str(e)[:150]}); the last good "
                                          f"version stays"], True)
-    template, master = pricing_paths(s)  # whatever is in use, so every version records carry is traceable
-    _history(state, "pricing", sheet_hash(template, master), [template, master])
-    if (demand := demand_path(s)).exists():
+    # whatever this check leaves in use (the state in hand, not yet saved), so every version records carry is
+    # traceable; a fresh install has no files until a check has fetched them
+    template = _in_use(state, "template") or ROOT / s.pricing.template_path
+    master = _in_use(state, "master") or ROOT / s.pricing.master_path
+    if template.exists() and master.exists():
+        _history(state, "pricing", sheet_hash(template, master), [template, master])
+    if (demand := _in_use(state, "to_purchase") or ROOT / s.demand["to_purchase_path"]).exists():
         _history(state, "demand", hashlib.sha256(demand.read_bytes()).hexdigest()[:12], [demand])
     state["checked_at"] = _now()
     try:
