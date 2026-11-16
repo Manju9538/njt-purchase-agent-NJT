@@ -1,6 +1,6 @@
 # WhatsApp message templates (reworked to NJT's review, 7 Nov)
 
-Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number in NJT's Infobip account and approved by Meta.
+Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number's WhatsApp account in NJT's Meta business and approved by Meta. All six below were submitted on 16 Nov 2026, as written here, and are in Meta's review (status in WhatsApp Manager).
 
 Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 14:00 and 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
 
@@ -10,6 +10,7 @@ Notes for submission:
 - **Variables:** never at the very start or end of the text, never two side by side, and far fewer than the fixed words (Meta's rules as providers describe them). Each value stays on one line: no line breaks, no long runs of spaces.
 - Meta asks for sample values when you submit, so examples are given below. They are invented.
 - No em dashes, no emojis, no prices.
+- Meta refuses a body that ends with a variable (a full stop after it doesn't help), and one with too few words for its variables (16 Nov: both alert texts below were reworded for this).
 
 ---
 
@@ -98,7 +99,7 @@ Hinglish, when the trader writes Hinglish: "Theek hai, ab requirement messages n
 Sent at most every 30 minutes, only when something new needs a person. Counts and the sheet's link only: never a price, a trader's name or a message. Expected category: utility.
 
 Body:
-> NJT purchase agent: {{1}} need you. Open the sheet: {{2}}
+> NJT purchase agent: {{1}} need you. Open the sheet {{2}} to see them.
 
 | Variable | Meaning | Sample |
 |---|---|---|
@@ -110,7 +111,7 @@ Body:
 Once a day at 09:00, for the day before; none after a day with nothing in it.
 
 Body:
-> NJT purchase agent, {{1}}: {{2}}. Sheet: {{3}}
+> Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.
 
 | Variable | Meaning | Sample |
 |---|---|---|
