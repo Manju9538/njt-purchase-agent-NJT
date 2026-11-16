@@ -144,6 +144,10 @@ NOTES = {
     "Traders": "NJT's traders. The agent messages only traders ticked opted_in, pilot and agent_enabled. auto_counter: "
                "counters may go without approval; lot_seller: every counter waits for approval; language: english or "
                "hinglish (blank follows the trader).",
+    "Trader Groups": "One row per trader's WhatsApp group (DEC-125). The agent writes in a group only when its row is "
+                     "ticked agent_enabled and pilot; njt_members: NJT people in the group, numbers separated by "
+                     "commas: their messages are a buyer's, never the trader's. paused_until: no agent message in "
+                     "the group before then.",
     "Pushes": "Requirement messages sent to traders, the one follow-up, and their delivery and replies. Read only.",
     "Autonomy": "How much the agent handled on its own versus work for a person, today and over 7 days (aim: 80/20). "
                 "Read only.",
@@ -158,6 +162,10 @@ TRADERS = ("name", "phone", "opted_in", "opted_in_at", "pilot", "agent_enabled",
 ITEM_GROUPS = ("laptop", "desktop", "mac", "chromebook", "aio")  # DEC-096: what a trader deals in, for requirement messages
 TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
 TRADER_DROPDOWNS = {"language": ["english", "hinglish"]}  # DEC-096: picked, not typed
+TRADER_GROUPS_TAB = "Trader Groups"  # DEC-125: one row per trader's group; made only with groups.enabled
+TRADER_GROUPS = ("group_name", "group_id", "trader", "invite_link", "members_joined", "njt_members", "opted_in",
+                 "pilot", "agent_enabled", "lot_seller", "auto_counter", "language", "paused_until", "notes")
+TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter")
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
 

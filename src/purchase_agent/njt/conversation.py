@@ -290,6 +290,7 @@ class Conversation:
     def __init__(self, s: Settings, store: Store, channel: Channel) -> None:
         self.s, self.store, self.ch = s, store, channel
         self.traders: dict[str, dict] = {}  # the Traders tab by phone digits (the job sets it each run)
+        self.group_members: dict[str, set[str]] = {}  # DEC-125: a group's NJT members (numbers' digits, Meta ids)
         self.lot_offers: dict[str, str] = {}  # the Lots tab's our_offer by lot id, as buyers wrote it (DEC-116; the job sets it)
         self.sending_enabled = False  # the Control tab's sending_enabled; False without a sheet (fail safe)
         self.sheet_read = False  # the job read the Control and Traders tabs this run
@@ -364,8 +365,8 @@ class Conversation:
         last, until = self.store.last_inbound_at(chat), self.store.takeover_until(chat)
         return guardrails.Context(
             now=now, kill_env=get_secrets().agent_sending_enabled, kill_sheet=self.sending_enabled,
-            live_sending=bool(c["live_sending"]), allowed={guardrails._digits(n) for n in c.get("allowed_test_recipients") or []},
-            staff={guardrails._digits(n) for n in c.get("njt_staff_numbers") or []}, trader=self.traders.get(chat),
+            live_sending=bool(c["live_sending"]), allowed={guardrails.chat_key(n) for n in c.get("allowed_test_recipients") or []},
+            staff={guardrails.chat_key(n) for n in c.get("njt_staff_numbers") or []}, trader=self.traders.get(chat),
             pilot_only=bool(c.get("pilot_traders_only")), takeover_until=datetime.fromisoformat(until) if until else None,
             last_inbound_at=datetime.fromisoformat(last) if last else None, window_hours=self.s.conversation["window_hours"],
             confirmation=g["subject_to_confirmation_text"], banned=g["banned_phrases"],

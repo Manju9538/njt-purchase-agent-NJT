@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -43,7 +44,7 @@ from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core import documents, media, telemetry
 from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.channel.infobip import Infobip
-from purchase_agent.core.channel.meta_cloud import MetaCloud
+from purchase_agent.core.channel.meta_cloud import GROUP, MetaCloud
 from purchase_agent.core.google_files import DriveFolder
 from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
@@ -54,7 +55,8 @@ from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, LOTS, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
-                                       TRADER_DROPDOWNS, TRADER_TICKS, TRADERS, route)
+                                       TRADER_DROPDOWNS, TRADER_GROUP_TICKS, TRADER_GROUPS, TRADER_GROUPS_TAB,
+                                       TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply, interpret, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -636,16 +638,33 @@ def read_sheet(sheet: GoogleSheet, talk: Conversation) -> list[dict]:
     return apply_sheet(fetch_sheet(sheet), talk)
 
 
+def _groups_on() -> bool:
+    return bool((getattr(get_settings(), "groups", None) or {}).get("enabled"))
+
+
 def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     """The tabs a pass needs from the buyers. Nothing else is touched, so run_once reads them while the messages
-    are read (DEC-070)."""
+    are read (DEC-070). The Trader Groups tab only with groups.enabled (DEC-125)."""
     sheet.ensure("Traders", TRADERS)
-    return sheet.rows_of(["Traders", CONTROL.name, PENDING_REPLIES.name, LOTS])  # one read (Sheets' quota)
+    groups = [TRADER_GROUPS_TAB] if _groups_on() else []
+    if groups:
+        sheet.ensure(TRADER_GROUPS_TAB, TRADER_GROUPS)
+    return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS])  # one read (Sheets' quota)
+
+
+def _member(entry: str) -> str:
+    """A group member as written on the Trader Groups tab: Meta's business-scoped id as it is, a number by its digits."""
+    entry = entry.strip()
+    return entry if re.fullmatch(r"[A-Z]{2}\.[A-Za-z0-9]+", entry) else _digits(entry)
 
 
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
+    groups = [r for r in tabs.get(TRADER_GROUPS_TAB) or [] if str(r.get("group_id") or "").strip()]  # DEC-125
+    talk.traders.update({f"{GROUP}{str(r['group_id']).strip()}": r for r in groups})
+    talk.group_members = {f"{GROUP}{str(r['group_id']).strip()}": {m for m in map(_member, str(r.get('njt_members') or '').split(',')) if m}
+                          for r in groups}
     talk.lot_offers = {r["lot_id"]: str(r["our_offer"]) for r in tabs.get(LOTS) or []  # DEC-116
                        if r.get("lot_id") and str(r.get("our_offer") or "").strip()}
     control, approvals = tabs[CONTROL.name], tabs[PENDING_REPLIES.name]
@@ -665,11 +684,12 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
             (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
             (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
             ("Traders", TRADERS, False, TRADER_TICKS),
+            *([(TRADER_GROUPS_TAB, TRADER_GROUPS, False, TRADER_GROUP_TICKS)] if _groups_on() else []),
             (PUSHES.name, PUSHES.columns, True, ()),
             (AUTONOMY.name, AUTONOMY.columns, True, ()),
             (po_tracking.PO_TRACKING.name, po_tracking.PO_TRACKING.columns, True, ()),
             (CONTROL.name, (*CONTROL.columns, *CONTROL.buyer_columns), True, ("sending_enabled",))]
-    dropdowns = {"Traders": TRADER_DROPDOWNS}
+    dropdowns = {"Traders": TRADER_DROPDOWNS, TRADER_GROUPS_TAB: TRADER_DROPDOWNS}
     done += sheet.prepare([(*t, NOTES.get(t[0], ""), dropdowns.get(t[0], {}), COLUMN_NOTES.get(t[0], {})) for t in tabs])
     if not sheet.rows(CONTROL.name):
         sheet.upsert(CONTROL.name, [{"control": "agent", "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)

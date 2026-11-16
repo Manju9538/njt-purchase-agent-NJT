@@ -374,5 +374,9 @@ telemetry:                            # DEC-100: the developers' own log of what
   max_queue: 20000                    # events kept while Axiom can't be reached; the oldest go first
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
+groups:                               # DEC-125: the agent in traders' WhatsApp groups, on Meta's Cloud API (the groups number)
+  enabled: false                      # on only where the groups number runs; the Trader Groups tab is made and read only then
+  buyer_quiet_minutes: 10             # after an NJT member writes in a group, the agent holds its messages there this long
+
 versions:
-  pipeline_version: "0.70.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.71.0"               # on every record, with the model, prompt version and config hash

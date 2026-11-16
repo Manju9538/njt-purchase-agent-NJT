@@ -77,6 +77,16 @@ def _digits(number: str | None) -> str:
     return "".join(c for c in number or "" if c.isdigit())
 
 
+GROUP = "group:"  # DEC-125: a group's chat id is GROUP + Meta's group id
+
+
+def chat_key(chat: str | None) -> str:
+    """A recipient as the allowlist, the staff list and the Traders keys know it: a group by its whole id (never the
+    digits inside it, which could look like someone's number), a person by the digits of their number."""
+    chat = (chat or "").strip()
+    return chat if chat.startswith(GROUP) else _digits(chat)
+
+
 def _yes(value) -> bool:
     return str(value).strip().upper() in ("TRUE", "YES", "Y", "1")
 
@@ -110,7 +120,7 @@ def _banned(text: str, phrases: list[str]) -> list[str]:
 def recipient_problems(phone: str, c: Context) -> list[str]:
     """Who may get a message at all: checked before a draft is made, and again before it is sent."""
     out = []
-    number = _digits(phone)
+    number = chat_key(phone)
     if number in c.staff:
         out.append("this is an NJT staff number: the agent never messages staff")
     if not (c.trader and _yes(c.trader.get("agent_enabled"))):

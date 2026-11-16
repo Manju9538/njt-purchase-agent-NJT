@@ -92,6 +92,12 @@ CASES = [
     ("live: enabled pilot trader, not in the allowlist", msg(phone="+919822222222"), ctx(live_sending=True), True),
     ("live: enabled, not in the pilot", msg(), ctx(live_sending=True, trader={"agent_enabled": "TRUE", "pilot": ""}), False),
     ("an NJT staff number", msg(), ctx(staff={"919811111111"}), False),
+    # DEC-125: a group is allowed by its own id ("group:<id>"), never by the digits inside it; its Trader Groups row
+    ("test mode: a group on the test list", msg(phone="group:InventedG1"), ctx(allowed={"group:InventedG1"}), True),
+    ("test mode: a group not on the test list", msg(phone="group:InventedG2"), ctx(allowed={"group:InventedG1"}), False),
+    ("test mode: a group whose id holds a test number's digits", msg(phone="group:x919811111111x"), ctx(), False),
+    ("a group switched off in Trader Groups", msg(phone="group:InventedG1"),
+     ctx(allowed={"group:InventedG1"}, trader={"agent_enabled": "FALSE", "pilot": "TRUE"}), False),
     ("takeover: a buyer is handling the chat", msg(), ctx(takeover_until=NOW + timedelta(hours=3)), False),
     ("takeover over", msg(), ctx(takeover_until=NOW - timedelta(minutes=1)), True),
     ("free text outside the 24-hour window", msg(), ctx(last_inbound_at=NOW - timedelta(hours=25)), False),
@@ -1834,3 +1840,21 @@ def test_only_meta_signed_webhooks_are_kept_and_replies_reach_the_right_person(m
     meta.send_text(f"group:{fake_meta.GROUP_ID}", "Noted sir", reply_to="wamid.in-2")
     assert sent_bodies[-1]["recipient_type"] == "group" and sent_bodies[-1]["to"] == fake_meta.GROUP_ID
     assert "recipient" not in sent_bodies[-1] and sent_bodies[-1]["context"] == {"message_id": "wamid.in-2"}
+
+
+def test_a_groups_row_decides_for_that_group_only(tmp_path):
+    """DEC-125: a trader's group is switched on, off, piloted and opted in by its own row on the Trader Groups tab,
+    keyed by the group's id, as a trader's chat is by the Traders tab; the row's NJT members (numbers, or Meta's
+    business-scoped ids) are kept to tell a buyer's message from the trader's. A DM trader is unaffected. Invented."""
+    from purchase_agent import jobs
+
+    c = Chat(tmp_path)
+    tabs = {"Traders": [{"name": "Invented Trader", "phone": "+91 98111 11111", **ENABLED}],
+            jobs.TRADER_GROUPS_TAB: [{"group_name": "Invented Traders", "group_id": "InventedG1", "trader": "Invented Trader",
+                                      "njt_members": "+91 98000 00001, IN.55500000000000000001", **ENABLED},
+                                     {"group_name": "Not made yet", "group_id": "", **ENABLED}],
+            jobs.CONTROL.name: [{"sending_enabled": "TRUE"}], jobs.PENDING_REPLIES.name: [], jobs.LOTS: []}
+    jobs.apply_sheet(tabs, c.talk)
+    assert c.talk.traders["group:InventedG1"]["agent_enabled"] == "TRUE" and "919811111111" in c.talk.traders
+    assert c.talk.group_members == {"group:InventedG1": {"919800000001", "IN.55500000000000000001"}}
+    assert not any(k.startswith("group:") and k != "group:InventedG1" for k in c.talk.traders)  # no id: not a group yet
