@@ -147,7 +147,8 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "group_id": "WhatsApp's id for the group. The agent fills it in when the group is made. Don't edit.",
         "trader": "The trader the group is for: their offers in the group are this trader's.",
         "trader_numbers": "The trader's side: their numbers, with the country code, separated by commas. Only numbers "
-                          "here or in njt_members are let into the group.",
+                          "here or in njt_members are let into the group, and the agent answers only the numbers "
+                          "here. Someone on neither list is recorded and passed to a person until listed.",
         "invite_link": "The group's invite link, filled in by the agent. Share it from your phone with the people listed.",
         "members_joined": "How many people have joined, counted by the agent.",
         "njt_members": "NJT's people in the group: their numbers, with the country code, separated by commas. What they "

@@ -147,8 +147,10 @@ NOTES = {
     "Trader Groups": "One row per trader's WhatsApp group (DEC-125). The agent writes in a group only when its row is "
                      "ticked agent_enabled and pilot; njt_members: NJT people in the group, numbers separated by "
                      "commas: their messages are a buyer's, never the trader's. trader_numbers: the trader's side. "
-                     "Only numbers in these two columns are let into the group. paused_until: no agent message "
-                     "in the group before then.",
+                     "Only numbers in these two columns are let into the group, and the agent answers only the "
+                     "trader's side: anyone on neither list is recorded and passed to you (Escalations, Trader "
+                     "Questions) until their number is added. paused_until: no agent message in the group before "
+                     "then.",
     "Pushes": "Requirement messages sent to traders, the one follow-up, and their delivery and replies. Read only.",
     "Autonomy": "How much the agent handled on its own versus work for a person, today and over 7 days (aim: 80/20). "
                 "Read only.",
@@ -171,7 +173,11 @@ TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
 
+GROUP_UNLISTED = "group_member_unlisted"  # DEC-130: a group member on neither list of the group's row
 _NEXT_STEP = {
+    GROUP_UNLISTED: "Add their number to the group's row on Trader Groups (trader_numbers if they are the "
+                    "trader's side, njt_members if NJT's), then handle this message yourself: the agent doesn't "
+                    "go back to it",
     "attachment_linked": "Open the attachment; price it by hand",
     "needs_human": "Check the message and what was read from it",
     "llm_low_confidence": "Check what was read from the message",
@@ -221,7 +227,8 @@ def _row(r: dict) -> dict:
     when = r["sent_at"]
     flags = r["flags"].split(", ") if r["flags"] else []
     # The most specific reason: impossible_config or a validation flag over the plain outcome
-    label = next((x for x in (r["status"], *flags) if x in _NEXT_STEP and x != "needs_human"), r["outcome"])
+    label = GROUP_UNLISTED if GROUP_UNLISTED in flags else next(  # who to add comes first (DEC-130)
+        (x for x in (r["status"], *flags) if x in _NEXT_STEP and x != "needs_human"), r["outcome"])
     return {
         "offer_id": r.get("thread_id") or r["record_id"], "received_at": when, "date": when[:10], "trader": r.get("sender") or r["chat"],
         "trader_phone": r.get("sender_phone"), "source": r.get("attachment_kind") or "text", "item": r["item"],

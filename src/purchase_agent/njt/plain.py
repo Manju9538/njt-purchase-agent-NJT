@@ -20,6 +20,7 @@ OUTCOMES = {
     "spreadsheet_no_items": "No offers in the spreadsheet", "document_too_large": "File too long to read",
     "document_unreadable": "File couldn't be opened", "document_not_offer": "Paperwork, not an offer",
     "document_read": "List read", "deleted": "Deleted message",
+    "group_member_unlisted": "Group member not on the group's row",
 }
 FLAGS = {
     "ram_type_from_gen_rule": "RAM type from the generation", "storage_type_assumed": "SSD or HDD from the size",
@@ -48,6 +49,7 @@ FLAGS = {
     "price_is_mrp": "an MRP, not a price", "price_hidden": "price hidden",
     "reopened": "reopened: a new price for an offer that had ended",
     "reply_interpreted": "the reply's meaning read on a second look",
+    "group_member_unlisted": "from a group member on neither list of the group's row: not answered",
 }
 FIELDS = {
     "price": "price", "device_type": "laptop or desktop", "brand": "brand", "cpu_tier": "processor",

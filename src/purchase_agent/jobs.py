@@ -22,7 +22,9 @@ and rewrites the Control and Autonomy rows when they change or every SUMMARY_EVE
 Coverage (Hard rule 7): a trader message gets at least one record whatever fails, and so does a webhook item
 that can't be read (needs_human, Escalations), an unreadable echo included while the echo's format is
 unknown (DEC-039). Messages from njt_staff_numbers are offers forwarded from groups, tagged forwarded_by
-(spec §11). Without the sheet (--no-sheet), nothing is sent: the Control tab's switch can't be read.
+(spec §11). Without the sheet (--no-sheet), nothing is sent: the Control tab's switch can't be read. In a trader's
+group (DEC-125) who is who comes from its Trader Groups row (DEC-130), so a group's messages wait, kept as webhook
+events, for a pass that read the sheet.
 Prints counts, never message text (Hard rule 5).
 """
 
@@ -54,9 +56,9 @@ from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
-from purchase_agent.njt.decide import (AUTONOMY, CONTROL, LOTS, NEEDS_REPLY, NOTES, PENDING_REPLIES, PUSHES, RENAMED, TABS,
-                                       TRADER_DROPDOWNS, TRADER_GROUP_TICKS, TRADER_GROUPS, TRADER_GROUPS_TAB,
-                                       TRADER_TICKS, TRADERS, route)
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
+                                       PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
+                                       TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, route)
 from purchase_agent.njt.extract import draft_reply, interpret, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -65,8 +67,15 @@ from purchase_agent.pipeline import Pipeline, Record
 
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: no daylight saving, no tz database needed
 FAKE_IDS = "wamid.fake-"
+UNLISTED_ACTION = ("from a group member on neither list of the group's row: add their number to the row "
+                   "(trader_numbers or njt_members) and answer them yourself")  # DEC-130
 UPLOAD_RETRY_SECONDS = 15 * 60  # DEC-127: a file whose copy to Drive failed is tried again this much later, not every pass
 _UPLOAD_FAILED: dict[str, float] = {}  # file → when its copy last failed (monotonic), for the life of the process
+
+
+def _keys(m: Message) -> set[str]:
+    """How a group member can be listed on the Trader Groups row: their number's digits, Meta's business-scoped id."""
+    return {k for k in (_digits(m.sender_phone), m.sender_id) if k}
 
 
 def _upload_due(key: str) -> bool:
@@ -165,6 +174,8 @@ class Jobs:
         mark = time.monotonic()
         records = self.process_events(now)
         for m in self.store.uncovered_inbound():  # coverage: a message kept by a run that died half-way
+            if self._waits(m):
+                continue  # a group's, with its Trader Groups row unread: the next pass that reads it (DEC-130)
             self.counts["recovered without a record"] += 1
             records += self._save(self._inbound(m))
         records += self.retry_media()
@@ -208,6 +219,9 @@ class Jobs:
                 items = self.ch.parse(event.kind, body)
             except Exception as e:  # not JSON, or an unknown kind: the whole body is one unreadable item
                 items = [Unreadable(0, f"{type(e).__name__}: {e}"[:300])]
+            if any(isinstance(i, Message) and self._waits(i) for i in items):
+                self.counts["group messages waiting for the sheet"] += 1
+                continue  # who is who in a group is on its Trader Groups row: kept for a pass that reads it (DEC-130)
             unread = [i for i in items if isinstance(i, Unreadable)]
             telemetry.emit("webhook", kind=event.kind, parsed=[type(i).__name__ for i in items],
                            fields=telemetry.shape(body) if event.kind == "echo" or unread else None,  # DEC-100: names, no values
@@ -323,19 +337,50 @@ class Jobs:
 
     def _group_trader(self, m: Message) -> str:
         """DEC-129: on the sheet a member's offer in a group is the trader's on its Trader Groups row, with the group's
-        name; without a row, the member's own name."""
+        name. DEC-130: a member on neither list of the row is shown as they are, with the number to add."""
         row = self.talk.traders.get(m.chat_id) or {}
-        who = str(row.get("trader") or "").strip() or m.sender or m.sender_phone or "a member"
         group = str(row.get("group_name") or "").strip() or m.chat_name
-        return f"{who} (group: {group})"
+        if self._group_unlisted(m):
+            number = f"+{_digits(m.sender_phone)}" if _digits(m.sender_phone) else m.sender_id or "no number shared"
+            return f"{m.sender or 'a member'} ({number}, not on the group's row; group: {group})"
+        return f"{str(row.get('trader') or '').strip() or m.sender or 'the trader'} (group: {group})"
+
+    def _waits(self, m: Message) -> bool:
+        """DEC-130: a group member's message, in a pass that couldn't read the Trader Groups row: it waits."""
+        return not self.talk.sheet_read and m.direction == "inbound" and (m.chat_id or "").startswith(GROUP)
 
     def _group_buyer(self, m: Message) -> bool:
         """DEC-125: a message in a trader's group from one of NJT's people (the group's njt_members, or
         channel.njt_staff_numbers), by number or by Meta's business-scoped id: a buyer's, never the trader's offer."""
         if m.direction != "inbound" or not (m.chat_id or "").startswith(GROUP):
             return False
-        keys = {k for k in (_digits(m.sender_phone), m.sender_id) if k}
-        return bool(keys & (self.talk.group_members.get(m.chat_id, set()) | self.staff))
+        return bool(_keys(m) & (self.talk.group_members.get(m.chat_id, set()) | self.staff))
+
+    def _group_unlisted(self, m: Message) -> bool:
+        """DEC-130: a message in a trader's group from someone on neither list of its Trader Groups row
+        (trader_numbers: the trader's side; njt_members, or channel.njt_staff_numbers: NJT's). The agent can't tell
+        whose side they are on, so it never answers them; a row with no trader_numbers lists no trader."""
+        if m.direction != "inbound" or not (m.chat_id or "").startswith(GROUP):
+            return False
+        row = self.talk.traders.get(m.chat_id) or {}
+        return not _keys(m) & (trader_groups.members(row, "trader_numbers", "njt_members") | self.staff)
+
+    def _unlisted(self, m: Message, records: list[Record]) -> list[Record]:
+        """DEC-130: a group member on neither list: every record kept and flagged, nothing answered. Their offers go to
+        a person (Escalations), their questions to Trader Questions; no offer is filed in the group's threads and the
+        agent's own messages there carry on. A lot stays on the Lots tab, for a buyer as every lot is."""
+        self.counts["group messages from members on neither list"] += 1
+        for a in next((r.asks for r in records if r.asks), []):
+            self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
+                               status="needs_reply", action=UNLISTED_ACTION)
+        out = []
+        for r in records:
+            update: dict = {"flags": _with_flag(r.flags, GROUP_UNLISTED)}
+            if r.item_index is not None and not r.lot_id and not r.lot:
+                why = "the agent can't tell whether they are the trader's side or NJT's, so it doesn't answer them"
+                update.update(outcome="needs_human", tab=ESCALATIONS, reason=f"{why}; {r.reason}" if r.reason else why)
+            out.append(r.model_copy(update=update))
+        return out
 
     def _message(self, m: Message, now: datetime) -> list[Record]:
         if self._group_buyer(m):  # kept as the chat's context, read as a buyer's (conversation._group_buyer)
@@ -471,6 +516,8 @@ class Jobs:
                        for r in records]
         if self.s.channel["provider"] == "fake" and not m.message_id.startswith(FAKE_IDS):
             return records  # not the fake's: recorded, but the agent never talks to it (Hard rules 1, 5)
+        if self._group_unlisted(m):
+            return self._unlisted(m, records)  # recorded, never answered: a person places them (DEC-130)
         records = self._profile(m, records)
         try:
             dicts = self.pushes.on_message(m, [r.model_dump() for r in records], self.pipe.demand, self.now)

@@ -186,7 +186,11 @@ def test_two_numbers_on_one_agent_each_chat_on_its_own_number(monkeypatch, tmp_p
     for body in (dm, group, direct, elsewhere):
         store.add_event("meta", "inbound", json.dumps(body))
     settings = get_settings()
-    records = jobs.Jobs(settings, store, both, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+    run = jobs.Jobs(settings, store, both, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
+    tabs = {"Traders": [], jobs.TRADER_GROUPS_TAB: [{"group_name": "Invented Laptops", "group_id": fake_meta.GROUP_ID,
+                                                    "trader_numbers": f"+{fake_meta.TRADER}"}],
+            jobs.CONTROL.name: [], jobs.PENDING_REPLIES.name: [], jobs.LOTS: []}
+    records = run.run(approvals=lambda: jobs.apply_sheet(tabs, run.talk))  # a group's messages need its row (DEC-130)
 
     first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
     assert {r.message_id for r in records} == {first(b)["id"] for b in (dm, group, direct)}, records
@@ -211,10 +215,22 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
     group's events (created with its invite link, a join request, a member added) are kept for the group setup and
     get no record. DEC-129: the Trader Groups row arrives mid-pass, as in production (the sheet is read while the
     messages are), and still a buyer's message is the buyer's, never an offer; on the sheet a member's offer is the
-    row's trader's, with the group's name. Invented ids only."""
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
-        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
-        model="stub", prompt_version="stub", usage=None))
+    row's trader's, with the group's name. DEC-130: who is who in a group comes from its row's lists only. A pass that
+    can't read the sheet leaves the group's messages waiting, none lost. A member on neither list is recorded and
+    never answered: their offer goes to a person (Escalations: add their number to the row), their question to
+    Trader Questions; no offer of theirs is filed. Invented names, numbers and ids only."""
+    from purchase_agent.njt.conversation import (CLOSED, ESCALATED, HUMAN, LOST_STATUS, OPEN, SUPERSEDED,
+                                                 WINNING_PENDING)
+    from purchase_agent.njt.decide import ESCALATIONS, route
+
+    def extract(llm, message, context, per_call, asked=None):  # a question ends with "?"; anything else is an offer
+        question = (message.text or "").endswith("?")
+        return SimpleNamespace(parsed=MessageExtraction(
+            intent="question" if question else "new_offer", items=[] if question else [ExtractedItem(**ITEM)],
+            asks=[{"kind": "requirements", "summary": "what NJT is buying"}] if question else []),
+            from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract", extract)
     monkeypatch.setattr(jobs, "ROOT", tmp_path)
     settings = get_settings()
     channel = MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.PHONE_NUMBER_ID, "token")
@@ -232,20 +248,48 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
     buyer = fake_meta.group_message_body("ok, rate kya diya?", group, frm="919800000001", name="NJT Buyer",
                                          user_id="IN.10000000000000000009")  # an NJT member of the group: a buyer
     store.add_event("meta", "inbound", json.dumps(buyer))
-    run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
+    stranger = dict(frm="919822222222", name="Invented Stranger", user_id="IN.10000000000000000033")  # on no list
+    their_offer = fake_meta.group_message_body("Lenovo T480 i5 8th 8/256 5 pcs 15k", group, **stranger)
+    their_question = fake_meta.group_message_body("aapko kya chahiye?", group, **stranger)
+    for body in (their_offer, their_question):
+        store.add_event("meta", "inbound", json.dumps(body))
+
+    def jobs_run(approvals):  # a pass, as run_once makes one
+        return jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run(
+            approvals=approvals)
+
+    assert not jobs_run(lambda: [])  # the sheet couldn't be read: who is who in the group isn't known
+    assert store.count_pending() == 5 and not store.uncovered_inbound()  # the group's messages wait, none lost
+    tabs = {"Traders": [], jobs.TRADER_GROUPS_TAB: [{
+                "group_name": "Invented Laptops", "group_id": group, "trader": "Invented Traders",
+                "trader_numbers": f"+{fake_meta.TRADER}, {fake_meta.TRADER_BSUID}", "njt_members": "+91 98000 00001"}],
+            jobs.CONTROL.name: [], jobs.PENDING_REPLIES.name: [], jobs.LOTS: []}
+    run = None
 
     def sheet():  # what run_once hands over: the sheet's rows, applied after the messages were read
-        run.talk.group_members = {f"group:{group}": {"919800000001"}}  # as the Trader Groups row lists them
-        run.talk.traders[f"group:{group}"] = {"group_id": group, "group_name": "Invented Laptops",
-                                               "trader": "Invented Traders"}
-        return []
+        return jobs.apply_sheet(tabs, run.talk)
 
+    run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
     records = run.run(approvals=sheet)
 
     first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
-    assert {r.message_id for r in records} == {first(with_phone)["id"], first(bsuid_only)["id"]}, records
+    ids = lambda *bodies: {first(b)["id"] for b in bodies}  # noqa: E731
+    assert {r.message_id for r in records} == ids(with_phone, bsuid_only, their_offer, their_question), records
     assert all(r.outcome and r.tab for r in records)
-    assert {r.sender for r in records} == {"Invented Traders (group: Invented Laptops)"}, {r.sender for r in records}
+    traders = {r.sender for r in records if r.message_id in ids(with_phone, bsuid_only)}
+    assert traders == {"Invented Traders (group: Invented Laptops)"}, traders
+    offer = next(r for r in records if r.message_id in ids(their_offer))
+    assert (offer.outcome, offer.tab) == ("needs_human", ESCALATIONS) and "group_member_unlisted" in offer.flags
+    assert "Invented Stranger (+919822222222" in offer.sender, offer.sender  # who to add, as the sheet shows them
+    [row] = route([offer.model_dump()])[ESCALATIONS]
+    assert row["suggested_next_step"].startswith("Add their number"), row
+    question = next(r for r in records if r.message_id in ids(their_question))
+    assert "group_member_unlisted" in question.flags
+    [ask] = store.asks(f"group:{group}", ("needs_reply",))  # for a person, on Trader Questions
+    assert ask["message_id"] == first(their_question)["id"]
+    every = (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSED)
+    filed = {o["record"]["message_id"] for o in store.offers(f"group:{group}", every)}
+    assert filed and not filed & ids(their_offer, their_question), filed  # the trader's are filed, never theirs
     a, b = store.get_message(first(with_phone)["id"]), store.get_message(first(bsuid_only)["id"])
     assert a.chat_id == b.chat_id == f"group:{group}"
     assert (a.sender_phone, a.sender_id) == (f"+{fake_meta.TRADER}", fake_meta.TRADER_BSUID)
