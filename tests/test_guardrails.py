@@ -218,14 +218,14 @@ def test_a_trader_who_doesnt_come_down_hears_our_rate_again(tmp_path):
 
 
 def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
-    """DEC-086 (2 Nov): "what can you offer me" got "Our rate stays at…", which used one of the three
-    counters, so the step above target never went. A hold uses no step: the three counters are the three prices.
-    After our best, a trader still pushing goes to a person, whose note gives the real target and every price we
-    offered (it showed our first counter as "our target")."""
+    """DEC-086 (2 Nov): "Our rate stays at…" used one of the three counters, so the step above target never went.
+    A hold (the trader restates their price) uses no step: the three counters are the three prices. After our best,
+    a trader still pushing goes to a person, whose note gives the real target and every price we offered (it showed
+    our first counter as "our target")."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = _counter(c, 1)
-    c.says("ask", 2, "what can you offer me", [], asks=("our_price",))
+    c.says("same", 2, "19k only", [_revised(19000.0, "19k")])
     hold = _counter(c, 3)
     c.says("r1", 4, "18k", [_revised(18000.0, "18k")])
     up = _counter(c, 5)
@@ -238,6 +238,32 @@ def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
     assert c.offer()["status"] == "escalated"
     reason = c.offer()["record"]["reason"]
     assert "Our target is 16k" in reason and "15.2k" in reason and "16.8k" in reason, reason
+
+
+def test_a_push_without_a_number_climbs_the_ladder_after_one_ask_for_their_best(tmp_path):
+    """DEC-127 (17 Nov, the first live test on Meta): "that is too low", "you tell me", "increase your price" and
+    "give me your best price" each heard "What's your best price?" or "Our rate stays", so the agent never moved and
+    the trader walked away. A push on price without a number now climbs the ladder: the first hears "What's your best
+    price?" (once per offer); the next steps up to target, the one after to our best; still pushing after our best,
+    a person. A trader restating their price still hears our rate again (DEC-083). Target 16k: 15.2k, 16k, 16.8k."""
+    from purchase_agent.njt.conversation import EVERY_SEND
+
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = _counter(c, 1)
+    c.says("low", 2, "that is too low", [], asks=("best_price",))
+    asked = [r for r in c.step(3) if r["action"] == "ask_best_price"]
+    c.sent(3)
+    c.says("tell", 4, "you tell me", [], asks=("our_price",))
+    up = _counter(c, 5)
+    c.says("more", 6, "increase your price", [], asks=("best_price",))
+    best = _counter(c, 7)
+    assert asked and "15.2k" in first and "16k" in up and "up to" in up, (asked, first, up)
+    assert "16.8k" in best and "best" in best.lower(), best
+    c.says("again", 8, "give me your best price", [], asks=("best_price",))
+    c.step(9)
+    assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "needs_negotiation"
+    assert [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)].count("ask_best_price") == 1
 
 
 def test_two_holds_in_a_row_go_to_a_person(tmp_path):
@@ -257,8 +283,8 @@ def test_two_holds_in_a_row_go_to_a_person(tmp_path):
 def test_a_counter_quotes_the_price_it_answers_or_the_question_about_ours(tmp_path):
     """DEC-086 (2 Nov): the counter quoted the trader's answers ("Grade A / 14inch / no / per piece / cash /
     10"), not the offer with their price: it quoted where the price or the GST terms last changed. It quotes where
-    the price was stated (the offer, or a new price); a counter answering their question about ours ("what can you
-    offer me") quotes that question."""
+    the price was stated (the offer, or a new price); a counter answering their question about ours quotes that
+    question (since DEC-127 the second such push, after we asked their best price once, steps up)."""
     c = Chat(tmp_path)
     unknown = {**item()["extracted"], "gst_terms": "unknown"}
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k", [item(outcome="incomplete", missing="gst_terms",
@@ -270,8 +296,11 @@ def test_a_counter_quotes_the_price_it_answers_or_the_question_about_ours(tmp_pa
     assert row["reply_to"] == "offer", row["reply_to"]
     c.talk._sent(row, row["text"], "wamid.first", c.start + timedelta(minutes=4))
     c.says("ask", 5, "what can you offer me", [], asks=("our_price",))
-    row = [r for r in c.step(6) if r["action"] == "counter_at_target"][-1]
-    assert "stays" in row["text"] and row["reply_to"] == "ask", (row["text"], row["reply_to"])
+    assert [r for r in c.step(6) if r["action"] == "ask_best_price"]
+    c.sent(6)
+    c.says("tell", 7, "you tell me", [], asks=("our_price",))
+    row = [r for r in c.step(8) if r["action"] == "counter_at_target"][-1]
+    assert "up to" in row["text"] and row["reply_to"] == "tell", (row["text"], row["reply_to"])
 
 
 def test_a_stock_list_item_never_takes_a_revision(tmp_path):
@@ -693,14 +722,15 @@ def test_messages_quote_what_they_are_about(tmp_path):
 @pytest.mark.parametrize("counters, asks, handed_over", [
     (3, (), True),  # a new price after our three counters: a person negotiates
     (3, ("our_price",), True),  # "can you do better?" after our three counters
-    (1, ("our_price",), False),  # after one counter, no new price from them: our rate goes once more
+    (1, ("our_price",), False),  # after one counter, no new price from them: their best price asked (DEC-127)
 ])
 def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     """DEC-063, DEC-083 (28 Oct): at most three counters on the ladder. A trader who still pushes after that,
     with a new price or a question about ours, goes to a person (Escalations) with the negotiation so far, and hears
     the closing message (DEC-118; "will check and get back" before it); a price question during it is part of that
     hand-over, not a separate Needs Reply row.
-    A question without a new price doesn't move our rate: it stays."""
+    A question without a new price after one counter asks for their best price (DEC-127); a second climbs
+    (test_a_push_without_a_number_climbs_the_ladder_after_one_ask_for_their_best)."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = c.offer()
@@ -719,8 +749,8 @@ def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
         assert all(a["status"] == "with_offer" for a in c.store.asks(c.chat, ("open", "needs_reply", "with_offer"))), \
             c.store.asks(c.chat, ("open", "needs_reply", "with_offer", "answered"))
     else:
-        assert offer["status"] == "open" and len(counters_drafted) == 1, (offer["status"], out)
-        assert "stays" in counters_drafted[0]["text"], counters_drafted[0]["text"]
+        assert offer["status"] == "open" and not counters_drafted, (offer["status"], out)
+        assert [r["action"] for r in out].count("ask_best_price") == 1, out
 
 
 @pytest.mark.parametrize("text, reply", [
@@ -1917,6 +1947,44 @@ def test_in_a_group_a_buyer_takes_over_only_the_offer_they_touch(tmp_path):
     assert status("840 G5") == HUMAN  # the offer named
     c.talk.traders = {group: {**ENABLED, "paused_until": "2099-01-01"}}
     assert c.talk._context(group, c.start).takeover_until.year == 2099  # the whole group, from its row
+
+
+def test_the_full_requirement_list_goes_only_when_the_trader_asks(tmp_path, monkeypatch):
+    """DEC-127 (17 Nov, the first live test on Meta): a trader's "Hello", their first reply to a morning list cut short
+    ("+N more, reply LIST"), got the full list unasked. It goes only when they ask: "LIST", or a question about what
+    NJT is buying (pushes.full_list_on_reply false). Invented requirements and numbers."""
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.conversation import EVERY_SEND
+    from purchase_agent.njt.demand import Requirement
+    from purchase_agent.njt.pushes import Pushes
+
+    class Channel:
+        def send_template(self, to, template, language, placeholders, client_id=None):
+            return f"wamid.{client_id}"
+
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True, "max_requirements_per_push": 2}})
+    c.talk.s, c.talk.sending_enabled = c.s, True
+    c.talk.traders = {c.chat: {**ENABLED, "name": "Invented Trader", "phone": f"+{c.chat}"}}
+    demand = SimpleNamespace(active=[Requirement(req_id=str(n), type="replenishment", device="laptop", brands=frozenset({"dell"}),
+                                                 processors=(), group="laptop", qty=10 + n) for n in range(6)])
+    pushes = Pushes(c.s, c.store, Channel(), c.talk)
+    [made] = pushes.push(demand, c.start, dry_run=False)
+    assert made["more"] > 0  # the list was cut short
+
+    def says(mid, minute, text):
+        m = Message(message_id=mid, source="live", chat_id=c.chat, chat_name="t", sender="Trader", sender_role="trader",
+                    direction="inbound", sent_at=c.start + timedelta(minutes=minute), text=text, msg_type="text")
+        c.store.add_message(m)
+        pushes.on_message(m, [], demand, m.sent_at)
+        return [r for r in c.store.outgoing(EVERY_SEND, c.chat) if r["action"] == "requirement_list"]
+
+    assert not says("hello", 5, "Hello"), "the list went unasked"
+    assert says("list", 6, "LIST"), "the list didn't go when asked"
 
 
 def test_the_agents_question_in_a_group_goes_to_the_group(tmp_path, monkeypatch):

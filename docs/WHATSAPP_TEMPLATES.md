@@ -2,7 +2,7 @@
 
 Business-initiated messages need Meta-approved templates. That covers the requirement messages, and anything sent more than 24 hours after a trader's last message. Free-form replies are only allowed inside the 24-hour window; their wording is in `reply_templates.md`. Templates are registered on the purchase number's WhatsApp account in NJT's Meta business and approved by Meta. All six below were submitted on 16 Nov 2026, as written here, and approved, all as marketing (Meta moved the three asked as utility). `uv run python -m purchase_agent.njt.templates --status` shows them; `--submit` sends any the account lacks. The wording in `njt/templates.py` must match this page.
 
-Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 14:00 and 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
+Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
 
 Notes for submission:
 - **Category:** Meta decides at review and treats anything unclear as marketing; a line such as "aaj kuch units close karte hain" is promotional. Submitting as `MARKETING` avoids a rejection that would delay going live; marketing is the dearer category. Record whatever Meta assigns (`pushes.categories`).
@@ -54,9 +54,9 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 | {{1}} | trader name | Ramesh |
 | {{2}} | one-line requirement list | Dell/HP i5 8th/10th 50 pcs \| HP 840 G5/G6 i5 40 pcs \| +2 more, reply LIST |
 
-When the trader replies (any button or text), the window opens. If the list left requirements out ("+N more"), the agent then sends the full list as free text, once; a trader can also write "LIST" any time (DEC-042).
+When the trader replies (any button or text), the window opens. The full list goes as free text only when they ask for it: "LIST", or a question about what NJT is buying.
 
-## 2. `njt_new_requirements` (at 14:00 and 17:00, only when there is something new)
+## 2. `njt_new_requirements` (at 17:00, only when there is something new)
 
 Only the requirements added to To Purchase since the last message to that trader, or marked High Priority there; none at all when there are none. High Priority lines come first, marked `(Urgent)`.
 
@@ -70,7 +70,7 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 | Variable | Meaning | Sample |
 |---|---|---|
 | {{1}} | trader name | Ramesh |
-| {{2}} | the time of day's greeting | good afternoon (14:00), good evening (17:00) |
+| {{2}} | the time of day's greeting | good evening (17:00) |
 | {{3}} | one-line list of what's new | (Urgent) HP 840 G6 i5 8th 30 pcs \| Lenovo T480 i5 8th 20 pcs |
 
 The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the next morning's list is the reminder. It stays out of the submission unless NJT wants it.

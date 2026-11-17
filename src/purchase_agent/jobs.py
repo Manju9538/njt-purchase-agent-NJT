@@ -65,6 +65,13 @@ from purchase_agent.pipeline import Pipeline, Record
 
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: no daylight saving, no tz database needed
 FAKE_IDS = "wamid.fake-"
+UPLOAD_RETRY_SECONDS = 15 * 60  # DEC-127: a file whose copy to Drive failed is tried again this much later, not every pass
+_UPLOAD_FAILED: dict[str, float] = {}  # file → when its copy last failed (monotonic), for the life of the process
+
+
+def _upload_due(key: str) -> bool:
+    at = _UPLOAD_FAILED.get(key)
+    return at is None or time.monotonic() - at >= UPLOAD_RETRY_SECONDS
 ASK_STATUS = {"needs_reply": "needs a reply", "buyer_replied": "a buyer replied"}  # the asks the Trader Questions tab shows  # message ids the fake makes up: the only ones the test sheet may hold in fake mode
 KIND_BY_TYPE = {"application/pdf": "pdf", "text/csv": "spreadsheet", "application/vnd.ms-excel": "spreadsheet",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "spreadsheet"}
@@ -159,8 +166,6 @@ class Jobs:
             self.counts["recovered without a record"] += 1
             records += self._save(self._inbound(m))
         records += self.retry_media()
-        records += self.upload_media()
-        records += self.upload_quotations()
         self.took["reading"] = (time.monotonic() - mark - self.took.get("load NJT's files", 0)
                                 - self.took.get("waiting for the sheet", 0))
         mark = time.monotonic()
@@ -170,7 +175,7 @@ class Jobs:
         self.talk.step(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
-            self.pushes.scheduled(self.pipe.demand, now)  # DEC-096: 10:00, 14:00, 17:00
+            self.pushes.scheduled(self.pipe.demand, now)  # pushes.schedule: 10:00 and 17:00 (DEC-096, DEC-127)
         records += self._save([Record(**r) for r in self.talk.changed.values()])
         self.talk.changed.clear()
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
@@ -179,6 +184,10 @@ class Jobs:
             self.counts.update(counts)
             counts.clear()
         self.took["replies"] = time.monotonic() - mark
+        mark = time.monotonic()  # DEC-127: copies to Drive after the replies, so a slow or failing one never holds a trader up
+        records += self.upload_media()
+        records += self.upload_quotations()
+        self.took["uploads"] = time.monotonic() - mark
         return records
 
     def process_events(self, now: datetime) -> list[Record]:
@@ -358,13 +367,17 @@ class Jobs:
         for m in self.store.media_to_upload():
             if self.s.channel["provider"] == "fake" and not m.message_id.startswith(FAKE_IDS):
                 continue  # not the fake's: never into the test folder (Hard rule 5)
+            if not _upload_due(m.message_id):
+                continue
             path = Path(m.media_ref) if Path(m.media_ref).is_absolute() else ROOT / m.media_ref
             try:
                 link = self.drive.upload(f"{m.sent_at:%Y-%m-%d} {path.name}", path.read_bytes(),
                                          MIME_BY_EXTENSION.get(path.suffix.lower(), "application/octet-stream"))
-            except Exception:  # tried again next run; the records say media_upload_pending meanwhile
+            except Exception:  # tried again in UPLOAD_RETRY_SECONDS; the records say media_upload_pending meanwhile
                 self.counts["file uploads failed"] += 1
+                _UPLOAD_FAILED[m.message_id] = time.monotonic()
                 continue
+            _UPLOAD_FAILED.pop(m.message_id, None)
             self.store.add_upload(m.message_id, link)
             self.counts["files copied to the media folder"] += 1
             updated += [Record(**r) for r in self.store.records_for(m.message_id)]
@@ -380,13 +393,14 @@ class Jobs:
         for r in self.store.quotations_to_upload():
             name = r["lot"]["quotation"]
             path = folder / name
-            if not path.exists():
+            if not path.exists() or not _upload_due(f"quotation:{name}"):
                 continue
             try:
                 link = self.quotations.upload(name, path.read_bytes(), MIME_BY_EXTENSION.get(".xlsx",
                                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
             except Exception:
                 self.counts["quotation uploads failed"] += 1
+                _UPLOAD_FAILED[f"quotation:{name}"] = time.monotonic()
                 continue
             self.counts["quotations copied to NJ Quotations"] += 1
             updated.append(Record(**{**r, "lot": {**r["lot"], "quotation": link, "quotation_file": name}}))

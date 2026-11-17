@@ -173,7 +173,7 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "trader": _TRADER,
         "trader_phone": _PHONE,
         "requirements": "The requirements it listed.",
-        "template": "Which approved WhatsApp template it used: the 10:00 list, or the 14:00 and 17:00 message with what's new.",
+        "template": "Which approved WhatsApp template it used: the 10:00 list, or the 17:00 message with what's new.",
         "category": "Meta's category for the template (marketing or utility), which sets its cost.",
         "status": "Sent, delivered, failed or blocked.",
         "detail": "Why it failed or was blocked.",

@@ -1228,7 +1228,9 @@ class Conversation:
                     self._needs_reply(a, "no requirement list could go (none to send, it went earlier today, or the "
                                          "agent can't message this trader)", now)
             elif kind in ("our_price", "best_price") and (pushed := self._countered(chat, a.get("about"))):
-                # a push on price after our counter (DEC-063): our rate once more, then a person
+                # a push on price after our counter (DEC-063): our rate once more, then a person. DEC-127: with
+                # negotiation.climb_on_push, their best price asked once per offer, then a push without a number climbs
+                climb = bool(self.s.negotiation.get("climb_on_push"))
                 if any(self._step(o)[1] == "person" or o["state"]["counters"] >= self.s.negotiation["max_agent_messages"]
                        for o in pushed):
                     for o in pushed:
@@ -1236,12 +1238,12 @@ class Conversation:
                                         quote=a["message_id"])
                     self.store.update_ask(a["ask_id"], status="with_offer",
                                           action="part of the negotiation handed to a person (Escalations)")
-                elif kind == "best_price" and (rid := self._best_price(chat, now, a["message_id"])):
+                elif (kind == "best_price" or climb) and (rid := self._best_price(chat, now, a["message_id"])):
                     self._replying(a, rid, "asked for their best price")
                     return True
-                else:  # released: the next step counters again ("our rate stays at …")
+                else:  # released: the next step counters again ("our rate stays at …", or DEC-127's step up)
                     for o in pushed:
-                        self._save(o, waiting=None)
+                        self._save(o, waiting=None, **({"pushed": True} if climb and self._numberless(o) else {}))
                     self.store.update_ask(a["ask_id"], status="answered", action="the agent's counter answers it")
             elif kind == "best_price":
                 if rid := self._best_price(chat, now, a["message_id"]):
@@ -1303,9 +1305,21 @@ class Conversation:
         since = min(o["state"]["since"] for o in waiting)
         if any(r["action"] == "ask_best_price" and r["created_at"] >= since for r in self.store.outgoing(EVERY_SEND, chat)):
             return None
+        climb = bool(self.s.negotiation.get("climb_on_push"))
+        if climb and all(o["state"].get("best_asked") for o in waiting):  # DEC-127: once per offer, not per counter
+            return None
         records = [o["record"] for o in waiting]
-        return self._out(chat, [], "ask_best_price", None, replies.best_price(records, self.lang(chat, now), self._seed(chat)),
-                         now, label_models=[replies.label(r) for r in records], reply_to=reply_to)
+        rid = self._out(chat, [], "ask_best_price", None, replies.best_price(records, self.lang(chat, now), self._seed(chat)),
+                        now, label_models=[replies.label(r) for r in records], reply_to=reply_to)
+        if rid and climb:
+            for o in waiting:
+                self._save(o, best_asked=True)
+        return rid
+
+    def _numberless(self, o: dict) -> bool:
+        """DEC-127: the trader's price is what it was at our last counter (they pushed without a new number)."""
+        before = o["state"].get("their_at_counter")
+        return before is None or abs(self._comparable(o) - before) < 0.5
 
     def _llm_reply(self, chat: str, a: dict, now: datetime) -> None:
         if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
@@ -1624,7 +1638,8 @@ class Conversation:
     def _step(self, o: dict) -> tuple[int, str]:
         """DEC-083, DEC-086: the ladder's step for this offer's next counter, and how it moves: first; up (the trader
         came down since our last counter); best (up to the last step); hold (they didn't: our rate stays, using no
-        step); person (still pushing after our best, or after negotiation.max_holds holds in a row)."""
+        step); person (still pushing after our best, or after negotiation.max_holds holds in a row). DEC-127: a push
+        on price without a number since our last counter (negotiation.climb_on_push) earns the next step too."""
         st, n = o["state"], self.s.negotiation
         top = len(n["ladder"]) - 1
         if not st["counters"]:
@@ -1633,6 +1648,8 @@ class Conversation:
         if last >= top:
             return last, "person"
         if before is not None and self._comparable(o) < before - 0.5:
+            return last + 1, "best" if last + 1 == top else "up"
+        if st.get("pushed") and n.get("climb_on_push"):
             return last + 1, "best" if last + 1 == top else "up"
         if (st.get("holds") or 0) >= n.get("max_holds", 2):
             return last, "person"
@@ -1792,7 +1809,7 @@ class Conversation:
                 st.update(counters=before["counters"] + 1, last_counter=prices[0], walk_away=prices[1],
                           last_terms=o["record"].get("gst_terms") or "unknown", step=step,
                           their_at_counter=prices[3] if len(prices) > 3 else None,
-                          holds=(before.get("holds") or 0) + 1 if held else 0,
+                          holds=(before.get("holds") or 0) + 1 if held else 0, pushed=False,
                           offered=[*(before.get("offered") or []), prices[0]])
                 self._record(o, last_counter_inr=prices[0], offer_status="countered")
             elif wait == "ask":

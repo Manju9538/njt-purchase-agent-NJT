@@ -5,7 +5,7 @@
     uv run python -m purchase_agent.njt.pushes --send                 # NJT only
 
 When (DEC-096). With pushes.enabled, the timer jobs send them on pushes.schedule (India time): at 10:00 the
-day's list (njt_daily_requirements); at 14:00 and 17:00 only what each trader hasn't had today, High Priority
+day's list (njt_daily_requirements); at 17:00 (DEC-127) only what each trader hasn't had today, High Priority
 first and marked (Urgent) (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
 day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it. Each trader gets only
 the item groups ticked for them on the Traders tab (laptop, desktop, mac, chromebook, aio); none ticked: all.
@@ -28,7 +28,8 @@ pushes.follow_up_after_hours later, if the trader hasn't written since, only wit
 (0 since DEC-096: the next morning's list is the reminder). A message within the 24-hour window
 after a push or its follow-up: the push counts as replied, its offers carry push_id, and the pushed
 requirements they fit (by the line sent: rows shift) are recorded first (spec §8). If the push left
-requirements out, the full list follows as free text, once; "LIST" asks for it any time. STOP (or a variant in
+requirements out, the full list goes as free text when they ask ("LIST", or a question about what NJT is
+buying; DEC-127, pushes.full_list_on_reply). STOP (or a variant in
 pushes.stop_words) opts the trader out: no more templates, the Traders tab's opted_in unticked (a row added
 if the number isn't there), one confirmation. Free-text replies wait for the quiet window (DEC-018).
 
@@ -394,7 +395,8 @@ class Pushes:
         if first:
             self.store.update_push(push["push_id"], replied_at=m.sent_at.isoformat())
             self._count("push replies")
-        if demand and (asked or (first and push["more"])) and not push["list_sent_at"] or asked:
+        auto = bool(self.p.get("full_list_on_reply")) and first and push["more"]  # DEC-127: off, the list waits to be asked
+        if demand and (asked or auto) and not push["list_sent_at"] or asked:
             if self._full_list(m.chat_id, demand, now):
                 self.store.update_push(push["push_id"], list_sent_at=now.isoformat())
         return self.matched(push, records, demand)

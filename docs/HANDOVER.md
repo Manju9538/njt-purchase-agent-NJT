@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.76.0, 414 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.77.0, 416 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -29,7 +29,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
    - still missing after two asks: NJT's defaults are assumed (As Is, non-touch, no graphics card, all working, cash, no RAM, no SSD, the screen from the model's specs or 14"), named in our message with the price ("Assuming …"), and that counter waits for a buyer's approval. The processor and its generation have no default;
    - no price from the trader after two asks: the agent names its own, on the ladder's first step; a trader asking for our rate meanwhile is part of the offer, not a question for a person;
    - Grade A offers: the three checks, paint, screen and battery;
-   - above the band: the ladder, 5% below target, at target, then 5% above, each step only after the trader came down; "our rate stays" when they didn't;
+   - above the band: the ladder, 5% below target, at target, then 5% above, each step after the trader came down, or pushed without a number ("too low", "you tell me"; their best price is asked once first); "our rate stays" when they only restate their price;
    - Winning: a recap of the offer as the agent has it, subject to confirmation;
    - an offer only a person can price (Ask NJT, Grade B, a processor and RAM type that don't go together, a large lot): the agent first asks what is missing, then hands it over once, with a note in Escalations of what was stated, assumed and not answered and its prices; the trader hears one closing message ("Thanks sir. We have your offer as: … Still to check: … Our team will get back to you shortly."), never a price;
    - a lot: its missing facts asked once (cash or GST bill, where the material is, full lot or part); its offer drafted for a buyer (section 4).
@@ -53,7 +53,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
-| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list), `--kind new` (the 14:00 and 17:00 message) |
+| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list), `--kind new` (the 17:00 message) |
 | Run the tests | `uv run pytest` |
 
 `uv` is in `~/.local/bin`. Run one copy only: a second one can't take the port and stops. The log never holds message text or phone numbers.
@@ -77,7 +77,7 @@ What the log tells you:
 | Approve Replies | counters and lot offers waiting for a buyer's tick (every counter while `pricing.rules_confirmed` is off, and any counter with an assumed detail), and suggested questions for list items | buyers tick `approve`, may edit (a lot's offer never above the drafted amount) |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
-| Pushes | requirement messages sent: at 10:00 the day's list; at 14:00 and 17:00 only what each trader hasn't had that day, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
+| Pushes | requirement messages sent: at 10:00 the day's list; at 17:00 only what each trader hasn't had that day, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
@@ -95,6 +95,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
+| `negotiation.climb_on_push` | on | a push on price without a number climbs the ladder, after one "What's your best price?" per offer |
 | `negotiation.price_first` | after_asks | the trader gave no price: after two asks the agent names its own (when_asked: also as soon as they ask for ours; off: never) |
 | `conversation.finish_flow` | on | an offer reaches a person once, after the agent asked what it could and assumed what it may, with one closing message to the trader |
 | `decide.assume_after_asks` | As Is, non-touch, no graphics card, working, cash, no RAM, no SSD, 14" | what is assumed for a detail still missing after two asks |
@@ -111,8 +112,9 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
-| `pushes.schedule`, `slot_window_minutes` | 10:00 list, 14:00 and 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
-| `pushes.new_only_priority` | off | on: the 14:00 and 17:00 messages carry only urgent rows |
+| `pushes.schedule`, `slot_window_minutes` | 10:00 list, 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
+| `pushes.new_only_priority` | off | on: the 17:00 message carries only urgent rows |
+| `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `versions.pipeline_version` | 0.69.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 

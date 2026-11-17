@@ -1,6 +1,6 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.76.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.77.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 

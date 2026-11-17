@@ -75,7 +75,7 @@ Asked of Grade A offers right after the grade is known, one per message, each qu
 
 ## Counters (`counter_at_target`: auto when every gate holds, else approve)
 
-Three counters on a ladder (DEC-083): the first 5% below NJT's target, the second at target, the third 5% above it, at the walk-away (`negotiation.ladder`), each a step up only after the trader came down since our last one; otherwise our rate stays, which uses no step (DEC-086). Still pushing after our best, or after two "our rate stays" in a row, a person takes over. A counter quotes where the trader stated the price it answers, or their question about ours ("what can you offer me"). Each per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Approve Replies, where the draft says why in plain words, and may edit it; an edited text passes the same checks. It quotes the message where the trader stated the price it answers. At most 2 counters per offer; a trader still pushing after the second goes to a person with the negotiation so far, and hears "Sure sir, will check and get back to you." (DEC-063).
+Three counters on a ladder (DEC-083): the first 5% below NJT's target, the second at target, the third 5% above it, at the walk-away (`negotiation.ladder`), each a step up only after the trader came down since our last one, or pushed without a number ("too low", "you tell me", "increase"): their best price is asked once per offer, then each such push climbs a step (`negotiation.climb_on_push`, DEC-127); a trader only restating their price hears our rate stays, which uses no step (DEC-086). Still pushing after our best, or after two "our rate stays" in a row, a person takes over. A counter quotes where the trader stated the price it answers, or their question about ours ("what can you offer me"). Each per piece, in the trader's own GST terms ("+ GST", "incl. GST" / "GST ke saath", "cash"), rounded down to 100, never above the walk-away (target + 5%). It goes on its own when every gate in `autonomy.auto_counter` holds (DEC-046); otherwise a buyer approves it in Approve Replies, where the draft says why in plain words, and may edit it; an edited text passes the same checks. It quotes the message where the trader stated the price it answers. At most 2 counters per offer; a trader still pushing after the second goes to a person with the negotiation so far, and hears "Sure sir, will check and get back to you." (DEC-063).
 
 | | English | Hinglish |
 |---|---|---|
@@ -111,7 +111,7 @@ Items read from a PDF, a spreadsheet or a picture of a list get the same questio
 
 ## Requirement list (`requirement_list`, autonomy: auto; B3)
 
-Sent after a trader's first reply to a push that left requirements out ("+N more, reply LIST"), or when a trader writes "LIST". Never a price.
+Sent when a trader asks for it: "LIST" (the push's "+N more, reply LIST"), or a question about what NJT is buying (`pushes.full_list_on_reply` off, DEC-127). Never a price.
 
 > We're buying these right now:
 > \- Dell/HP/Lenovo i5 8th/10th, i7 8th, Ryzen 5 5000 series 60 pcs
@@ -134,7 +134,7 @@ Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi ya
 |---|---|---|
 | what NJT needs, how many | the requirement list (above); asked in words, at most once a day ("LIST" always) | `requirement_list`: auto |
 | NJT's price | the counter, when their offer is above target | as the counter |
-| a better price, without a number ("thoda badhao"), or turning down our price ("itna kam nahi hoga", "not possible"; DEC-071: a push on price, never a decline), after our counter | What's your best price? / What's the best you can do? (Hinglish: Aapka best rate kya hai? / Best rate kya hoga?), once per counter | `ask_best_price`: auto |
+| a better price, without a number ("thoda badhao"), or turning down our price ("itna kam nahi hoga", "not possible"; DEC-071: a push on price, never a decline), after our counter | What's your best price? / What's the best you can do? (Hinglish: Aapka best rate kya hai? / Best rate kya hoga?), once per offer; the next push without a number gets the next counter (DEC-127) | `ask_best_price`: auto |
 | payment, pickup, PO, photos, inspection | a holding reply (below) and a row in Trader Questions | `escalation_hold`: auto |
 | anything else | a reply the LLM drafts, or Trader Questions when it can't answer from the facts | `llm_reply`: approve |
 

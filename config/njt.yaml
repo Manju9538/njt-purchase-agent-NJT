@@ -107,6 +107,7 @@ negotiation:                          # TBC: all placeholders until NJT gives li
   ladder: [0.95, 1.00, 1.05]          # DEC-083: counter n = target × ladder[n-1], in the trader's GST terms, rounded down to 100, never above the walk-away; a step up only after the trader came down, else our rate stays. 0.95 and 1.05 (the walk-away) are defaults (TBC)
   max_agent_messages: 5               # DEC-086: a ceiling on counter messages per offer, the 3 steps and up to 2 holds; a trader still pushing after our best, or after max_holds holds in a row, goes to a person with the negotiation (Escalations, DEC-063)
   price_first: after_asks            # DEC-117 (agreed 13 Nov): an offer with no price of the trader's gets ours, on the ladder (its first step), once their rate was asked decide.max_asks times (after_asks); also as soon as they ask for ours (when_asked); never: a person (off). Needs conversation.finish_flow
+  climb_on_push: true                 # DEC-127 (Vishal, 17 Nov): a push on price without a number ("too low", "you tell me") climbs the ladder: their best price asked once per offer, then each push without a number earns the next step; after our best, a person. false: DEC-083/086 as before ("What's your best price?" each counter, then "our rate stays")
   max_holds: 2                        # DEC-086: "our rate stays" in a row (the trader didn't come down) before a person; a hold uses no step. Asks don't count (DEC-034)
   walk_away_factor: null              # null → 1 + tolerance_pct/100
 
@@ -241,8 +242,7 @@ pushes:                               # requirement pushes
   enabled: true                       # on 7 Nov for NJT's test: requirement messages go on the schedule below (while serve runs), or when NJT runs the command; still only to traders ticked opted_in, agent_enabled and pilot
   schedule:                           # DEC-096 (NJT, 7 Nov): India time; each once a day, within slot_window_minutes of its time
     - {at: "10:00", kind: daily}      # the morning list, njt_daily_requirements
-    - {at: "14:00", kind: new}        # what each trader hasn't had today, urgent first, njt_new_requirements
-    - {at: "17:00", kind: new}
+    - {at: "17:00", kind: new}        # what each trader hasn't had today, urgent first, njt_new_requirements (DEC-127, 17 Nov: the 14:00 one dropped)
   slot_window_minutes: 90             # a slot missed by more than this (the agent was off) is skipped, never sent late
   greet_as: Sir                       # the name in the templates' greeting ("Good morning Sir ji!"); null: the Traders tab's name
   untagged_get_all: true              # a trader with no item group ticked gets every group's requirements
@@ -257,6 +257,7 @@ pushes:                               # requirement pushes
   summary_max_chars: 700             # DEC-102: the list in one message; with the template's own text the message stays under Meta's 1,024 characters for a body. Was 300
   stop_words: ["stop", "stop messages", "unsubscribe", "band karo", "mat bhejo"]  # a message that is one of these (any case) opts the trader out; "stop messages" is the push's button
   list_words: ["list"]                # a message that is one of these gets the full requirement list (within the window)
+  full_list_on_reply: false           # DEC-127 (Vishal, 17 Nov): the full list only when the trader asks (LIST, or a question about what NJT is buying); true: also after their first reply to a list cut short (DEC-042)
   templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
     daily: njt_daily_requirements     # DEC-096: the 10:00 list
     new: njt_new_requirements         # DEC-096: 14:00 and 17:00
@@ -384,4 +385,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   templates: {}                       # the groups number's own template names by kind (daily, new, requirement_follow_up); unset: pushes.templates' names
 
 versions:
-  pipeline_version: "0.76.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.77.0"               # on every record, with the model, prompt version and config hash
