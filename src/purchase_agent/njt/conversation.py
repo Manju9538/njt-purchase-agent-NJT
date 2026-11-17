@@ -363,7 +363,7 @@ class Conversation:
 
     def _context(self, chat: str, now: datetime) -> guardrails.Context:
         g, c = self.s.guardrails, self.s.channel
-        last, until = self.store.last_inbound_at(chat), self.store.takeover_until(chat)
+        last, until = self.store.last_window_at(chat), self.store.takeover_until(chat)  # the 24-hour window (DEC-129)
         held = max(filter(None, [datetime.fromisoformat(until) if until else None, self._paused_until(chat)]), default=None)
         return guardrails.Context(
             now=now, kill_env=get_secrets().agent_sending_enabled, kill_sheet=self.sending_enabled,

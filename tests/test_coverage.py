@@ -156,11 +156,62 @@ def test_live_webhooks_get_records(monkeypatch, tmp_path):
     store.close()
 
 
+def test_two_numbers_on_one_agent_each_chat_on_its_own_number(monkeypatch, tmp_path):
+    """DEC-129: the DM number and the groups number run on one agent, on one webhook. Every message gets a record,
+    whichever number it came to: a trader's DM, a message in a group, and a one-to-one message to the groups number,
+    which stays a chat of its own ("groups-dm:"), never mixed into that trader's DM chat. A message to a number the
+    agent doesn't run gets none. Each chat is answered from its own number: a group from the groups number, a DM
+    from the DM number; the group calls go to the groups number. Invented numbers and ids only."""
+    import httpx
+
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    sent = []
+
+    def graph(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"messages": [{"id": f"wamid.out-{len(sent)}"}], "request_id": "r1"})
+
+    transport = httpx.MockTransport(graph)
+    both = meta_cloud.MetaNumbers(
+        MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.PHONE_NUMBER_ID, "token", transport=transport),
+        MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.GROUPS_NUMBER_ID, "token", transport=transport))
+    store = Store(tmp_path / "live.db")
+    dm = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")
+    group = fake_meta.group_message_body("HP 840 G5 i5 8th 8/256 16.8k", number=fake_meta.GROUPS_NUMBER_ID)
+    direct = fake_meta.inbound_body("Lenovo T480 i5 8th 8/256 18k", number=fake_meta.GROUPS_NUMBER_ID)
+    elsewhere = fake_meta.inbound_body("for a number the agent doesn't run", number="999999999999999")
+    for body in (dm, group, direct, elsewhere):
+        store.add_event("meta", "inbound", json.dumps(body))
+    settings = get_settings()
+    records = jobs.Jobs(settings, store, both, pipeline.Pipeline(settings, BrokenSheet(), llm=None)).run()
+
+    first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
+    assert {r.message_id for r in records} == {first(b)["id"] for b in (dm, group, direct)}, records
+    assert store.get_message(first(dm)["id"]).chat_id == fake_meta.TRADER
+    assert store.get_message(first(group)["id"]).chat_id == f"group:{fake_meta.GROUP_ID}"
+    assert store.get_message(first(direct)["id"]).chat_id == f"groups-dm:{fake_meta.TRADER}"
+    assert not store.uncovered_inbound()
+    sent.clear()
+    both.send_text(f"+{fake_meta.TRADER}", "Noted sir")
+    both.send_text(f"group:{fake_meta.GROUP_ID}", "Noted sir")
+    both.send_template(f"group:{fake_meta.GROUP_ID}", "njt_group_daily_requirements", "en", ["Sir", "Dell i5 8th 50"])
+    both.create_group("Invented Traders")
+    dm_path, groups_path = (f"/v27.0/{n}/" for n in (fake_meta.PHONE_NUMBER_ID, fake_meta.GROUPS_NUMBER_ID))
+    assert [p.startswith(dm_path) for p in sent] == [True, False, False, False], sent
+    assert all(p.startswith(groups_path) for p in sent[1:]), sent
+    store.close()
+
+
 def test_meta_group_messages_get_records(monkeypatch, tmp_path):
     """DEC-125 (groups, phase 2a): every message in a trader's group gets a record, in a chat of its own (the group),
     with who wrote it: a member Meta gives a number for, and one it knows only by the business-scoped user id. The
     group's events (created with its invite link, a join request, a member added) are kept for the group setup and
-    get no record. Invented ids only."""
+    get no record. DEC-129: the Trader Groups row arrives mid-pass, as in production (the sheet is read while the
+    messages are), and still a buyer's message is the buyer's, never an offer; on the sheet a member's offer is the
+    row's trader's, with the group's name. Invented ids only."""
     monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
         model="stub", prompt_version="stub", usage=None))
@@ -182,12 +233,19 @@ def test_meta_group_messages_get_records(monkeypatch, tmp_path):
                                          user_id="IN.10000000000000000009")  # an NJT member of the group: a buyer
     store.add_event("meta", "inbound", json.dumps(buyer))
     run = jobs.Jobs(settings, store, channel, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
-    run.talk.group_members = {f"group:{group}": {"919800000001"}}  # as the Trader Groups row lists them
-    records = run.run()
+
+    def sheet():  # what run_once hands over: the sheet's rows, applied after the messages were read
+        run.talk.group_members = {f"group:{group}": {"919800000001"}}  # as the Trader Groups row lists them
+        run.talk.traders[f"group:{group}"] = {"group_id": group, "group_name": "Invented Laptops",
+                                               "trader": "Invented Traders"}
+        return []
+
+    records = run.run(approvals=sheet)
 
     first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]  # noqa: E731
     assert {r.message_id for r in records} == {first(with_phone)["id"], first(bsuid_only)["id"]}, records
     assert all(r.outcome and r.tab for r in records)
+    assert {r.sender for r in records} == {"Invented Traders (group: Invented Laptops)"}, {r.sender for r in records}
     a, b = store.get_message(first(with_phone)["id"]), store.get_message(first(bsuid_only)["id"])
     assert a.chat_id == b.chat_id == f"group:{group}"
     assert (a.sender_phone, a.sender_id) == (f"+{fake_meta.TRADER}", fake_meta.TRADER_BSUID)

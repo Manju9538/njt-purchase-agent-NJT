@@ -502,6 +502,15 @@ class Store:
             out.setdefault(r[0], {})[r[1]] = r[2]
         return out
 
+    def last_window_at(self, chat_id: str) -> str | None:
+        """When the chat's 24-hour window last opened: its latest inbound message; in a group (DEC-129), any member's,
+        an NJT buyer's (kept as an echo) too."""
+        if not chat_id.startswith("group:"):
+            return self.last_inbound_at(chat_id)
+        row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction IN ('inbound', 'echo')",
+                              (chat_id,)).fetchone()
+        return row[0]
+
     def last_inbound_at(self, chat_id: str) -> str | None:
         row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction = 'inbound'",
                               (chat_id,)).fetchone()

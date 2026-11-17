@@ -78,19 +78,20 @@ def _digits(number: str | None) -> str:
 
 
 GROUP = "group:"  # DEC-125: a group's chat id is GROUP + Meta's group id
+GROUPS_DM = "groups-dm:"  # DEC-129: a one-to-one chat on the groups number (meta_cloud.GROUPS_DM)
 
 
 def chat_key(chat: str | None) -> str:
     """A recipient as the allowlist, the staff list and the Traders keys know it: a group by its whole id (never the
     digits inside it, which could look like someone's number), a person by the digits of their number."""
     chat = (chat or "").strip()
-    return chat if chat.startswith(GROUP) else _digits(chat)
+    return chat if chat.startswith((GROUP, GROUPS_DM)) else _digits(chat)
 
 
 def address(chat: str) -> str:
     """Where a chat's messages go: a group as "group:<id>" (the channel writes to it as a group), a person as
     "+<digits>". Never "+group:...", which would read as a number."""
-    return chat if chat.startswith(GROUP) else f"+{chat}"
+    return chat if chat.startswith((GROUP, GROUPS_DM)) else f"+{chat}"
 
 
 def _yes(value) -> bool:

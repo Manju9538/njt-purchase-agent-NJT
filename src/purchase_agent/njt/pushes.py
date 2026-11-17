@@ -170,7 +170,7 @@ class Pushes:
         (groups.push_free_form_in_window)."""
         if not (chat.startswith(guardrails.GROUP) and (self.s.groups or {}).get("push_free_form_in_window", True)):
             return False
-        last = self.store.last_inbound_at(chat)
+        last = self.store.last_window_at(chat)  # any member's message, a buyer's too (DEC-129)
         return bool(last) and now - datetime.fromisoformat(last) < timedelta(hours=self.s.conversation["window_hours"])
 
     def _sent_today(self, phone: str, now: datetime) -> set[str]:

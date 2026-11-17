@@ -27,7 +27,8 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from purchase_agent.config import ROOT, get_secrets
 
 SENT = ROOT / "data" / "out" / "fake_meta_sent.jsonl"
-PHONE_NUMBER_ID = "100000000000001"  # an invented business phone number id
+PHONE_NUMBER_ID = "100000000000001"  # an invented business phone number id (the DM number)
+GROUPS_NUMBER_ID = "100000000000002"  # an invented second number: the groups number (DEC-129)
 DISPLAY_NUMBER = "15550000001"
 TRADER = "919811111111"  # an invented trader number
 TRADER_BSUID = "IN.10000000000000000001"  # an invented business-scoped user id
@@ -108,16 +109,16 @@ def media(version: str, media_id: str, request: Request) -> dict:
 
 # --- the webhook side: invented events, as Meta would POST them ----------------------------------------
 
-def _envelope(value: dict) -> dict:
+def _envelope(value: dict, number: str = PHONE_NUMBER_ID) -> dict:
     return {"object": "whatsapp_business_account",
             "entry": [{"id": "200000000000002", "changes": [{"field": "messages", "value": {
                 "messaging_product": "whatsapp",
-                "metadata": {"display_phone_number": DISPLAY_NUMBER, "phone_number_id": PHONE_NUMBER_ID}, **value}}]}]}
+                "metadata": {"display_phone_number": DISPLAY_NUMBER, "phone_number_id": number}, **value}}]}]}
 
 
 def inbound_body(text: str, frm: str = TRADER, kind: str = "text", name: str = "Invented Trader",
                  at: datetime | None = None, reply_to: str | None = None, file: str | None = None,
-                 phone: bool = True) -> dict:
+                 phone: bool = True, number: str = PHONE_NUMBER_ID) -> dict:
     """kind: text, image or document; file: a document that is one of the invented lists in eval/synthetic/lots/.
     phone=False: Meta shares only the business-scoped user id, no number."""
     message: dict = {"from_user_id": TRADER_BSUID, "id": f"wamid.fake-{uuid.uuid4().hex}",
@@ -135,13 +136,13 @@ def inbound_body(text: str, frm: str = TRADER, kind: str = "text", name: str = "
             media["caption"] = text
         message[kind] = media
     contact = {"profile": {"name": name}, "user_id": TRADER_BSUID, **({"wa_id": frm} if phone else {})}
-    return _envelope({"contacts": [contact], "messages": [message]})
+    return _envelope({"contacts": [contact], "messages": [message]}, number)
 
 
 def group_message_body(text: str, group_id: str = GROUP_ID, frm: str = TRADER, name: str = "Invented Trader",
-                       phone: bool = True, user_id: str = TRADER_BSUID) -> dict:
+                       phone: bool = True, user_id: str = TRADER_BSUID, number: str = PHONE_NUMBER_ID) -> dict:
     """A member's text in a group: Meta adds group_id; the sender is from_user_id, and from when it may share it."""
-    body = inbound_body(text, frm, name=name, phone=phone)
+    body = inbound_body(text, frm, name=name, phone=phone, number=number)
     value = body["entry"][0]["changes"][0]["value"]
     value["messages"][0].update(group_id=group_id, from_user_id=user_id)
     value["contacts"][0]["user_id"] = user_id

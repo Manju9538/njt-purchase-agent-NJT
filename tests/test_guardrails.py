@@ -2086,7 +2086,8 @@ def test_only_the_people_listed_get_into_a_traders_group(tmp_path):
 def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeypatch):
     """DEC-125: a Trader Groups row gets the requirement message as a Traders row does, sent to the group itself:
     plain text while the group's 24-hour window is open (no template to pay for), the template otherwise, and only to
-    a row ticked opted_in. A DM trader's message is unchanged. Invented names, numbers and ids only."""
+    a row ticked opted_in. DEC-129: any member's message opens a group's window, an NJT buyer's too. A DM trader's
+    message is unchanged. Invented names, numbers and ids only."""
     from types import SimpleNamespace
 
     from purchase_agent.core.message import Message
@@ -2108,18 +2109,22 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
 
     monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
     c = Chat(tmp_path)
-    open_, closed, unticked = "group:InventedG1", "group:InventedG2", "group:InventedG3"
+    open_, closed, unticked, by_buyer = "group:InventedG1", "group:InventedG2", "group:InventedG3", "group:InventedG4"
     c.s = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True},
                                  "channel": {**c.s.channel, "allowed_test_recipients": [
-                                     *c.s.channel["allowed_test_recipients"], open_, closed, unticked]}})
+                                     *c.s.channel["allowed_test_recipients"], open_, closed, unticked, by_buyer]}})
     c.talk.s, c.talk.sending_enabled = c.s, True
     row = lambda gid, **more: {"group_name": gid, "group_id": gid.split(":")[1], "trader": "Invented Trader",  # noqa: E731
                                **ENABLED, **more}
     c.talk.traders = {c.chat: {**ENABLED, "name": "Invented Trader", "phone": f"+{c.chat}"},  # a DM trader
-                      open_: row(open_), closed: row(closed), unticked: row(unticked, opted_in="FALSE")}
+                      open_: row(open_), closed: row(closed), unticked: row(unticked, opted_in="FALSE"),
+                      by_buyer: row(by_buyer)}
     c.store.add_message(Message(message_id="g1", source="live", chat_id=open_, chat_name="g", sender="Trader",
                                 sender_role="trader", direction="inbound", sent_at=NOW - timedelta(hours=2),
                                 text="sir kya chahiye aaj?", msg_type="text"))
+    c.store.add_message(Message(message_id="g4", source="live", chat_id=by_buyer, chat_name="g", sender="NJT buyer",
+                                sender_role="staff", direction="echo", sent_at=NOW - timedelta(hours=3),
+                                text="good morning all", msg_type="text"))  # only an NJT buyer wrote: the window is open
     demand = SimpleNamespace(active=[Requirement(req_id="7", type="replenishment", device="laptop",
                                                  brands=frozenset({"dell"}), processors=(), group="laptop", qty=50)])
     channel = Channel()
@@ -2127,5 +2132,6 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     daily = c.s.pushes["templates"]["daily"]
     sent = {to: (kind, what) for kind, to, what in channel.sent}
     assert sent[open_][0] == "text" and "Dell" in sent[open_][1]  # the window is open: plain text, no template
+    assert sent[by_buyer][0] == "text"  # opened by the buyer's message
     assert sent[closed] == ("template", daily) and sent[f"+{c.chat}"] == ("template", daily)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)

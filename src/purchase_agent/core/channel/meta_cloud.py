@@ -62,6 +62,7 @@ STATUSES = {"sent": "pending", "delivered": "delivered", "read": "seen", "failed
 BSUID = re.compile(r"^[A-Z]{2}\.[A-Za-z0-9]{1,128}$")  # a business-scoped user id: country code, a period, the id
 GROUP_FIELDS = {"group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update"}
 GROUP = "group:"  # a group's chat id: GROUP + Meta's group id
+GROUPS_DM = "groups-dm:"  # DEC-129: a one-to-one chat on the groups number, kept apart from the DM number's
 MEDIA_HOSTS = ("fbsbx.com", "facebook.com", "whatsapp.net")  # where Meta's media URLs point; the token goes nowhere else
 
 
@@ -309,7 +310,6 @@ class MetaCloud:
     def answer_join_requests(self, group_id: str, ids: list[str], approve: bool) -> dict:
         return self._call("POST" if approve else "DELETE", f"{group_id}/join_requests",
                           json={"messaging_product": "whatsapp", "join_requests": list(ids)})
-
     def group_info(self, group_id: str, fields: str = "subject,description,participants,join_approval_mode") -> dict:
         return self._call("GET", group_id, params={"fields": fields})
 
@@ -336,3 +336,62 @@ class MetaCloud:
         response = self.http.get(info["url"])
         response.raise_for_status()
         return response.content, info.get("mime_type") or response.headers.get("content-type")
+
+
+def _number(payload: dict) -> str | None:
+    try:
+        return str(payload["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"])
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+class MetaNumbers:
+    """DEC-129: two numbers on one agent and one webhook: the DM number and the groups number (Meta gives the
+    Groups API only to a number not shared with the WhatsApp Business app). A body goes to the number it names; a
+    group chat, and a one-to-one chat on the groups number (GROUPS_DM, never mixed into the trader's DM chat), are
+    answered from the groups number, every other chat from the DM number. The group calls use the groups number."""
+
+    name = "meta"
+
+    def __init__(self, dm: MetaCloud, groups: MetaCloud) -> None:
+        self.dm, self.groups = dm, groups
+        self.phone_number_id = dm.phone_number_id
+
+    def parse(self, kind: str, payload: dict) -> list[Message | Status | Skipped | Unreadable]:
+        if not isinstance(payload, dict) or _number(payload) != self.groups.phone_number_id:
+            return self.dm.parse(kind, payload)  # the DM number's, or another number's (skipped there)
+        return [i.model_copy(update={"chat_id": GROUPS_DM + i.chat_id})
+                if isinstance(i, Message) and i.chat_id and not i.chat_id.startswith(GROUP) else i
+                for i in self.groups.parse(kind, payload)]
+
+    def _for(self, to: str) -> MetaCloud:
+        return self.groups if (to or "").startswith((GROUP, GROUPS_DM)) else self.dm
+
+    def send_text(self, to: str, text: str, client_id: str | None = None, reply_to: str | None = None) -> str:
+        return self._for(to).send_text(to.removeprefix(GROUPS_DM), text, client_id=client_id, reply_to=reply_to)
+
+    def send_template(self, to: str, name: str, language: str, placeholders: list[str],
+                      client_id: str | None = None, sender: str | None = None) -> str:
+        return self._for(to).send_template(to.removeprefix(GROUPS_DM), name, language, placeholders,
+                                           client_id=client_id, sender=sender)
+
+    def fetch_media(self, url: str) -> tuple[bytes, str]:
+        return self.dm.fetch_media(url)  # one app, one token: either number's channel can fetch it
+
+    def create_group(self, subject: str, description: str | None = None, approval: bool = True) -> dict:
+        return self.groups.create_group(subject, description, approval)
+
+    def invite_link(self, group_id: str, reset: bool = False) -> str:
+        return self.groups.invite_link(group_id, reset)
+
+    def join_requests(self, group_id: str) -> list[dict]:
+        return self.groups.join_requests(group_id)
+
+    def answer_join_requests(self, group_id: str, ids: list[str], approve: bool) -> dict:
+        return self.groups.answer_join_requests(group_id, ids, approve)
+
+    def group_info(self, group_id: str, fields: str = "subject,description,participants,join_approval_mode") -> dict:
+        return self.groups.group_info(group_id, fields)
+
+    def groups_list(self) -> list:
+        return self.groups.groups()
