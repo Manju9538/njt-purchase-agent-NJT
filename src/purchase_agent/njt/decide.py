@@ -304,6 +304,14 @@ def _lot_row(r: dict) -> dict:
     }
 
 
+def _list_row(r: dict) -> bool:
+    """DEC-128: an item read from a stock list (a file, a picture of a list, a list pasted as text), not an offer in
+    the list's caption: since DEC-091 a list is one lot row; a row read before lots has no row of its own."""
+    flags = r.get("flags") or ""
+    listed = (r.get("attachment_kind") in DOCUMENTS or r.get("attachment_kind") == "photo" or "text_stock_list" in flags)
+    return r.get("item_index") is not None and listed and "caption_with_list" not in flags
+
+
 def route(records: list[dict]) -> dict[str, list[dict]]:
     """Rows per tab. Every record goes to the Offers Log, and to its own tab when it has one."""
     tabs: dict[str, list[dict]] = {t.name: [] for t in TABS}
@@ -311,8 +319,9 @@ def route(records: list[dict]) -> dict[str, list[dict]]:
         row = _row(r)
         if r["outcome"] == "not_an_offer" and not r.get("attachment_kind"):
             continue  # a greeting, thanks or a deleted message: in the database, not the sheet (DEC-065)
-        if r.get("lot_id"):
-            continue  # a row of a lot: in the lot's quotation, not a sheet row of its own (DEC-091)
+        if r.get("lot_id") or _list_row(r):
+            continue  # a row of a lot: in the lot's quotation, not a sheet row of its own (DEC-091); a row of a list read
+            # before lots: the list's own row covers it, whatever became of it (DEC-107, DEC-128)
         if r["outcome"] == "details_added" or r.get("sheet_hidden"):
             continue  # an answer updates its offer's own row; a price waiting on "which offer?" shows once settled (DEC-077)
         tabs[OFFERS_LOG].append(row)

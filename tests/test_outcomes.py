@@ -106,6 +106,27 @@ def test_answers_and_unsettled_prices_have_no_rows_of_their_own():
     assert shown == {"shown"}, shown
 
 
+def test_a_stock_lists_rows_read_before_lots_never_get_rows_of_their_own():
+    """DEC-128 (17 Nov): a list read before lots (DEC-091) had one record per row. They were removed from the sheet,
+    but a file of theirs copied to Drive at last updated their records, and every row came back (273 rows, 205 "Not in
+    NJT's To Purchase" and 68 "Needs a person", with Escalations rows). The list's own row covers them: a row of a
+    stock list with no lot never gets a sheet row, whatever its outcome. An offer in the list's caption still does."""
+    base = dict(message_id="m1", chat="chat", sender="Trader", sender_phone=None, line_no=None,
+                sent_at="2026-11-11T21:08:00+05:30", item="Dell Latitude 3420 i3-11 8/256", condition="as_is",
+                gst_terms="cash", qty=2, their_price_inr=None, status="priced", target_inr=None, ratio=None, missing="",
+                flags="", attachment_kind="spreadsheet", media_ref="https://drive.google.com/file/d/x/view",
+                sheet_labels="", reason="", tab=OFFERS_LOG)
+    records = [dict(base, record_id="m1-1", item_index=1, outcome="not_in_demand"),
+               dict(base, record_id="m1-2", item_index=2, outcome="needs_human", tab=ESCALATIONS),
+               dict(base, record_id="m1-pic", item_index=1, outcome="not_in_demand", attachment_kind="photo"),
+               dict(base, record_id="m1-text", item_index=4, outcome="not_in_demand", attachment_kind=None,
+                    flags="text_stock_list"),
+               dict(base, record_id="m1-caption", item_index=1, outcome="above_band", flags="caption_with_list"),
+               dict(base, record_id="m1", item_index=None, outcome="document_read", item="")]
+    shown = {name: {r["offer_id"] for r in rows} for name, rows in route(records).items() if rows}
+    assert shown == {OFFERS_LOG: {"m1-caption", "m1"}}, shown
+
+
 def test_the_config_column_says_what_priced_it_and_the_grade_a_answers():
     """DEC-072 (26 Oct): "battery not extracted": it was, but no column showed the Grade A answers. No new
     columns: the config column gives the template's inputs, the screen in inches and the graphics card in words, then
