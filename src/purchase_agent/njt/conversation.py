@@ -1229,7 +1229,8 @@ class Conversation:
                                          "agent can't message this trader)", now)
             elif kind in ("our_price", "best_price") and (pushed := self._countered(chat, a.get("about"))):
                 # a push on price after our counter (DEC-063): our rate once more, then a person. DEC-127: with
-                # negotiation.climb_on_push, their best price asked once per offer, then a push without a number climbs
+                # negotiation.climb_on_push, two pushes without a number per step: the first after each counter hears
+                # "What's your best price?", the second gets the next step
                 climb = bool(self.s.negotiation.get("climb_on_push"))
                 if any(self._step(o)[1] == "person" or o["state"]["counters"] >= self.s.negotiation["max_agent_messages"]
                        for o in pushed):
@@ -1305,16 +1306,9 @@ class Conversation:
         since = min(o["state"]["since"] for o in waiting)
         if any(r["action"] == "ask_best_price" and r["created_at"] >= since for r in self.store.outgoing(EVERY_SEND, chat)):
             return None
-        climb = bool(self.s.negotiation.get("climb_on_push"))
-        if climb and all(o["state"].get("best_asked") for o in waiting):  # DEC-127: once per offer, not per counter
-            return None
-        records = [o["record"] for o in waiting]
-        rid = self._out(chat, [], "ask_best_price", None, replies.best_price(records, self.lang(chat, now), self._seed(chat)),
-                        now, label_models=[replies.label(r) for r in records], reply_to=reply_to)
-        if rid and climb:
-            for o in waiting:
-                self._save(o, best_asked=True)
-        return rid
+        records = [o["record"] for o in waiting]  # DEC-127: once per counter; the next push without a number climbs
+        return self._out(chat, [], "ask_best_price", None, replies.best_price(records, self.lang(chat, now), self._seed(chat)),
+                         now, label_models=[replies.label(r) for r in records], reply_to=reply_to)
 
     def _numberless(self, o: dict) -> bool:
         """DEC-127: the trader's price is what it was at our last counter (they pushed without a new number)."""
@@ -1639,7 +1633,8 @@ class Conversation:
         """DEC-083, DEC-086: the ladder's step for this offer's next counter, and how it moves: first; up (the trader
         came down since our last counter); best (up to the last step); hold (they didn't: our rate stays, using no
         step); person (still pushing after our best, or after negotiation.max_holds holds in a row). DEC-127: a push
-        on price without a number since our last counter (negotiation.climb_on_push) earns the next step too."""
+        on price without a number after we asked their best price since our last counter (negotiation.climb_on_push)
+        earns the next step too: two pushes per step."""
         st, n = o["state"], self.s.negotiation
         top = len(n["ladder"]) - 1
         if not st["counters"]:

@@ -29,7 +29,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
    - still missing after two asks: NJT's defaults are assumed (As Is, non-touch, no graphics card, all working, cash, no RAM, no SSD, the screen from the model's specs or 14"), named in our message with the price ("Assuming …"), and that counter waits for a buyer's approval. The processor and its generation have no default;
    - no price from the trader after two asks: the agent names its own, on the ladder's first step; a trader asking for our rate meanwhile is part of the offer, not a question for a person;
    - Grade A offers: the three checks, paint, screen and battery;
-   - above the band: the ladder, 5% below target, at target, then 5% above, each step after the trader came down, or pushed without a number ("too low", "you tell me"; their best price is asked once first); "our rate stays" when they only restate their price;
+   - above the band: the ladder, 5% below target, at target, then 5% above, each step after the trader came down, or pushed twice without a number ("too low", "you tell me": the first push after a counter hears "What's your best price?", the second gets the next step); "our rate stays" when they only restate their price;
    - Winning: a recap of the offer as the agent has it, subject to confirmation;
    - an offer only a person can price (Ask NJT, Grade B, a processor and RAM type that don't go together, a large lot): the agent first asks what is missing, then hands it over once, with a note in Escalations of what was stated, assumed and not answered and its prices; the trader hears one closing message ("Thanks sir. We have your offer as: … Still to check: … Our team will get back to you shortly."), never a price;
    - a lot: its missing facts asked once (cash or GST bill, where the material is, full lot or part); its offer drafted for a buyer (section 4).
@@ -95,7 +95,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
-| `negotiation.climb_on_push` | on | a push on price without a number climbs the ladder, after one "What's your best price?" per offer |
+| `negotiation.climb_on_push` | on | pushes on price without a number climb the ladder, two per step: the first after each counter hears "What's your best price?", the second gets the next step |
 | `negotiation.price_first` | after_asks | the trader gave no price: after two asks the agent names its own (when_asked: also as soon as they ask for ours; off: never) |
 | `conversation.finish_flow` | on | an offer reaches a person once, after the agent asked what it could and assumed what it may, with one closing message to the trader |
 | `decide.assume_after_asks` | As Is, non-touch, no graphics card, working, cash, no RAM, no SSD, 14" | what is assumed for a detail still missing after two asks |

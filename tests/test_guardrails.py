@@ -240,30 +240,37 @@ def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
     assert "Our target is 16k" in reason and "15.2k" in reason and "16.8k" in reason, reason
 
 
-def test_a_push_without_a_number_climbs_the_ladder_after_one_ask_for_their_best(tmp_path):
+def test_a_push_without_a_number_climbs_the_ladder_after_two_pushes(tmp_path):
     """DEC-127 (17 Nov, the first live test on Meta): "that is too low", "you tell me", "increase your price" and
     "give me your best price" each heard "What's your best price?" or "Our rate stays", so the agent never moved and
-    the trader walked away. A push on price without a number now climbs the ladder: the first hears "What's your best
-    price?" (once per offer); the next steps up to target, the one after to our best; still pushing after our best,
-    a person. A trader restating their price still hears our rate again (DEC-083). Target 16k: 15.2k, 16k, 16.8k."""
+    the trader walked away. A push on price without a number now climbs the ladder, after two pushes each time (Vishal,
+    17 Nov): the first push after a counter hears "What's your best price?", the second gets the next step (target,
+    then our best); still pushing after our best, a person. A trader restating their price still hears our rate again
+    (DEC-083). Target 16k: 15.2k, 16k, 16.8k."""
     from purchase_agent.njt.conversation import EVERY_SEND
 
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = _counter(c, 1)
-    c.says("low", 2, "that is too low", [], asks=("best_price",))
-    asked = [r for r in c.step(3) if r["action"] == "ask_best_price"]
-    c.sent(3)
+
+    def asks_best(mid, minute, text, kind="best_price"):
+        c.says(mid, minute, text, [], asks=(kind,))
+        asked = [r for r in c.step(minute + 1) if r["action"] == "ask_best_price" and r["status"] in ("waiting", "blocked")]
+        c.sent(minute + 1)
+        return asked
+
+    assert asks_best("low", 2, "that is too low")  # push 1: no step yet
     c.says("tell", 4, "you tell me", [], asks=("our_price",))
-    up = _counter(c, 5)
-    c.says("more", 6, "increase your price", [], asks=("best_price",))
-    best = _counter(c, 7)
-    assert asked and "15.2k" in first and "16k" in up and "up to" in up, (asked, first, up)
+    up = _counter(c, 5)  # push 2: the next step
+    assert asks_best("more", 6, "increase your price")  # push 1 after that counter: no step yet
+    c.says("badhao", 8, "kuch toh badhao", [], asks=("best_price",))
+    best = _counter(c, 9)  # push 2: our best
+    assert "15.2k" in first and "16k" in up and "up to" in up, (first, up)
     assert "16.8k" in best and "best" in best.lower(), best
-    c.says("again", 8, "give me your best price", [], asks=("best_price",))
-    c.step(9)
+    c.says("again", 10, "give me your best price", [], asks=("best_price",))
+    c.step(11)
     assert c.offer()["status"] == "escalated" and c.offer()["record"]["outcome"] == "needs_negotiation"
-    assert [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)].count("ask_best_price") == 1
+    assert [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)].count("ask_best_price") == 2
 
 
 def test_two_holds_in_a_row_go_to_a_person(tmp_path):
@@ -730,7 +737,7 @@ def test_three_counters_then_a_person(tmp_path, counters, asks, handed_over):
     the closing message (DEC-118; "will check and get back" before it); a price question during it is part of that
     hand-over, not a separate Needs Reply row.
     A question without a new price after one counter asks for their best price (DEC-127); a second climbs
-    (test_a_push_without_a_number_climbs_the_ladder_after_one_ask_for_their_best)."""
+    (test_a_push_without_a_number_climbs_the_ladder_after_two_pushes)."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
     first = c.offer()
