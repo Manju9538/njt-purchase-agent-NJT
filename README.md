@@ -2,7 +2,7 @@
 
 A WhatsApp purchase agent for NJT (NewJaisa). It reads traders' offers on NJT's purchase number (text, and stock lists sent as files or pictures), prices them against NJT's quotation model, asks for missing details, negotiates within NJT's limits, quotes stock lists as lots for the buyers, and records every offer in the Google Sheet. It never commits NJT to a purchase, a price, a payment or a delivery: a buyer confirms every deal, and approves every lot's offer before it goes.
 
-It runs on NJT's AWS server as the systemd service `njt-purchase-agent`, behind nginx at `https://purchase-agent.newjaisa.com`.
+It runs on NJT's AWS server as the systemd service `njt-purchase-agent`, behind nginx at `https://13-203-52-185.sslip.io/purchase-agent/` (the server's address; Meta's webhook is `https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta`).
 
 ## Start here
 

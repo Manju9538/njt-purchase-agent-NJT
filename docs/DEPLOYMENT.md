@@ -10,7 +10,7 @@ For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed
 - **On NJT's server:**
   - the code in `~/njt-purchase-agent-NJT`, a clone of NJT's repository (branch `main`), with its own Python environment in `.venv`;
   - the systemd service `njt-purchase-agent`, which runs the agent as the `ubuntu` user, starts it with the server and restarts it if it stops;
-  - nginx on ports 80 and 443, which serves `https://purchase-agent.newjaisa.com` and passes requests to the agent on `127.0.0.1:8000`. Nothing else reaches the agent's port.
+  - nginx on port 443, which serves `https://13-203-52-185.sslip.io/purchase-agent/` and passes everything under `/purchase-agent/` to the agent on `127.0.0.1:8000` (every other path is refused). `13-203-52-185.sslip.io` is a name that always points at the server's IP; its HTTPS certificate (Let's Encrypt, renewed by certbot) is for that name only. The name `purchase-agent.newjaisa.com` is listed in nginx but has no DNS record: to use it, add a DNS record for it pointing at the server and a certificate for it (`sudo certbot --nginx -d purchase-agent.newjaisa.com`). Nothing else reaches the agent's port.
 - **Outside services:**
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the shared drive "NJT Quotations" (photos, files and lot quotations);
@@ -48,7 +48,7 @@ On Ubuntu, as the user the agent will run as:
 4. **The secrets:** copy `.env.example` to `.env` and fill in the values from section 2; put the Google key in `~/njt-secrets/`.
 5. **Check the install:** `uv run pytest`. Every test should pass. The pricing tests read NJT's pricing files from `data/raw/pricing/` and are skipped if those files are absent.
 6. **The service:** a systemd unit with `User=` that user, `WorkingDirectory=` the code folder, `ExecStart=<code folder>/.venv/bin/python -m purchase_agent.serve --log data/logs/serve.log` and `Restart=always`; then `sudo systemctl enable --now njt-purchase-agent`.
-7. **nginx:** a site for the agent's hostname that serves HTTPS and passes everything to `http://127.0.0.1:8000`.
+7. **nginx:** a site for the server's hostname that serves HTTPS (certbot) and passes `/purchase-agent/` to `http://127.0.0.1:8000/` (on NJT's server: `/etc/nginx/sites-available/njt-purchase-agent` with `snippets/njt-purchase-agent.conf`).
 
 `data/` (messages, records, cached files) and `.env` never leave the server and are never copied into the code.
 
@@ -78,7 +78,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
 2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `telemetry: on (Axiom dataset njt-agent)` when the token is set, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
-3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://purchase-agent.newjaisa.com/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`. Check it with `uv run python -m purchase_agent.webhook.subscriptions show`: the app's URL, its fields (it names any that are missing) and where Meta sends the number's webhooks.
+3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`. Check it with `uv run python -m purchase_agent.webhook.subscriptions show`: the app's URL, its fields (it names any that are missing) and where Meta sends the number's webhooks.
 4. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
    - the Offers Log has a row;
@@ -92,7 +92,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | Take over a chat | reply to the trader from the WhatsApp Business app on the purchase number: when the trader wrote in the last 24 hours, or has an offer or question open, the agent steps back from that chat for 12 hours (`conversation.echo_takeover_hours`, `guardrails.takeover_pause_hours`). Replies from WhatsApp for Windows or WearOS don't reach the agent (Meta doesn't pass them on), so use the phone, WhatsApp Web or another linked app. To keep the agent out of a chat for good, untick `agent_enabled` for that trader |
 | Approve a counter or a lot's offer | tick `approve` on Approve Replies; to change the wording first, type it in `edited_text` (a lot's offer can't go above the drafted amount). It goes within a few seconds |
 | Make a lot's offer | type it in `our_offer` on the lot's row of the Lots tab (lakhs, in the trader's terms); it is drafted in Approve Replies for a tick |
-| See that it is running | the Control tab's `last_job_run` is updated at least every 5 minutes and shows the `pipeline_version`; `systemctl status njt-purchase-agent`; `curl http://127.0.0.1:8000/health` on the server |
+| See that it is running | the Control tab's `last_job_run` is updated at least every 5 minutes and shows the `pipeline_version`; `systemctl status njt-purchase-agent`; `curl http://127.0.0.1:8000/health` on the server, or `https://13-203-52-185.sslip.io/purchase-agent/health` from anywhere |
 | Restart it | `sudo systemctl restart njt-purchase-agent` (a pass in progress finishes first) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Find a backup | `data/backups/`: a copy of the database every day, the last 14 kept |
