@@ -2135,3 +2135,27 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     assert sent[by_buyer][0] == "text"  # opened by the buyer's message
     assert sent[closed] == ("template", daily) and sent[f"+{c.chat}"] == ("template", daily)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)
+
+
+def test_with_live_sending_off_the_test_numbers_can_come_from_the_servers_env(tmp_path, monkeypatch):
+    """DEC-131: with live sending off only the test numbers get messages: the config's list, and the numbers in
+    .env's ALLOWED_TEST_RECIPIENTS (comma-separated), so real numbers never enter the repo. A trader ticked in the
+    Traders tab and on neither list gets nothing, not even a draft; the buyers' alerts follow the same list.
+    Invented numbers only."""
+    from types import SimpleNamespace
+
+    from purchase_agent.njt import alerts, conversation
+    from purchase_agent.njt.guardrails import recipient_problems
+
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"channel": {**c.s.channel, "live_sending": False}})
+    c.talk.s = c.s
+    tester, trader = "919822222222", "919833333333"
+    c.talk.traders = {tester: ENABLED, trader: ENABLED}
+    secrets = SimpleNamespace(agent_sending_enabled=True, allowed_test_recipients=" +91 98222 22222 , +91 98444 44444")
+    for module in (conversation, alerts):
+        monkeypatch.setattr(module, "get_secrets", lambda: secrets)
+    assert not recipient_problems(f"+{tester}", c.talk._context(tester, NOW))
+    assert recipient_problems(f"+{trader}", c.talk._context(trader, NOW)) == [
+        "during testing the agent only messages the test numbers"]
+    assert {"919811111111", tester, "919844444444"} <= alerts.Alerts(c.s, c.store, None)._switches(True).allowed

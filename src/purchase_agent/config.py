@@ -156,6 +156,8 @@ class Secrets(BaseSettings):
     openai_api_key: SecretStr | None = None
     google_sa_json: str | None = None  # path to the service account's JSON key (outputs.google_service_account_json_env)
     agent_sending_enabled: bool = False  # the kill switch's .env half (AGENT_SENDING_ENABLED); the Control tab is the other
+    allowed_test_recipients: str | None = None  # DEC-131: test numbers, comma-separated, beside channel.allowed_test_recipients:
+    # the ones that get messages while channel.live_sending is off; here, real numbers stay out of the repo
     telemetry_token: SecretStr | None = None  # DEC-100: the developers' Axiom ingest token; without it nothing is logged there
     meta_access_token: SecretStr | None = None  # DEC-124: the system user's permanent token for Meta's Cloud API
     meta_app_secret: SecretStr | None = None  # DEC-124: the Meta app's secret; webhooks signed with it are kept, no others

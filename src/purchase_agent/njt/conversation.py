@@ -362,12 +362,13 @@ class Conversation:
         return "Agent will counter" if r.get("outcome") == "above_band" else "Open"
 
     def _context(self, chat: str, now: datetime) -> guardrails.Context:
-        g, c = self.s.guardrails, self.s.channel
+        g, c, secrets = self.s.guardrails, self.s.channel, get_secrets()
         last, until = self.store.last_window_at(chat), self.store.takeover_until(chat)  # the 24-hour window (DEC-129)
         held = max(filter(None, [datetime.fromisoformat(until) if until else None, self._paused_until(chat)]), default=None)
         return guardrails.Context(
-            now=now, kill_env=get_secrets().agent_sending_enabled, kill_sheet=self.sending_enabled,
-            live_sending=bool(c["live_sending"]), allowed={guardrails.chat_key(n) for n in c.get("allowed_test_recipients") or []},
+            now=now, kill_env=secrets.agent_sending_enabled, kill_sheet=self.sending_enabled,
+            live_sending=bool(c["live_sending"]),
+            allowed=guardrails.test_numbers(c, getattr(secrets, "allowed_test_recipients", None)),  # DEC-131
             staff={guardrails.chat_key(n) for n in c.get("njt_staff_numbers") or []}, trader=self.traders.get(chat),
             pilot_only=bool(c.get("pilot_traders_only")), takeover_until=held,
             last_inbound_at=datetime.fromisoformat(last) if last else None, window_hours=self.s.conversation["window_hours"],

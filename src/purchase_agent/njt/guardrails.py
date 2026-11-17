@@ -7,7 +7,7 @@ A message may go only if:
 - the kill switch is off on both sides: AGENT_SENDING_ENABLED in .env and the Control tab's sending_enabled;
 - the recipient passes (`recipient_problems`): never an NJT staff number; always a trader whose agent_enabled
   is ticked in the Traders tab (and pilot, with pilot_traders_only); and while channel.live_sending is false,
-  also one of channel.allowed_test_recipients;
+  also one of channel.allowed_test_recipients or .env's ALLOWED_TEST_RECIPIENTS (DEC-131);
 - no person is handling the chat (takeover), and free text stays inside the 24-hour window; a template
   (a push or follow-up) goes only to a trader whose opted_in is ticked (Hard rule 1);
 - it contains no banned phrase, in any case (no commitment: never "confirmed", "PO", "payment", "dispatch"...);
@@ -122,6 +122,13 @@ def prices(text: str, numbers: set[str]) -> list[float]:
 def _banned(text: str, phrases: list[str]) -> list[str]:
     low = text.lower()
     return [p.strip() for p in phrases if re.search(rf"(?<!\w){re.escape(p.strip().lower())}(?!\w)", low)]
+
+
+def test_numbers(channel: dict, extra: str | None = None) -> set[str]:
+    """DEC-131: who gets messages while channel.live_sending is off: channel.allowed_test_recipients, and extra (.env's
+    ALLOWED_TEST_RECIPIENTS, comma-separated), which keeps real numbers out of the repo."""
+    return {chat_key(n) for n in [*(channel.get("allowed_test_recipients") or []), *(extra or "").split(",")]
+            if chat_key(n)}
 
 
 def recipient_problems(phone: str, c: Context) -> list[str]:

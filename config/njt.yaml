@@ -185,8 +185,8 @@ channel:
     waba_id: "1687977186077891"        # NJT's WhatsApp (messaging) account; not secret
     app_id: "4030801167216868"         # the Meta app "Newjaisa Technologies API": webhook.subscriptions show reads its webhook with it
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
-  live_sending: true                  # on for the pilot; only the agent's owner sets it. Still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
-  allowed_test_recipients: []         # E.164 test numbers that may get messages while live_sending is off
+  live_sending: false                 # DEC-131 (17 Nov): off, NJT monitors only: no message of any kind to a trader (no reply, greeting or requirement message), nothing drafted to go later; every message still read and recorded, every offer to a person. On for the pilot (only the agent's owner sets it): still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
+  allowed_test_recipients: []         # E.164 test numbers that may get messages while live_sending is off; real ones go in .env's ALLOWED_TEST_RECIPIENTS (DEC-131), out of the repo
   pilot_traders_only: true            # record everyone, reply only to pilot traders
   njt_staff_numbers: []               # forwarded offers from these are tagged forwarded_by; never auto-replied
 
@@ -386,4 +386,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   templates: {}                       # the groups number's own template names by kind (daily, new, requirement_follow_up); unset: pushes.templates' names
 
 versions:
-  pipeline_version: "0.80.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.81.0"               # on every record, with the model, prompt version and config hash

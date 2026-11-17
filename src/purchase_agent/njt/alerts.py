@@ -145,7 +145,7 @@ class Alerts:
         return sent
 
     def _switches(self, sheet_switch: bool) -> guardrails.AlertContext:
-        c = self.s.channel
-        return guardrails.AlertContext(kill_env=get_secrets().agent_sending_enabled, kill_sheet=sheet_switch,
+        c, secrets = self.s.channel, get_secrets()
+        return guardrails.AlertContext(kill_env=secrets.agent_sending_enabled, kill_sheet=sheet_switch,
                                        live_sending=bool(c["live_sending"]),
-                                       allowed={guardrails._digits(n) for n in c.get("allowed_test_recipients") or []})
+                                       allowed=guardrails.test_numbers(c, getattr(secrets, "allowed_test_recipients", None)))

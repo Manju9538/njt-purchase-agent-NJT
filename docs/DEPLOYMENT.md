@@ -28,7 +28,7 @@ For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed
 | The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` (set on the server since 14 Nov) |
 | A GitHub login that may read NJT's repository (a personal access token, or a deploy key on the server) | GitHub | asked for by `git pull` when updating (section 7) |
 
-`.env` sits in the code folder. The sending switch is there too: `AGENT_SENDING_ENABLED=true` only when the agent should send.
+`.env` sits in the code folder. The sending switch is there too: `AGENT_SENDING_ENABLED=true` only when the agent should send. So are the test numbers that still get messages while `channel.live_sending` is off: `ALLOWED_TEST_RECIPIENTS`, with the country code, separated by commas (kept out of the code).
 
 Share these with the service account's email (it ends in `iam.gserviceaccount.com`):
 
@@ -61,7 +61,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `channel.provider` | `meta`: Meta's Cloud API on NJT's number; `fake`: the local stand-in, for development | `meta` |
 | `channel.number` | the purchase number, country code first, no `+` | `917619278001` |
 | `channel.meta.phone_number_id`, `channel.meta.waba_id` | the number's id and NJT's WhatsApp account's id on Meta (not secret) | as set |
-| `channel.live_sending` | on: the agent may message pilot traders; off: only the numbers in `allowed_test_recipients` | on |
+| `channel.live_sending` | on: the agent may message pilot traders; off: only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`). Off, nothing is sent to traders and every offer goes to a person; messages are still read and recorded | off (monitoring only, 17 Nov) |
 | `channel.pilot_traders_only` | reply only to traders ticked `pilot` on the Traders tab (everyone is still recorded) | on |
 | `channel.njt_staff_numbers` | NJT staff who forward offers from groups: their messages are tagged, never answered | none yet |
 | `outputs.google_sheet_id`, `outputs.real_data_sheet_id` | the agent sheet's id (from its link), the same in both | the agent sheet |
