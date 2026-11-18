@@ -77,7 +77,7 @@ The earlier follow-up (`njt_requirement_followup`, sent once a day after a push 
 
 ## 2a. `njt_requirement_list_1` to `njt_requirement_list_7` (one requirement per line)
 
-Submitted 18 Nov 2026, because NJT found the one-line list hard to read. The agent doesn't use them yet: the 10:00 and 17:00 messages use the two templates above until the change that sends these is built.
+Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. The agent doesn't use them yet: the 10:00 and 17:00 messages use the two templates above until the change that sends these is built.
 
 A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. The 10:00 and 17:00 messages share one wording, with the time of day in {{2}}.
 
