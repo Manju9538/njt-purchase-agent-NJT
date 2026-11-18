@@ -25,11 +25,25 @@ BUTTONS = {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": t}
                                           for t in ("Stock hai", "Stock nahi hai", "Stop messages")]}
 LIST = "Dell/HP i5 8th/10th 50 pcs | HP 840 G5/G6 i5 40 pcs | +2 more, reply LIST"  # invented samples
 SHEET = "https://docs.google.com/spreadsheets/d/example"
+HEADER = {"type": "HEADER", "format": "TEXT", "text": "NewJaisa requirements"}
+LINES = ("Dell Latitude 5490/5400 i5 8th 50 pcs", "HP EliteBook 840 G5/G6 i5 8th 40 pcs",  # invented samples
+         "(Urgent) Lenovo ThinkPad T480 i5 8th 20 pcs", "HP ProBook 440 G8 i5 11th 30 pcs", "Dell/HP i5 10th 25 pcs",
+         "Lenovo ThinkPad E14 i5 10th 15 pcs", "desktop Dell OptiPlex 7070 i5 9th 10 pcs")
 
 
 def _body(text: str, *samples: str) -> dict:
     assert text.count("{{") == len(samples), text
     return {"type": "BODY", "text": text, "example": {"body_text": [list(samples)]}}
+
+
+def _list(n: int) -> dict:
+    """The requirement list one per line, numbered (18 Nov): a variable can't hold a line break or be sent
+    empty, so the lines are the template's own and there is one template per list length, 1 to 7
+    (pushes.max_requirements_per_push); one wording for 10:00 and 17:00, {{2}} the time of day."""
+    lines = "\n".join(f"{i}. {{{{{i + 2}}}}}" for i in range(1, n + 1))
+    return _body("Hi {{1}} ji, {{2}}! Hamari requirements ye hain:\n\n" + lines + "\n\nAapke paas stock ho to model, "
+                 "config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.",
+                 "Ramesh", "good morning", *LINES[:n])
 
 
 TEMPLATES = {  # name: (the category asked for, components); Meta approved all six as marketing on 16 Nov 2026
@@ -51,6 +65,7 @@ TEMPLATES = {  # name: (the category asked for, components); Meta approved all s
     "njt_daily_summary": ("UTILITY", [_body(
         "Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.",
         "18 Oct", "42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent", SHEET)]),
+    **{f"njt_requirement_list_{n}": ("MARKETING", [HEADER, _list(n), STOP, BUTTONS]) for n in range(1, 8)},  # 18 Nov
 }
 
 

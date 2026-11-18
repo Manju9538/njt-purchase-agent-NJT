@@ -75,6 +75,35 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 
 The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the next morning's list is the reminder. It stays out of the submission unless NJT wants it.
 
+## 2a. `njt_requirement_list_1` to `njt_requirement_list_7` (one requirement per line)
+
+Submitted 18 Nov 2026, because NJT found the one-line list hard to read. The agent doesn't use them yet: the 10:00 and 17:00 messages use the two templates above until the change that sends these is built.
+
+A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. The 10:00 and 17:00 messages share one wording, with the time of day in {{2}}.
+
+Header: `NewJaisa requirements`
+
+Body (`njt_requirement_list_3`; the others differ only in the number of lines):
+> Hi {{1}} ji, {{2}}! Hamari requirements ye hain:
+>
+> 1\. {{3}}
+> 2\. {{4}}
+> 3\. {{5}}
+>
+> Aapke paas stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.
+
+Footer: `Reply STOP to stop these messages`
+
+Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
+
+| Variable | Meaning | Sample |
+|---|---|---|
+| {{1}} | the greeting name (`pushes.greet_as`, "Sir") | Ramesh |
+| {{2}} | the time of day's greeting | good morning |
+| {{3}} onwards | one requirement each, on its own line; urgent ones first, marked `(Urgent)` | Dell Latitude 5490/5400 i5 8th 50 pcs |
+
+The whole message with its lines filled in must stay within Meta's 1,024 characters for a body, so a very long line is shortened.
+
 ## 3. `njt_offer_followup`
 
 For a trader who went quiet after NJT's counter, when the 24-hour window has closed. The price in {{3}} must pass the same guardrail as any price message: it must be the computed counter, never above walk-away.
