@@ -265,7 +265,8 @@ def _all_flagged(records: list[dict], flag: str) -> bool:
 
 # DEC-084: every missing detail in one numbered message; a follow-up lists only what is still missing
 # DEC-091: a lot's own facts, asked once with the list's holding reply; never a price
-LOT_FACTS = {"gst": {"en": "Cash or with GST bill?", "hi": "Cash ya GST bill ke saath?"},
+LOT_FACTS = {"rate": {"en": "What's your rate?", "hi": "Rate kya hai?"},  # DEC-143: a large lot's, when it has none
+             "gst": {"en": "Cash or with GST bill?", "hi": "Cash ya GST bill ke saath?"},
              "location": {"en": "Where is the material?", "hi": "Maal kahan hai?"},
              "full_lot": {"en": "Full lot only, or can we take part of it?",
                           "hi": "Pura lot hi dena hai, ya kuch part bhi de sakte hain?"}}

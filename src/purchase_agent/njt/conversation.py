@@ -1444,6 +1444,9 @@ class Conversation:
                                           lot["lot"].get("list_price")]))
             facts = [f for f in lots.FACTS if f not in lots.stated(said)]
             text = replies.lot_hold(facts, self.lang(chat, now), self._seed(chat), texts)
+        elif kind == "offer" and reply_to and mode(self.s, "lot_facts") != "off" and self._large_first() \
+                and (big := self._large_lot_facts(chat, reply_to)) is not None:
+            text = replies.lot_hold(big, self.lang(chat, now), self._seed(chat), texts)  # a large lot (DEC-143)
         sent = self._out(chat, [], action, None, text, now, reply_to=None if kind == "greeting" else reply_to)
         if sent and lot and facts:
             self.store.save_records([{**lot, "lot": {**lot["lot"], "asked": facts, "asked_at": now.isoformat()}}])
@@ -1599,13 +1602,31 @@ class Conversation:
     def _collects_first(self, r: dict, prev: dict | None) -> bool:
         """DEC-118 (finish the flow, DEC-085): an offer only a person can price (Ask NJT, Grade B, an impossible
         config, a large lot) is asked what it lacks first and handed over once, at the end: when it lacks something
-        the agent can ask, or the agent was already asking about it. Never a stock list's row."""
+        the agent can ask, or the agent was already asking about it. Never a stock list's row. Not a large lot with
+        decide.large_lot_first facts (DEC-143): a buyer at once, the trader asked only the lot's facts."""
         if not self.s.conversation.get("finish_flow") or r.get("item_index") is None or _listed({"record": r}):
             return False
-        only_a_person = (r.get("outcome") in ("ask_njt", "large_lot") or r.get("status") == "grade_b"
+        kinds = ("ask_njt",) if self._large_first() else ("ask_njt", "large_lot")
+        only_a_person = (r.get("outcome") in kinds or r.get("status") == "grade_b"
                          or "impossible_config" in _flags(r))
         talked = bool(prev and (prev["state"]["asked"] or prev["state"]["counters"]))
         return only_a_person and bool(_missing(r) or talked)
+
+    def _large_first(self) -> bool:
+        """DEC-143: a large lot goes to a buyer at once, with one message asking the lot's facts."""
+        return (self.s.decide.get("large_lot_first") or "collect") == "facts"
+
+    def _large_lot_facts(self, chat: str, reply_to: str) -> list[str] | None:
+        """DEC-143: the facts a message's large lots didn't give (the rate when any has none, then cash or GST bill,
+        where the material is, full lot or part); None when the message offered no large lot."""
+        everything = (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED)
+        big = [o["record"] for o in self.store.offers(chat, everything)
+               if o["record"].get("message_id") == reply_to and o["record"].get("outcome") == "large_lot"]
+        if not big:
+            return None
+        said = (self.store.get_message(reply_to) or Message.model_construct(text="")).text or ""
+        rate = ["rate"] if any(r.get("their_price_inr") is None for r in big) else []
+        return rate + [f for f in lots.FACTS if f not in lots.stated(said)]
 
     def _countered(self, chat: str, about: str | None = None) -> list[dict]:
         """The chat's offers we have countered and that are still above the band: a negotiation in progress. Only

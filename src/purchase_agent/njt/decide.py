@@ -185,7 +185,8 @@ _NEXT_STEP = {
     "impossible_config": "CPU and RAM don't go together: confirm with the trader",
     "ask_njt": "Not in the pricing sheet: price it by hand",
     "grade_b": "Grade B is not priced: a buyer decides",
-    "large_lot": "Large lot: a buyer handles it (priced for reference)",
+    "large_lot": "Large lot: a buyer handles it (priced for reference); the trader's answers to the agent's questions "
+                 "are in the chat",
     "unclear_after_ask": "The trader didn't answer the agent's question: follow up yourself",
     "needs_negotiation": "Negotiate with the trader yourself: their prices, our target and the most we can pay are "
                          "in the reason",

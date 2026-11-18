@@ -85,6 +85,7 @@ demand:
 decide:
   large_lot_qty: 100                  # TBC
   large_lot_value_inr: 500000         # TBC
+  large_lot_first: facts              # DEC-143 (18 Nov): a text offer over either size goes to a buyer at once, with one message: "Noted sir" and the lot's facts it didn't give (the rate if none, cash or GST bill, where the material is, full lot or part), no per-model questions; collect: asked everything it lacks first (DEC-118). TBC with NJT
   text_list_over_items: 15            # DEC-061, DEC-094: a text message offering more items than this is a lot pasted as text: quoted on the Lots tab like a file, the list reply, no counters
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up

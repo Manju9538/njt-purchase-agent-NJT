@@ -2366,3 +2366,36 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     [(kind, _, text)] = channel.sent
     assert kind == "text" and text == filled.replace(placeholders[1], "good morning"), text
     assert not problems(msg(text, "requirement_push", walk=None), ctx(label_numbers=label_numbers(["Dell", "HP", "Lenovo"])))
+
+
+@pytest.mark.parametrize("first, text, price, asked", [
+    ("facts", "HP 840 G7 i5 10th 600 pcs available, display checking", None, ["rate", "gst", "location", "full_lot"]),
+    ("facts", "HP 840 G7 i5 10th 600 pcs 14.5k with gst bill, full lot only", 14500.0, ["location"]),
+    ("collect", "HP 840 G7 i5 10th 600 pcs available, display checking", None, None),
+], ids=["no price", "price and terms given", "asked first as before"])
+def test_a_large_lot_goes_to_a_buyer_at_once_with_one_message_for_its_facts(tmp_path, first, text, price, asked):
+    """DEC-143 (18 Nov): offers of hundreds of units, sold as seen, got three rounds of per-model questions (screen,
+    touch, graphics card) before reaching a buyer as large lots (DEC-118 asked first). A text offer over the large-lot
+    size goes to a buyer at once; the trader hears one message: "Noted sir" and the lot's facts it didn't give (the
+    rate when none, cash or GST bill, where the material is, full lot or part), never a model's specs.
+    decide.large_lot_first collect keeps DEC-118's way."""
+    from purchase_agent.njt.replies import LOT_FACTS, OFFER_HOLD
+
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"decide": {**c.s.decide, "large_lot_first": first}})
+    c.talk.s = c.s
+    big = item(outcome="large_lot", tab="Escalations", qty=600, their_price_inr=price, missing="screen_in, touch, gpu_gb",
+               extracted={**item()["extracted"], "brand": "HP", "model_raw": "840 G7",
+                          "price_text": "14.5k" if price else None, "gst_terms": "plus_gst" if price else "unknown"})
+    c.says("lot", 0, text, [big])
+    out = c.step(1)
+    if asked is None:
+        assert [r["action"] for r in out] == ["ask_missing"] and c.offer()["status"] == "open", out
+        return
+    assert c.offer()["status"] == "escalated"
+    [hold] = out
+    assert (hold["action"], hold["reply_to"]) == ("offer_hold", "lot"), hold
+    assert hold["text"].startswith(OFFER_HOLD["en"][0]), hold["text"]
+    assert [f for f in LOT_FACTS if LOT_FACTS[f]["en"] in hold["text"]] == asked, hold["text"]
+    assert not any(q in hold["text"] for q in ("Screen size", "touch", "graphics")), hold["text"]
+    assert not problems(msg(hold["text"], "offer_hold", walk=None), ctx())
