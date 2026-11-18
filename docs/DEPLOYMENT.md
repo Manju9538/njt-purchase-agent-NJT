@@ -61,8 +61,8 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `channel.provider` | `meta`: Meta's Cloud API on NJT's number; `fake`: the local stand-in, for development | `meta` |
 | `channel.number` | the purchase number, country code first, no `+` | `917619278001` |
 | `channel.meta.phone_number_id`, `channel.meta.waba_id` | the number's id and NJT's WhatsApp account's id on Meta (not secret) | as set |
-| `channel.live_sending` | on: the agent may message pilot traders; off: only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`). Off, nothing is sent to traders and every offer goes to a person; messages are still read and recorded | off (monitoring only, 17 Nov) |
-| `channel.pilot_traders_only` | reply only to traders ticked `pilot` on the Traders tab (everyone is still recorded) | on |
+| `channel.live_sending` | on: the agent may message traders ticked `agent_enabled`; off: only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`). Off, nothing is sent to traders and every offer goes to a person; messages are still read and recorded | on (every trader, 18 Nov) |
+| `channel.pilot_traders_only` | reply only to traders ticked `pilot` on the Traders tab (everyone is still recorded) | off (every trader, 18 Nov) |
 | `channel.njt_staff_numbers` | NJT staff who forward offers from groups: their messages are tagged, never answered | none yet |
 | `outputs.google_sheet_id`, `outputs.real_data_sheet_id` | the agent sheet's id (from its link), the same in both | the agent sheet |
 | `pricing.master_sheet_id`, `pricing.template_sheet_id`, `demand.to_purchase_sheet_id` | NJT's files on Drive, read only | as set |

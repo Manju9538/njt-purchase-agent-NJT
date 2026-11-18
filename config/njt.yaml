@@ -193,9 +193,9 @@ channel:
     waba_id: "1687977186077891"        # NJT's WhatsApp (messaging) account; not secret
     app_id: "4030801167216868"         # the Meta app "Newjaisa Technologies API": webhook.subscriptions show reads its webhook with it
   webhook_db: data/processed/live.db  # webhook events, live messages and their records (SQLite)
-  live_sending: false                 # DEC-131 (17 Nov): off, NJT monitors only: no message of any kind to a trader (no reply, greeting or requirement message), nothing drafted to go later; every message still read and recorded, every offer to a person. On for the pilot (only the agent's owner sets it): still only to traders ticked agent_enabled (and pilot) in the Traders tab, with the kill switch on
+  live_sending: true                  # DEC-145 (18 Nov): on, live for every trader ticked agent_enabled on the Traders tab, with the kill switch on: replies, greetings and the 10:00 and 17:00 requirement messages (to those ticked opted_in). Off (DEC-131, 17 Nov to 18 Nov): monitoring only, no message of any kind to a trader, only the test numbers
   allowed_test_recipients: []         # E.164 test numbers that may get messages while live_sending is off; real ones go in .env's ALLOWED_TEST_RECIPIENTS (DEC-131), out of the repo
-  pilot_traders_only: true            # record everyone, reply only to pilot traders
+  pilot_traders_only: false           # DEC-145: every trader ticked agent_enabled, pilot or not; true: reply only to traders ticked pilot (everyone is still recorded)
   njt_staff_numbers: []               # forwarded offers from these are tagged forwarded_by; never auto-replied
 
 po_tracking:                          # DEC-028: NJT's purchase lead's measure, from To Purchase only

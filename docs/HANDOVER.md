@@ -90,8 +90,8 @@ Every rule is a setting, with a comment saying what it does.
 
 | Setting | Now | What it does |
 |---|---|---|
-| `channel.live_sending` | off (monitoring only, 17 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
-| `channel.pilot_traders_only` | on | replies only to traders ticked `pilot` (everyone is still recorded) |
+| `channel.live_sending` | on (every trader, 18 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
+| `channel.pilot_traders_only` | off (every trader, 18 Nov) | on: replies only to traders ticked `pilot` (everyone is still recorded) |
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
