@@ -465,9 +465,12 @@ class Conversation:
             prev = prev or reopened
             self._file(m, r, prev, reopened, which, out, filed)
         asks = next((r["asks"] for r in records if r.get("asks")), [])  # questions for NJT: answered after the quiet window
-        who = bool(replies.WHO_IS.search(m.text or ""))
+        other = [a for a in asks if a["kind"] == "other"]
+        identity = [a for a in other if replies.WHO_ASKED.search(a.get("summary") or "")]  # in any words (DEC-144)
+        who = bool(identity) or bool(replies.WHO_IS.search(m.text or ""))
         if who:  # NJT's fixed answer covers it: no reply in the agent's own words as well (DEC-133)
-            asks = [a for a in asks if a["kind"] != "other"]
+            gone = identity or (other if len(other) == 1 else [])  # another question in it still gets its answer
+            asks = [a for a in asks if a not in gone]
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
@@ -1432,8 +1435,10 @@ class Conversation:
         covering = BURST_HOLDS if action in BURST_HOLDS else {action}
         last = next((r for r in reversed(sent) if r["action"] in covering
                      and now - datetime.fromisoformat(r["created_at"]) < within), None)
-        if last and not [r for r in sent if datetime.fromisoformat(r["created_at"]) > datetime.fromisoformat(last["created_at"])]:
-            return False  # a burst: nothing went since that one, so it covers this one too (DEC-082)
+        if last and kind != "who" and not [r for r in sent if datetime.fromisoformat(r["created_at"])
+                                         > datetime.fromisoformat(last["created_at"])]:
+            return False  # a burst: nothing went since that one, so it covers this one too (DEC-082); never who we
+            # are: asked again, it is answered again (DEC-144)
         text = replies.pick(texts, self.lang(chat, now), self._seed(chat))
         lot = (next((r for r in self.store.records_for(reply_to) if r.get("lot")), None)
                if kind in ("list", "offer") and reply_to else None)  # a lot, a file's or a text's (DEC-094)

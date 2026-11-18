@@ -2170,7 +2170,8 @@ def _not_an_offer() -> list[dict]:
 
 
 @pytest.mark.parametrize("text, action", [
-    ("who is this?", "who_reply"), ("Aap kaun ho", "who_reply"), ("Stock hai", "stock_reply"),
+    ("who is this?", "who_reply"), ("Aap kaun ho", "who_reply"), ("Kaun?", "who_reply"), ("aap kis company se ho", "who_reply"),
+    ("how did you get my number", "who_reply"), ("which company laptop chahiye", None), ("Stock hai", "stock_reply"),
     ("Lot available sir", "stock_reply"), ("Stock nahi hai", None), ("ok", None),
 ])
 def test_who_is_this_and_stock_hai_get_their_fixed_answers(tmp_path, text, action):
@@ -2399,3 +2400,24 @@ def test_a_large_lot_goes_to_a_buyer_at_once_with_one_message_for_its_facts(tmp_
     assert [f for f in LOT_FACTS if LOT_FACTS[f]["en"] in hold["text"]] == asked, hold["text"]
     assert not any(q in hold["text"] for q in ("Screen size", "touch", "graphics")), hold["text"]
     assert not problems(msg(hold["text"], "offer_hold", walk=None), ctx())
+
+
+def test_every_who_is_this_is_answered(tmp_path):
+    """DEC-144 (18 Nov): every "who is this?" gets NJT's answer: asked again minutes later, it is answered again (no
+    earlier answer covers it), and asked in words no fixed phrase knows, the reading's own summary of the question
+    tells. Another question in the same message still gets its own answer."""
+    c = Chat(tmp_path)
+    c.says("q1", 0, "who is this?", _not_an_offer(), asks=("other",))
+    assert [r["action"] for r in c.step(1)] == ["who_reply"]
+    c.sent(1)
+    c.says("q2", 3, "sir pehle batao aap kaun ho", _not_an_offer())
+    out = c.step(4)
+    assert [r["action"] for r in out] == ["who_reply", "who_reply"] and out[-1]["reply_to"] == "q2", out
+    c.sent(4)
+    asked = [{"kind": "other", "summary": "asks who is messaging them"},
+             {"kind": "other", "summary": "asks where the stock should be delivered"}]
+    c.says("q3", 20, "bhai ye msg kisne kiya, aur maal kahan bhejna hai", [{**_not_an_offer()[0], "asks": asked}])
+    out = c.step(21)
+    assert [r["reply_to"] for r in out if r["action"] == "who_reply"] == ["q1", "q2", "q3"], out
+    left = c.store.asks(c.chat, ("open", "needs_reply", "replying"))
+    assert [a["summary"] for a in left] == ["asks where the stock should be delivered"], left

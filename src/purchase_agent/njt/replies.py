@@ -138,11 +138,19 @@ GREETING = re.compile(  # DEC-065: a message that is only a greeting ("hi sir", 
 GREETING_REPLY = {"en": ["Hello sir, please share your stock and rates."],
                   "hi": ["Namaste ji, apna stock aur rate bhej dijiye."]}
 HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello mid-conversation
-# DEC-133: "who is this?" and its kin, anywhere in the message: NJT's fixed answer, sent on its own (no LLM, no approval)
+# DEC-133: "who is this?" and its kin, anywhere in the message: NJT's fixed answer, sent on its own (no LLM, no approval).
+# DEC-144: more ways of asking; "which company" alone is left out, since traders ask it of a laptop's brand
 WHO_IS = re.compile(
-    r"\b(who\s*(is|r|are)\s*(this|u|you)|who'?s\s*(this|there)|whose\s*(number|no|this)|may\s*i\s*know\s*who"
+    r"\b(who\s*(is|r|are|s)\s*(this|u|you|there|it)|who'?s\s*(this|there|it)|whose\s*(number|no|this)|may\s*i\s*know\s*who"
     r"|(aap|ap|tum|kaun|kon)\s*(kaun|kon)\s*(hai|ho|bol)|(kaun|kon)\s*(hai|ho|bol\s*rahe)|(ur|your)\s*good\s*name"
-    r"|(how|where)\s*(did|do)\s*(you|u)\s*get\s*my\s*(number|no))\b", re.IGNORECASE)
+    r"|(how|where)\s*(did|do)\s*(you|u)\s*get\s*my\s*(number|no)|(mera\s*)?number\s*(kahan|kaha|kidhar)\s*se"
+    r"|(from|of)\s*which\s*company|which\s*company\s*(is\s*this|are\s*you|r\s*u|se)|kis\s*company\s*se"
+    r"|(your|ur|aapki|apki|aap\s*ki)\s*company|introduce\s*(yourself|urself)|(your|ur)\s*name|(apna|aapka|apka)\s*naam"
+    r"|is\s*this\s*new\s*jaisa)\b"
+    r"|^\W*(who|kaun|kon|who\s*u|u\s*r|aap\s*kaun)\W*$", re.IGNORECASE)
+# DEC-144: the reading's own English summary of a question that asks who we are, whatever words the trader used
+WHO_ASKED = re.compile(r"\bwho\s+(is|are|the\s+sender|this|we|they)\b|\bidentity\b|\bintroduc|\bcompany\s+name\b"
+                       r"|\bwhose\s+number\b|\bgot\s+(their|his|her|my)\s+(number|contact)", re.IGNORECASE)
 WHO_REPLY = {"en": ["This is NewJaisa's new number for requirements and dealings."],
              "hi": ["Ye NewJaisa ka naya number hai, requirements aur dealings ke liye."]}
 # DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
