@@ -65,7 +65,7 @@ from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, lots, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
-from purchase_agent.njt.vocabulary import CpuTier
+from purchase_agent.njt.vocabulary import MODEL_FAMILIES, CpuTier
 from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
 
 OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSED = (
@@ -222,18 +222,31 @@ def _unsettled(o: dict) -> bool:
     return bool(o["state"].get("which")) and bool(o["record"].get("sheet_hidden"))
 
 
+_MAKERS = {*MODEL_FAMILIES, *(b.lower() for b in MODEL_FAMILIES.values()), "lati", "pb"}  # words that don't tell models apart
+
+
+def _model_key(record: dict) -> str:
+    """DEC-140: the model as written without its maker's or line's name: "ThinkPad T14 Gen 2" and "T14 gen 2" are both
+    "t14gen2"; "" with no model."""
+    words = re.findall(r"[a-z0-9]+", str((record.get("extracted") or {}).get("model_raw") or "").lower())
+    return "".join(w for w in words if w not in _MAKERS)
+
+
 def _same_item(r: dict, other: dict, within_minutes: float = 0) -> bool:
-    """The same item offered again (DEC-078): brand, model, processor, generation, RAM and storage as stated, and no
-    other condition (a Grade A lot and an As Is lot of one model are two offers). An item with no model (DEC-106,
-    "ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512"): the same when sent within `within_minutes`
-    with the processor, RAM and storage stated alike and no other price; later, or priced apart, it may be another
-    batch."""
+    """The same item offered again (DEC-078): the same model, and no brand, processor, generation, RAM or storage that
+    both state and differ (DEC-140: a brand or spec stated on one side only matches: "T14 gen 2 i5 11th" then "Lenovo
+    ThinkPad T14 Gen 2 i5 11th A grade"), and no other condition (a Grade A lot and an As Is lot of one model are two
+    offers). An item with no model (DEC-106, "ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512"): the same
+    when sent within `within_minutes` with the processor, RAM and storage stated alike and no other price; later,
+    or priced apart, it may be another batch."""
     a, b = (_stated(x, ("brand", "model_raw", *SPECS)) for x in (r, other))
     graded = {x.get("condition") for x in (r, other)} - {None, "", "unknown"}
-    if a != b or len(graded) > 1:
+    if len(graded) > 1:
         return False
-    if a[0] and a[1]:
-        return True
+    if (key := _model_key(r)) and key == _model_key(other):
+        return all(not x or not y or x == y for x, y in zip([a[0], *a[2:]], [b[0], *b[2:]]))
+    if a != b:
+        return False
     tier, _, ram, storage = a[2:]
     if a[1] or not (within_minutes and tier and ram and storage):
         return False
@@ -248,6 +261,18 @@ def _fit(r: dict, other: dict) -> int:
     -1 when a value both state differs, else how many they share."""
     pairs = [(a, b) for a, b in zip(_stated(r, TELLS), _stated(other, TELLS)) if a and b]
     return -1 if any(a != b for a, b in pairs) else len(pairs)
+
+
+def _spreads(r: dict, offers: list[dict], text: str | None) -> bool:
+    """DEC-141: an answer naming no item may go to every offer one question asked about, unless it carries a price or
+    a quantity, written in the message itself, and the offers are different models: "16500 incl gst" after a
+    question about ten models was for some of them only. Variants of one model (RAM, touch) still share it."""
+    said, numbers = r.get("extracted") or {}, set(re.findall(r"\d+", text or ""))
+    priced = bool(set(re.findall(r"\d+", str(said.get("price_text") or ""))) & numbers)
+    counted = isinstance(said.get("qty"), (int, float)) and str(int(said["qty"])) in numbers
+    if not (priced or counted):
+        return True
+    return len({_model_key(o["record"]) or replies.label(o["record"]) for o in offers}) <= 1
 
 
 def _names_any(text: str | None, pool: list[dict]) -> bool:
@@ -385,6 +410,7 @@ class Conversation:
         """A trader message's records, each offer item filed in its thread. Returns the records as saved."""
         self._cancel(m.chat_id, "the trader wrote again")
         a_list = _list_sent(m, records)  # a file, or a picture read as a list (DEC-121)
+        records = self._restated(m, records)  # one item, one record (DEC-140)
         lot = self._open_lot(m)
         if lot and self._for_lot(m, records, lot):  # about the chat's lot: on the lot's row, never an offer (DEC-091)
             records = self._lot_note(m, records, lot)
@@ -408,9 +434,9 @@ class Conversation:
                 prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
             if isinstance(prev, list) and one_item and not _names_any(m.text, prev) \
                     and len({o["state"].get("reply_id") for o in prev}) == 1 \
-                    and all(o["state"].get("waiting") in ("ask", "check") for o in prev):
+                    and all(o["state"].get("waiting") in ("ask", "check") for o in prev) and _spreads(r, prev, m.text):
                 # one question asked them all, answered naming none in the trader's words ("14 inch, both"): each
-                # one's answer (DEC-078, DEC-079, DEC-082)
+                # one's answer (DEC-078, DEC-079, DEC-082); never a price or quantity over different models (DEC-141)
                 for n, o in enumerate(prev, start=1):
                     pool.remove(o)
                     self._file(m, {**r, "record_id": f"{r['record_id']}-{n}"}, o, None, None, out, filed)
@@ -479,6 +505,28 @@ class Conversation:
             else:
                 self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
                                    about=about)
+        return out
+
+    def _restated(self, m: Message, records: list[dict]) -> list[dict]:
+        """DEC-140: one message never gives one item two records. An item offered anew that is the same item as an
+        answer in the same message ("Lenovo ThinkPad T14 Gen 2 i5 11th A grade", read both as an offer and as the
+        answer to "Which brand? Grade A or as-is?") is that answer: what it states that the answer doesn't is laid
+        under it, and its own record stays as a note, so no second offer asks the rate again."""
+        items = [r for r in records if r.get("item_index") is not None and not r.get("lot_id")]
+        answers = [r for r in items if r.get("intent") in LINKED_INTENTS]
+        out = list(records)
+        for a in [r for r in items if r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r)]:
+            same = [b for b in answers if _same_item(a, b)]
+            if len(same) != 1:
+                continue
+            b = same[0]
+            merged = (self.carry(m, b, a) if self.carry else None) or b  # the answer's words win, the offer's fill in
+            new_b = {**merged, "intent": b["intent"], "flags": _with_flag(merged.get("flags"), "restated_in_answer")}
+            out[out.index(b)] = answers[answers.index(b)] = new_b
+            out[out.index(a)] = {**a, "item_index": None, "outcome": "details_added", "tab": OFFERS_LOG,
+                                 "offer_status": "restated_in_answer",
+                                 "reason": "the same item as the answer in this message: one offer"}
+            self._count("an item restated in an answer: one offer")
         return out
 
     def _file(self, m: Message, r: dict, prev: dict | None, reopened: dict | None, which: list | None,
@@ -619,8 +667,8 @@ class Conversation:
         the <item> you sent earlier, or a new offer?"): "the earlier one" (conversation.which_offer_words) moves the
         price to it, which opens again; anything else keeps it a new offer; no answer within decide.ask_timeout_hours
         closes it, no person needed. Several open offers (DEC-073: "is this for the <A> or the <B>?"): the one the
-        answer names (its model or brand) gets the price; "new" keeps it a new offer; an answer that names none, or
-        no answer, goes to a person. True while it still waits."""
+        answer names (its model or brand) gets the price, each of them when it names several (DEC-141); "new" keeps it
+        a new offer; an answer that names none, or no answer, goes to a person. True while it still waits."""
         st = o["state"]
         threads = st["which"] if isinstance(st["which"], list) else [st["which"]]
         options = [x for t in threads if (x := self._latest(o["chat_id"], t)) and x["offer_id"] != o["offer_id"]]
@@ -637,12 +685,14 @@ class Conversation:
                 self._save(o, CLOSED, waiting=None)
             return False
         row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
-        spec = "; ".join(f"{n}: the {replies.label(x['record'])}" for n, x in enumerate(options, start=1)) + "; new: a new offer"
+        spec = ("; ".join(f"{n}: the {replies.label(x['record'])}" for n, x in enumerate(options, start=1)) + "; new: a new offer"
+                + ("; when it is for several, their numbers separated by commas" if several else ""))
         result = self._meaning(row["edited_text"] or row["text"] if row else "Which offer is this price for?",
                                {"offer": spec}, replied)
         value = next((str(a.value).strip().lower() for a in (result.answers if result and not result.unclear else [])
                       if a.field == "offer" and a.value), "")
-        chosen = options[int(value) - 1] if value.isdigit() and 1 <= int(value) <= len(options) else None
+        picks = [int(n) for n in re.findall(r"\d+", value) if 1 <= int(n) <= len(options)] if value != "new" else []
+        chosen = [options[n - 1] for n in dict.fromkeys(picks)][: len(options) if several else 1]
         if chosen:
             self._move(o, chosen)
             return False
@@ -697,22 +747,24 @@ class Conversation:
         self._count("reply read for its meaning")
         return True
 
-    def _move(self, o: dict, target: dict) -> None:
-        """The price the trader said is for another offer: laid over it as a revision would be (it opens again if it
-        had ended); the offer the price came as closes."""
-        r = {**o["record"], "record_id": f"{o['record']['record_id']}-to-{target['thread_id']}"}
+    def _move(self, o: dict, targets: list[dict]) -> None:
+        """The price the trader said is for other offers (one, or several, DEC-141): laid over each as a revision
+        would be (one that had ended opens again); the offer the price came as closes."""
         m = self.store.get_message(o["record"]["message_id"])
-        if self.carry and m:
-            r = self.carry(m, r, target["record"]) or r
-        ended = target["status"] in (LOST_STATUS, CLOSED)
-        flags = _with_flag(r.get("flags"), "reopened") if ended else r.get("flags")
-        r = {**r, "flags": flags, "thread_id": target["thread_id"]}
-        self._save(target, SUPERSEDED)
-        version = {"offer_id": r["record_id"], "chat_id": o["chat_id"], "thread_id": target["thread_id"], "status": "",
-                   "record": r, "state": {**target["state"], "waiting": None}}
-        status = HUMAN if target["status"] == HUMAN else status_for(r)
-        self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
-        self._record(o, reason=f"the trader said the price is for {replies.label(target['record'])}")
+        for target in targets:
+            r = {**o["record"], "record_id": f"{o['record']['record_id']}-to-{target['thread_id']}"}
+            if self.carry and m:
+                r = self.carry(m, r, target["record"]) or r
+            ended = target["status"] in (LOST_STATUS, CLOSED)
+            flags = _with_flag(r.get("flags"), "reopened") if ended else r.get("flags")
+            r = {**r, "flags": flags, "thread_id": target["thread_id"]}
+            self._save(target, SUPERSEDED)
+            version = {"offer_id": r["record_id"], "chat_id": o["chat_id"], "thread_id": target["thread_id"], "status": "",
+                       "record": r, "state": {**target["state"], "waiting": None}}
+            status = HUMAN if target["status"] == HUMAN else status_for(r)
+            self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
+        names = ", ".join(dict.fromkeys(replies.label(t["record"]) for t in targets))
+        self._record(o, reason=f"the trader said the price is for {names}")
         self._save(o, CLOSED, waiting=None, moved=True)
 
     def on_echo(self, m: Message, now: datetime) -> None:
@@ -1136,11 +1188,12 @@ class Conversation:
             which = o["state"]["which"]  # which offer the price is for, first (DEC-071, DEC-073)
             options = [x["record"] for t in (which if isinstance(which, list) else [which]) if (x := self._latest(chat, t))]
             labels = [replies.label(x) for x in options]
-            if len(set(labels)) < len(labels):  # "the X or the X?" can't be answered: a person tells them apart (DEC-082)
+            if len(set(labels)) < len(labels) <= replies.WHICH_LISTED:  # "the X or the X?": a person (DEC-082)
                 self._hand_over(chat, o, f"the price could be for {len(labels)} offers that read the same ({labels[0]})", now)
                 continue
+            rate = bool((o["record"].get("extracted") or {}).get("price_text"))
             if options and self._out(chat, [o], "ask_missing", ("ask", "which", None),
-                                     replies.which_offer(options, self.lang(chat, now), self._seed(chat)), now,
+                                     replies.which_offer(options, self.lang(chat, now), self._seed(chat), rate), now,
                                      label_models=[replies.label(x) for x in options], reply_to=o["record"]["message_id"]):
                 return
         # 1. every question the offers need, in one message (DEC-084): deal-breakers first, DEC-027's checks once the

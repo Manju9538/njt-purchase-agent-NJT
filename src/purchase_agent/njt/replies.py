@@ -78,6 +78,7 @@ QUESTIONS = {
 PRICE_MRP = {"en": ["That's the MRP. What's your rate?"], "hi": ["Ye MRP hai. Aapka rate kya hai?"]}
 PRICE_HIDDEN = {"en": ["The price isn't clear. What's your rate?"], "hi": ["Rate clear nahi hai. Kitna hai?"]}
 TWO_DRIVES = {"en": ["Which drive is the SSD and which the HDD?"], "hi": ["Kaunsi drive SSD hai aur kaunsi HDD?"]}
+PRICE_EACH = {"en": ["What's your rate for each model?"], "hi": ["Har model ka rate kya hai?"]}  # DEC-141
 CHECKS = {  # DEC-027: asked of Grade A offers once the grade is known, with the other questions (DEC-084)
     "paint": {"en": ["Any paint or body scratches?"], "hi": ["Body pe paint ya scratches hain?"]},
     "display": {"en": ["Any scratches or marks on the screen?"], "hi": ["Screen pe koi scratch ya mark hai?"]},
@@ -303,6 +304,8 @@ def question(field: str, records: list[dict], lang: str = "en", seed: int = 0) -
         options = PRICE_MRP
     elif field == "price" and _all_flagged(records, "price_hidden"):
         options = PRICE_HIDDEN
+    elif field == "price" and len({label(r) for r in records}) > 1:  # DEC-141: so one price isn't for them all
+        options = PRICE_EACH
     elif field == "storage_type" and records and all(_two_drives(r) for r in records):
         options = TWO_DRIVES
     return pick(options, lang, seed)
@@ -340,11 +343,16 @@ WHICH_OFFER = {"en": ["Is this for the {item} you sent earlier, or a new offer?"
                "hi": ["Ye pehle wale {item} ke liye hai, ya naya offer hai?"]}
 WHICH_OF = {"en": ["Is this for the {items}?"], "hi": ["Ye {items} ke liye hai?"]}
 WHICH_JOIN = {"en": (", the ", " or the "), "hi": (", ", " ya ")}
+WHICH_LISTED = 3  # DEC-141: more offers than this, and the question asks which models instead of naming them all
+WHICH_MODELS = {"en": ["Which models is this rate for, sir?"], "hi": ["Ye rate kaun se models ka hai?"]}
+WHICH_MODELS_ANY = {"en": ["Which models is this for, sir?"], "hi": ["Ye kaun se models ke liye hai?"]}
 
 
-def which_offer(offers: list[dict], lang: str = "en", seed: int = 0) -> str:
+def which_offer(offers: list[dict], lang: str = "en", seed: int = 0, rate: bool = True) -> str:
     if len(offers) == 1:
         return pick(WHICH_OFFER, lang, seed).format(item=label(offers[0]))
+    if len(offers) > WHICH_LISTED:  # our question just named them: the trader names theirs (DEC-141)
+        return pick(WHICH_MODELS if rate else WHICH_MODELS_ANY, lang, seed)
     names, (comma, last) = [label(o) for o in offers], WHICH_JOIN.get(lang, WHICH_JOIN["en"])
     return pick(WHICH_OF, lang, seed).format(items=comma.join(names[:-1]) + last + names[-1])
 

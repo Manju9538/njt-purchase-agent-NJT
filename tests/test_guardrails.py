@@ -2244,3 +2244,72 @@ def test_nothing_goes_while_a_newer_message_from_the_trader_is_unread(tmp_path):
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", missing="price", their_price_inr=None)])
     assert [(r["action"], r["status"]) for r in c.step(2)] == [("ask_missing", "waiting")]
     assert c.talk.counts.get("held: the trader wrote again")
+
+
+RYZEN_445 = {"item": 'HP 445R G6 Ryzen 5 8/256', "extracted": {"brand": "HP", "model_raw": "445R G6", "cpu_tier": "ryzen_5",
+         "ram_gb": 8, "storage_gb": 256, "price_text": None, "gst_terms": "incl_gst", "price_kind": "unknown"}}
+
+
+def test_one_price_naming_no_model_is_never_spread_over_different_models(tmp_path):
+    """DEC-141 (18 Nov, the large-lot chat): one question asked the rate of ten different models; the trader answered
+    with one price naming none, meant for some of them, and the agent set it on all ten (DEC-078's shared answer); a
+    second price did the same. The rate is asked model by model; a price naming no model, after a question about
+    different models, is never spread: the agent asks which models it is for, quoting it, and the models the answer
+    names get it, each of them."""
+    c = Chat(tmp_path)
+    keep = ("record_id", "message_id", "intent", "missing", "outcome", "their_price_inr")
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}, "extracted": {
+        **before["extracted"], **{k: v for k, v in r["extracted"].items() if v is not None}}}
+    no_price = {"price_text": None, "price_kind": "unknown"}
+    offers = [asking("price", item_index=n, their_price_inr=None, **{**x, "extracted": {**x["extracted"], **no_price}})
+              for n, x in enumerate((DELL, E14, G7, RYZEN_445), start=1)]
+    c.says("lot", 0, "5420, E14, 840 G7, 445R available", offers)
+    asked = c.step(1)[-1]
+    assert asked["text"].startswith(replies.PRICE_EACH["en"][0]) and len(asked["offer_ids"]) == 4, asked
+    c.sent(1)
+    c.says("rate", 2, "16500 incl gst", [item("details_answer", item="? ?/?", outcome="incomplete", missing="",
+                                                     their_price_inr=16500.0,
+                                                     extracted={**BARE, "price_text": "16500", "gst_terms": "incl_gst"})])
+    priced = [o for o in c.store.offers(c.chat, ("open",)) if o["record"].get("their_price_inr") == 16500.0]
+    assert [o["thread_id"] for o in priced] == ["rate-1"], "spread over the models"
+    which = c.step(3)[-1]
+    assert (which["text"], which["reply_to"]) == (replies.WHICH_MODELS["en"][0], "rate"), which
+    c.sent(3)
+    c.talk.interpreter = reader(**{"5420": ("offer", "1, 2")})  # "5420 and E14": the first two offers
+    c.says("which", 4, "5420 and e14", [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    c.step(5)
+    got = {o["record"]["item"]: o["record"].get("their_price_inr") for o in c.store.offers(c.chat, ("open",))
+           if o["thread_id"] != "rate-1"}
+    assert got == {DELL["item"]: 16500.0, E14["item"]: 16500.0, G7["item"]: None, RYZEN_445["item"]: None}, got
+
+
+@pytest.mark.parametrize("answer_too", [False, True], ids=["restated", "restated with an answer"])
+def test_an_item_restated_is_its_offer_never_a_second_one(tmp_path, answer_too):
+    """DEC-140 (18 Nov): an offer of a model with no brand written was asked its brand and grade; the trader restated
+    it in full, with its brand, line and grade. With no brand on the first and the model written with its line on
+    the second, it became a second offer, asked the rate again, and the first went
+    to a person. A model that matches an open offer's, with no stated detail differing, is that offer; and one
+    message read both as an offer and as an answer gives one record for the item."""
+    c = Chat(tmp_path)
+    keep = ("record_id", "message_id", "intent", "missing", "outcome", "condition")
+    c.talk.carry = lambda m, r, before: {**before, **{k: r[k] for k in keep}, "extracted": {
+        **before["extracted"], **{k: v for k, v in r["extracted"].items() if v is not None}}}
+    t14 = {"brand": None, "model_raw": "T14 gen 2", "cpu_tier": "i5", "cpu_gen": 11, "ram_gb": 16, "storage_gb": 256,
+           "price_text": "21k", "price_kind": "per_unit", "gst_terms": "cash"}
+    c.says("t14", 0, "t14 gen 2 i5 11th 16/256 21k cash", [item(item="T14 gen 2 i5-11 16/256", outcome="incomplete",
+                                                              missing="brand, condition", condition=None,
+                                                              their_price_inr=21000.0, extracted=t14)])
+    c.step(1)
+    c.sent(1)
+    full = {**t14, "brand": "Lenovo", "model_raw": "ThinkPad T14 Gen 2", "price_text": None, "price_kind": "unknown"}
+    records = [item("new_offer", item="Lenovo ThinkPad T14 Gen 2 i5-11 16/256", outcome="incomplete", missing="price",
+                    condition="grade_a", their_price_inr=None, extracted=full)]
+    if answer_too:
+        records.append(item("details_answer", item_index=2, item="Lenovo T14 Gen 2 i5-11 16/256", outcome="incomplete",
+                            missing="", condition="grade_a", their_price_inr=None,
+                            extracted={**t14, "brand": "Lenovo", "price_text": None}))
+    c.says("again", 2, "lenovo thinkpad t14 gen2 i5-11 16/256 grade a", records)
+    live = c.store.offers(c.chat, ("open", "escalated", "winning_pending_confirmation"))
+    assert {o["thread_id"] for o in live} == {"t14-1"}, [(o["thread_id"], o["status"]) for o in live]
+    latest = c.talk._latest(c.chat, "t14-1")["record"]
+    assert (latest["condition"], latest["their_price_inr"]) == ("grade_a", 21000.0), latest
