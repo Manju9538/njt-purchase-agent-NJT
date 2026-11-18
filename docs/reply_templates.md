@@ -114,6 +114,15 @@ Items read from a PDF, a spreadsheet or a picture of a list get the same questio
 
 Sent when a trader asks for it: "LIST" (the push's "+N more, reply LIST"), or a question about what NJT is buying (`pushes.full_list_on_reply` off, DEC-127). Never a price.
 
+The 10:00 and 17:00 requirement message itself is a template (`WHATSAPP_TEMPLATES.md`); to a trader who wrote in the last 24 hours it goes as plain text in the same words, one numbered line each (DEC-142):
+
+> Hi Sir ji, good morning! Hamari requirements ye hain:
+>
+> 1\. Dell/HP i5 8th/10th 50 pcs
+> 2\. (Urgent) HP 840 G5/G6 i5 8th 40 pcs
+>
+> Aapke paas stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.
+
 > We're buying these right now:
 > \- Dell/HP/Lenovo i5 8th/10th, i7 8th, Ryzen 5 5000 series 60 pcs
 > \- Dell 7490/5490 i7 8th 120 pcs

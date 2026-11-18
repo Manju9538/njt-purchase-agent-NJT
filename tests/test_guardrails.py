@@ -2090,7 +2090,7 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     """DEC-125: a Trader Groups row gets the requirement message as a Traders row does, sent to the group itself:
     plain text while the group's 24-hour window is open (no template to pay for), the template otherwise, and only to
     a row ticked opted_in. DEC-129: any member's message opens a group's window, an NJT buyer's too. A DM trader's
-    message is unchanged. Invented names, numbers and ids only."""
+    message goes as before, one numbered line each since DEC-142. Invented names, numbers and ids only."""
     from types import SimpleNamespace
 
     from purchase_agent.core.message import Message
@@ -2136,7 +2136,8 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     sent = {to: (kind, what) for kind, to, what in channel.sent}
     assert sent[open_][0] == "text" and "Dell" in sent[open_][1]  # the window is open: plain text, no template
     assert sent[by_buyer][0] == "text"  # opened by the buyer's message
-    assert sent[closed] == ("template", daily) and sent[f"+{c.chat}"] == ("template", daily)
+    assert sent[closed] == ("template", daily)  # a group: its one-line template
+    assert sent[f"+{c.chat}"] == ("template", "njt_requirement_list_1")  # a DM trader: one numbered line each (DEC-142)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)
 
 
@@ -2204,7 +2205,7 @@ def test_an_opt_out_gets_the_confirmation_only(tmp_path):
     from purchase_agent.njt.conversation import ASK_STATUSES
     from purchase_agent.njt.pushes import Pushes
 
-    c = Chat(tmp_path, greetings=True)
+    c = Chat(tmp_path, trader=dict(ENABLED), greetings=True)  # its own copy: the opt-out unticks opted_in
     m = Message(message_id="stop", source="live", chat_id=c.chat, chat_name="t", sender="Trader", sender_role="trader",
                 direction="inbound", sent_at=c.start, text="Stop messages", msg_type="text")
     c.store.add_message(m)
@@ -2313,3 +2314,55 @@ def test_an_item_restated_is_its_offer_never_a_second_one(tmp_path, answer_too):
     assert {o["thread_id"] for o in live} == {"t14-1"}, [(o["thread_id"], o["status"]) for o in live]
     latest = c.talk._latest(c.chat, "t14-1")["record"]
     assert (latest["condition"], latest["their_price_inr"]) == ("grade_a", 21000.0), latest
+
+
+def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch):
+    """DEC-142 (NJT, 18 Nov): the list was one long line joined by "|", hard to read. A trader outside the 24-hour
+    window gets njt_requirement_list_<n> (Meta-approved, n the lines shown), each requirement a variable on its own
+    numbered line; one who wrote in the last 24 hours gets the same words as plain text, free. The plain text is the
+    approved template's body word for word, and passes the guardrails. Invented requirements and numbers."""
+    import re as _re
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import conversation, templates
+    from purchase_agent.njt.demand import Requirement
+    from purchase_agent.njt.pushes import Pushes
+
+    class Channel:
+        def __init__(self):
+            self.sent = []
+
+        def send_template(self, to, template, language, placeholders, client_id=None):
+            self.sent.append(("template", template, placeholders))
+            return f"wamid.out-{len(self.sent)}"
+
+        def send_text(self, to, text, client_id=None, reply_to=None):
+            self.sent.append(("text", None, text))
+            return f"wamid.out-{len(self.sent)}"
+
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True}})
+    c.talk.s, c.talk.sending_enabled = c.s, True
+    c.talk.traders = {c.chat: {**ENABLED, "name": "Invented Trader", "phone": f"+{c.chat}"}}
+    demand = SimpleNamespace(active=[Requirement(req_id=str(n), type="replenishment", device="laptop", brands=frozenset({b}),
+                                                 processors=(), group="laptop", qty=10 * n)
+                                     for n, b in enumerate(("dell", "hp", "lenovo"), start=1)])
+    channel = Channel()
+    Pushes(c.s, c.store, channel, c.talk).push(demand, NOW, dry_run=False)
+    [(kind, template, placeholders)] = channel.sent
+    assert (kind, template, len(placeholders)) == ("template", "njt_requirement_list_3", 5), channel.sent
+    body = next(x for x in templates.TEMPLATES[template][1] if x["type"] == "BODY")["text"]
+    filled = _re.sub(r"\{\{(\d+)\}\}", lambda m: placeholders[int(m[1]) - 1], body)
+    assert filled == replies.list_push(*placeholders[:2], placeholders[2:]), filled  # the same words both ways
+    assert "\n1. " in filled and "\n3. " in filled
+
+    c.store.add_message(Message(message_id="hi", source="live", chat_id=c.chat, chat_name="t", sender="Trader",
+                                sender_role="trader", direction="inbound", sent_at=NOW + timedelta(hours=20),
+                                text="good morning", msg_type="text"))  # they wrote: the window is open tomorrow morning
+    channel.sent.clear()
+    Pushes(c.s, c.store, channel, c.talk).push(demand, NOW + timedelta(hours=22), dry_run=False)
+    [(kind, _, text)] = channel.sent
+    assert kind == "text" and text == filled.replace(placeholders[1], "good morning"), text
+    assert not problems(msg(text, "requirement_push", walk=None), ctx(label_numbers=label_numbers(["Dell", "HP", "Lenovo"])))

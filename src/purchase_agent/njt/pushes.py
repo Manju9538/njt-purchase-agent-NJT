@@ -14,6 +14,9 @@ What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop
 demand.desktops_enabled; only pushes.brands when set), one line each ("Dell/HP/Lenovo i5 8th/10th, i7 8th,
 Ryzen 5 5000 series 60 pcs"), as many as fit pushes.max_requirements_per_push and summary_max_chars, then
 "+N more, reply LIST". One line with single spaces, as Meta requires of a template variable; never a price.
+DEC-142: each requirement on its own numbered line: outside the 24-hour window the template
+pushes.list_template_<n> (n the lines shown, its own text holding the numbers and line breaks a variable can't),
+inside it the same words as plain text (pushes.free_form_in_window), with no template to pay for.
 On the fake (channel.provider: fake), only invented requirements (--demand eval/synthetic/...): Hard rule 5.
 
 To whom. Traders in the Traders tab whose opted_in and agent_enabled are ticked (and pilot, with
@@ -166,9 +169,10 @@ class Pushes:
         return own.get(kind) or self.p["templates"][kind]
 
     def _free_text(self, chat: str, now: datetime) -> bool:
-        """DEC-125: a group whose 24-hour window is open gets the message as plain text, with no template to pay for
-        (groups.push_free_form_in_window)."""
-        if not (chat.startswith(guardrails.GROUP) and (self.s.groups or {}).get("push_free_form_in_window", True)):
+        """A chat whose 24-hour window is open gets the message as plain text, with no template to pay for: a group
+        (DEC-125, groups.push_free_form_in_window), a trader who wrote (DEC-142, pushes.free_form_in_window)."""
+        group = chat.startswith(guardrails.GROUP)
+        if not ((self.s.groups or {}).get("push_free_form_in_window", True) if group else self.p.get("free_form_in_window")):
             return False
         last = self.store.last_window_at(chat)  # any member's message, a buyer's too (DEC-129)
         return bool(last) and now - datetime.fromisoformat(last) < timedelta(hours=self.s.conversation["window_hours"])
@@ -261,13 +265,19 @@ class Pushes:
                 self._count(f"{kind}: nothing for this trader")
                 continue
             text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
+            use = FREE_TEXT if self._free_text(phone, now) else self._template(kind, phone)
+            if use != FREE_TEXT and self.p.get("list_template") and not phone.startswith(guardrails.GROUP):
+                ids = ids[: int(self.p.get("list_template_lines") or 7)]  # a template per length: at most its longest
+                use = f"{self.p['list_template']}_{len(ids)}"  # DEC-142: one numbered line each
+                more = len(lines) - len(ids)
+            shown = [line for req_id, line in lines if req_id in ids]  # as sent: (Urgent) marked
             plain_lines = {r.req_id: requirement_line(r) for r in wanted}
             models = [r.model_text for r in wanted if r.req_id in ids]
-            use = FREE_TEXT if self._free_text(phone, now) else self._template(kind, phone)
             category = (self.p.get("categories") or {}).get(use)
             row = {"push_id": f"push-{phone}-{now:%Y%m%d%H%M%S}", "chat_id": phone,
                    "trader": _one_line(trader.get("name") or trader.get("trader") or trader.get("group_name")),
                    "req_ids": ids, "lines": [plain_lines[i] for i in ids], "summary": text, "more": more, "template": use,
+                   "shown": shown,
                    "category": category, "cost_inr": (self.p.get("rates_inr") or {}).get(category),
                    "kind": kind,
                    "greeting": greeting(now), "label_numbers": sorted(guardrails.label_numbers(models)),
@@ -290,8 +300,12 @@ class Pushes:
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
         plain = template == FREE_TEXT
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))
-        preview = (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
-            name=name, summary=row["summary"], greeting=hello)
+        prefix = self.p.get("list_template")
+        numbered = not follow and (plain or bool(prefix) and template.startswith(f"{prefix}_"))  # DEC-142
+        shown = row.get("shown") or row["summary"].split(" | +")[0].split(" | ")
+        preview = (replies.list_push(name, hello, shown) if numbered else
+                   (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
+                       name=name, summary=row["summary"], greeting=hello))
         context = self.talk._context(row["chat_id"], now)
         context.label_numbers = set(row.get("label_numbers") or [])
         action = "requirement_follow_up" if follow else "requirement_push"
@@ -306,7 +320,8 @@ class Pushes:
         if not self.store.claim_push(row["push_id"], column, from_states):
             return False
         try:
-            placeholders = [name, hello, row["summary"]] if new and not follow else [name, row["summary"]]
+            placeholders = ([name, hello, *shown] if numbered else
+                            [name, hello, row["summary"]] if new and not follow else [name, row["summary"]])
             client_id = row["push_id"] + ("-f" if follow else "")
             provider_id = (self.ch.send_text(self._to(row["chat_id"]), preview, client_id=client_id) if plain else
                            self.ch.send_template(self._to(row["chat_id"]), template, self.p["language"], placeholders,

@@ -427,6 +427,14 @@ PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock h
                 "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
 NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
 FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
+# DEC-142: the requirement list one numbered line each: the njt_requirement_list_<n> templates' words (templates.py),
+# and the same as plain text to a trader who wrote in the last 24 hours
+LIST_PUSH = ("Hi {name} ji, {greeting}! Hamari requirements ye hain:\n\n{lines}\n\nAapke paas stock ho to model, config, "
+             "condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.")
+
+
+def list_push(name: str, greeting: str, lines: list[str]) -> str:
+    return LIST_PUSH.format(name=name, greeting=greeting, lines="\n".join(f"{n}. {line}" for n, line in enumerate(lines, start=1)))
 REQUIREMENT_LIST = {"en": "We're buying these right now:\n{lines}\nSend model, config, condition (Grade A or as-is), qty and your rate.",
                     "hi": "Abhi humein ye chahiye:\n{lines}\nModel, config, condition (Grade A ya as-is), qty aur rate bhejiye."}
 OPT_OUT = {"en": "Ok, no more requirement messages from us. You can still send offers here anytime.",
