@@ -141,6 +141,7 @@ class Jobs:
         self.talk = Conversation(s, store, ch)
         self.talk.drafter = lambda m, context: draft_reply(self.pipe.llm, m, context)  # plain questions (DEC-046)
         self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
+        self.talk.newer = lambda chat: chat in self._busy(count=False)  # right before each send (DEC-132)
         self.pushes = Pushes(s, store, ch, self.talk)
         self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
         self.talk.assume = self._assume  # details unanswered after the asks, assumed and priced (DEC-117)
@@ -306,9 +307,10 @@ class Jobs:
                                         if o["state"]["reply_id"] == row["reply_id"]))
         return f"{row['edited_text'] or row['text']} (NJT's counter, for: {items})"
 
-    def _busy(self) -> set[str]:
+    def _busy(self, count: bool = True) -> set[str]:
         """DEC-072: chats with a message that came in during this pass, not read yet: nothing is drafted or sent to
-        them until it is (the next pass, a second later, reads it, then answers both)."""
+        them until it is (the next pass, a second later, reads it, then answers both). Asked again right before each
+        send (DEC-132): a message that came in while the pass was deciding holds what would go."""
         chats = set()
         for event in self.store.pending_events():
             if event.kind not in ("inbound", "echo"):
@@ -318,7 +320,7 @@ class Jobs:
             except Exception:  # unreadable: the next pass records it
                 continue
             chats |= {m.chat_id for m in items if isinstance(m, Message) and m.chat_id}
-        if chats:
+        if chats and count:
             self.counts["replies held: a newer message to read first"] += len(chats)
         return chats
 

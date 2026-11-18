@@ -122,7 +122,7 @@ Hinglish: "Abhi humein ye chahiye: … Model, config, condition (Grade A ya as-i
 
 ## Opt-out confirmation (`opt_out_confirmation`, autonomy: auto; B3)
 
-Once, after STOP (or a variant in `pushes.stop_words`), quoting it. The trader gets no more pushes or follow-ups.
+Once, after STOP (or a variant in `pushes.stop_words`, the "Stop messages" button among them), quoting it. The trader gets no more pushes or follow-ups. It is the only reply: the message isn't also read as a question, and no greeting goes with it (DEC-136).
 
 > Ok, no more requirement messages from us. You can still send offers here anytime.
 
@@ -135,6 +135,7 @@ Hinglish: "Theek hai, ab requirement messages nahi bhejenge. Offers kabhi bhi ya
 | what NJT needs, how many | the requirement list (above); asked in words, at most once a day ("LIST" always) | `requirement_list`: auto |
 | NJT's price | the counter, when their offer is above target | as the counter |
 | a better price, without a number ("thoda badhao"), or turning down our price ("itna kam nahi hoga", "not possible"; DEC-071: a push on price, never a decline), after our counter | What's your best price? / What's the best you can do? (Hinglish: Aapka best rate kya hai? / Best rate kya hoga?), once per counter; the next push without a number gets the next counter (DEC-127) | `ask_best_price`: auto |
+| who we are ("who is this?", "aap kaun ho", "how did you get my number"; DEC-133) | This is NewJaisa's new number for requirements and dealings. (Hinglish: Ye NewJaisa ka naya number hai, requirements aur dealings ke liye.) Fixed words, never the LLM's | `who_reply`: auto |
 | payment, pickup, PO, photos, inspection | a holding reply (below) and a row in Trader Questions | `escalation_hold`: auto |
 | anything else | a reply the LLM drafts, or Trader Questions when it can't answer from the facts | `llm_reply`: approve |
 
@@ -154,8 +155,9 @@ Nothing in them commits NJT. Only the recap carries a price: the trader's own, o
 | the offer reaches Winning on the trader's own price, revised or new (DEC-072): once, after its Grade A checks; the recap at their price (DEC-078). Only what the agent knows is stated; a lot's line has no price. It doesn't wait for a buyer's approval of another offer's counter (DEC-081) | as above | as above | `winning_reply`: auto |
 | an offer not in NJT's To Purchase (DEC-075), once, quoting it | Thanks sir, we don't need this right now. Will message you when we do. With other items NJT needs: "we don't need the <item> right now" | Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge. | `not_needed`: auto |
 | the trader declines: ends the deal ("nahi dena", "sold out"; DEC-071), not turning down our price | No problem sir, do share if anything else comes up. | Koi baat nahi ji, aur kuch ho to bhejiye. | `declined_reply`: auto |
-| (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
+| (a message of its own, just before the agent's message: DEC-069) the agent's first message to a trader each day, and its first after a 4-hour pause (DEC-067). Only with a message that goes now: a draft waiting for a buyer is greeted when it goes (DEC-132). A requirement message sent that day counts as the day's greeting (DEC-135) | "Good morning sir!" / "Good afternoon sir!" / "Good evening sir!" ("Hello sir!" before 05:00 and from 21:00); after a pause, "Hello sir!"; "Hello!" alone when the message already says sir | the same with "ji" | `conversation.greetings`: on. No names |
 | a greeting on its own ("hi sir", "good morning"; DEC-065) | Hello sir, please share your stock and rates. | Namaste ji, apna stock aur rate bhej dijiye. | `acknowledge`: auto. Thanks and ok get nothing |
+| "Stock hai" (the requirement message's button), "lot available", "available", with no model and no offer of theirs being discussed (DEC-134) | Thank you sir, which models do you have? Please share model, specs, quantity and rate. | Thank you ji, kaun se models hain? Model, specs, quantity aur rate bhej dijiye. | `stock_reply`: auto. "Stock nahi hai" gets nothing |
 
 No holding reply goes while a person is handling the chat.
 

@@ -104,9 +104,12 @@ NEGOTIATION_ASKS = {"our_price", "best_price", "other"}  # with a new price duri
 HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("offer_hold", replies.OFFER_HOLD),
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
-         "not_needed": ("not_needed", None)}  # an offer NJT doesn't need: said so, its items named (DEC-074)
+         "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
+         "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
+         "stock": ("stock_reply", replies.STOCK_REPLY)}  # "stock hai" with no model: which models (DEC-134)
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
-HOLD_ORDER = {"list": 0, "offer": 1, "question": 2}  # the list's goes first: it asks the lot's facts (DEC-091)
+# who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
+HOLD_ORDER = {"who": 0, "list": 1, "offer": 2, "question": 3}
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
 APPROVAL = "Needs your approval"  # how a counter's detail in Approve Replies starts when a buyer must approve it
@@ -296,6 +299,7 @@ class Conversation:
         self.sending_enabled = False  # the Control tab's sending_enabled; False without a sheet (fail safe)
         self.sheet_read = False  # the job read the Control and Traders tabs this run
         self.busy: set[str] = set()  # chats whose newer message came in during this run, not read yet (DEC-072)
+        self.newer = None  # chat → a message of theirs came in since the run began, not read yet: set by the jobs (DEC-132)
         self.changed: dict[str, dict] = {}  # records to save and write to the sheet, by record id
         self.drafter = None  # (message, context) → a DraftReply, or None: set by the jobs (an LLM call, DEC-046)
         self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
@@ -435,8 +439,17 @@ class Conversation:
             prev = prev or reopened
             self._file(m, r, prev, reopened, which, out, filed)
         asks = next((r["asks"] for r in records if r.get("asks")), [])  # questions for NJT: answered after the quiet window
+        who = bool(replies.WHO_IS.search(m.text or ""))
+        if who:  # NJT's fixed answer covers it: no reply in the agent's own words as well (DEC-133)
+            asks = [a for a in asks if a["kind"] != "other"]
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
+        free = not (until and datetime.fromisoformat(until) > m.sent_at)
+        if free and who:
+            self.store.set_hold(m.chat_id, "who", m.message_id)
+        elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \
+                and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE):
+            self.store.set_hold(m.chat_id, "stock", m.message_id)  # which models they have (DEC-134)
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         if not (until and datetime.fromisoformat(until) > m.sent_at) and (
                 a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)
@@ -1355,7 +1368,7 @@ class Conversation:
             return bool(self._out(chat, [], action, None, text, now, reply_to=reply_to,
                                   label_models=[replies.label(r) for r in unwanted]))
         if kind == "greeting":  # the trader's hello (DEC-068)
-            if self.s.conversation.get("greetings") and not self._greeting_due(chat, now):
+            if self.s.conversation.get("greetings") and not self._greeting_due(chat, now, pushes=False):
                 return False  # the agent has greeted this conversation already
             if self.store.offers(chat, ACTIVE) or any(datetime.fromisoformat(r["created_at"]).astimezone(IST).date()
                                                       == now.astimezone(IST).date()
@@ -1669,7 +1682,8 @@ class Conversation:
         if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
             self._count(f"not drafted: {blocked[0]}")
             return None
-        self._greet(chat, action, now)
+        if how == "auto" and not defer and not self._newer(chat):
+            self._greet(chat, action, now)  # a draft for a buyer is greeted when it goes (send), never ahead of it (DEC-132)
         row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": guardrails.address(chat),
                "offer_ids": [o["thread_id"] for o in offers], "action": action, "mode": how, "text": text,
                "status": {"auto": "waiting", "approve": "waiting"}.get(how, "suggested"), "detail": detail,
@@ -1705,13 +1719,18 @@ class Conversation:
         self._count("greeting (auto)")
         self.send(row, text, now)
 
-    def _greeting_due(self, chat: str, now: datetime) -> str | None:
+    def _greeting_due(self, chat: str, now: datetime, pushes: bool = True) -> str | None:
         """DEC-067: which greeting the agent's next message to this chat opens with: the time of day ("morning",
         "afternoon", "evening", else "other") when it hasn't greeted today, "other" ("Hello") after a pause of
-        conversation.greet_after_pause_hours since its last greeting; None when it has greeted already."""
+        conversation.greet_after_pause_hours since its last greeting; None when it has greeted already. A requirement
+        message that went to them counts: it opens with the greeting itself (DEC-135); not for the hello back to
+        theirs (pushes False), which still asks for their stock."""
         local = now.astimezone(IST)
         greets = [datetime.fromisoformat(r["created_at"]) for r in self.store.outgoing(EVERY_SEND, chat)
                   if r["action"] == "acknowledge" or replies.GREETED.match(r["edited_text"] or r["text"] or "")]
+        pushed = [datetime.fromisoformat(p["sent_at"] or p["created_at"])
+                  for p in self.store.pushes("chat_id = ? AND status IN ('sent', 'unconfirmed')", (chat,))]
+        greets = sorted([*greets, *(t for t in pushed if t <= now and pushes)])
         today = [g for g in greets if g.astimezone(IST).date() == local.date()]
         if not today:
             hour = local.hour
@@ -1720,6 +1739,10 @@ class Conversation:
                                if m.sent_at > today[-1])]
         pause = timedelta(hours=self.s.conversation.get("greet_after_pause_hours") or 24)
         return "other" if any(b - a >= pause for a, b in zip(since, since[1:])) else None
+
+    def _newer(self, chat: str) -> bool:
+        """DEC-132: a message from this chat came in since the run began and isn't read yet: hold what would go now."""
+        return chat in self.busy or bool(self.newer and self.newer(chat))
 
     def _quiet(self, chat: str, now: datetime) -> bool:
         """The trader has been quiet long enough for the agent to answer: the window their newest message set
@@ -1732,7 +1755,13 @@ class Conversation:
 
     def send(self, row: dict, text: str, now: datetime) -> bool:
         """Through the guardrails, then the channel, under our own message id (the reply id). A refused or
-        blocked send keeps holding its offers and is tried again; a send with no answer is left unconfirmed."""
+        blocked send keeps holding its offers and is tried again; a send with no answer is left unconfirmed. Not while
+        a message of theirs that came in during this run is still unread (DEC-132): the next run reads it first. The
+        day's greeting goes just before it, if still due (DEC-067), never ahead of a draft that waits."""
+        if self._newer(row["chat_id"]):
+            self._count("held: the trader wrote again")
+            return False
+        self._greet(row["chat_id"], row["action"], now)
         offers = [o for o in self.store.offers(row["chat_id"], ACTIVE) if o["state"]["reply_id"] == row["reply_id"]]
         walk: dict[str, float] = {}
         for o in offers:

@@ -116,8 +116,8 @@ conversation:                         # the per-chat state machine
   quiet_window_seconds: 30            # DEC-018, DEC-059: no outbound action until the trader has been silent this long, when more is likely coming (an offer without price or quantity, half an answer, a photo or file)
   greetings: true                     # DEC-067: the agent's first message to a trader each day opens with the time of day ("Good morning sir!"; "Hello sir!" before 05:00 and from 21:00 IST); after a long pause, its next message with "Hello sir!". Never a message of its own; no names
   greet_after_pause_hours: 4          # DEC-067: the pause after which the next message opens with "Hello sir!"
-  quiet_partial_seconds: 15           # DEC-068: after half an answer to a joint question ("A" to "Grade A or as-is? And are all pieces working?")
-  quiet_short_seconds: 5            # DEC-066: after a complete message (a full answer, an offer with model, price and quantity, a new price after our counter, acceptance or decline, a greeting or a question) the agent answers once the trader has been quiet this long; reading takes ~4-6 s, so ~5-8 s in all
+  quiet_partial_seconds: 30           # DEC-132 (18 Nov): 30 s in every case, as NJT asked (was 15, DEC-068: after half an answer to a joint question)
+  quiet_short_seconds: 30           # DEC-132 (18 Nov): 30 s in every case, as NJT asked (was 5); DEC-066: after a complete message (a full answer, an offer with model, price and quantity, a new price after our counter, acceptance or decline, a greeting or a question) the agent answers once the trader has been quiet this long; reading takes ~4-6 s, so ~5-8 s in all
   unknown_echo: pause_all             # an echo whose chat can't be told (no trader number or id: Meta's echoes name one, DEC-126) pauses every chat for takeover_pause_hours
   echo_takeover_hours: 24             # DEC-099: a buyer's message from the Business app takes a chat over only if the trader wrote there within this many hours, or has an offer or question open; null: every one takes over
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
@@ -164,6 +164,8 @@ autonomy:                             # off | suggest | approve | auto
   document_items: suggest             # PDF/Excel items never get automatic counters
   requirement_list: auto              # the full list, after a reply to a push that showed "+N more", or "LIST"
   opt_out_confirmation: auto          # one confirmation after STOP
+  who_reply: auto                     # DEC-133: "who is this?": "This is NewJaisa's new number for requirements and dealings." (fixed words, no LLM)
+  stock_reply: auto                   # DEC-134: "stock hai" with no model: "Thank you sir, which models do you have? Please share model, specs, quantity and rate."
 
 guardrails:
   subject_to_confirmation_text: "subject to confirmation"
@@ -386,4 +388,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   templates: {}                       # the groups number's own template names by kind (daily, new, requirement_follow_up); unset: pushes.templates' names
 
 versions:
-  pipeline_version: "0.81.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.82.0"               # on every record, with the model, prompt version and config hash

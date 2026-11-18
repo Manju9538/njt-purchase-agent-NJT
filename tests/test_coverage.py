@@ -395,7 +395,7 @@ def test_an_answer_never_erases_the_offer(monkeypatch, tmp_path):
 def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path):
     """DEC-068 (26 Oct): the quiet window was checked against the time the pass began, before reading took its
     seconds, so a complete message's reply waited for the next pass. It is checked after reading: a complete offer
-    sent a second before the pass, read in six, gets its next message in that same pass."""
+    sent 25 s before the pass, read in six, gets its next message in that same pass (30 s of quiet since DEC-132)."""
     from datetime import datetime, timedelta
 
     from purchase_agent.njt.guardrails import _digits
@@ -420,7 +420,7 @@ def test_the_reply_goes_in_the_pass_that_read_the_message(monkeypatch, tmp_path)
     channel = meta()
     store = Store(tmp_path / "live.db")
     body = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 14 inch 10 pcs 17.5k cash", frm=chat,
-                                     at=start - timedelta(seconds=1))
+                                     at=start - timedelta(seconds=25))
     store.add_event("meta", "inbound", json.dumps(body))
     run = jobs.Jobs(settings, store, channel,
                     pipeline.Pipeline(settings, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None))

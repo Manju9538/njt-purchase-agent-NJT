@@ -137,6 +137,21 @@ GREETING = re.compile(  # DEC-065: a message that is only a greeting ("hi sir", 
 GREETING_REPLY = {"en": ["Hello sir, please share your stock and rates."],
                   "hi": ["Namaste ji, apna stock aur rate bhej dijiye."]}
 HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello mid-conversation
+# DEC-133: "who is this?" and its kin, anywhere in the message: NJT's fixed answer, sent on its own (no LLM, no approval)
+WHO_IS = re.compile(
+    r"\b(who\s*(is|r|are)\s*(this|u|you)|who'?s\s*(this|there)|whose\s*(number|no|this)|may\s*i\s*know\s*who"
+    r"|(aap|ap|tum|kaun|kon)\s*(kaun|kon)\s*(hai|ho|bol)|(kaun|kon)\s*(hai|ho|bol\s*rahe)|(ur|your)\s*good\s*name"
+    r"|(how|where)\s*(did|do)\s*(you|u)\s*get\s*my\s*(number|no))\b", re.IGNORECASE)
+WHO_REPLY = {"en": ["This is NewJaisa's new number for requirements and dealings."],
+             "hi": ["Ye NewJaisa ka naya number hai, requirements aur dealings ke liye."]}
+# DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
+# "Stock nahi hai" never matches: it gets nothing, as before
+STOCK = re.compile(
+    r"^\W*((yes|haan?|ji)\W*)?((ready\s*)?stock\s*(hai|he|h|available|availble|avl|ready)?|(lot|maal|material)\s*(hai|available|availble|avl)"
+    r"|available(\s*(hai|he|h))?|in\s*stock|we\s*have\s*(the\s*)?stock|we\s*supply\s*in\s*bulk)(\s+(sir|ji|bhai|bhaiya))*\W*$",
+    re.IGNORECASE)
+STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity and rate."],
+               "hi": ["Thank you ji, kaun se models hain? Model, specs, quantity aur rate bhej dijiye."]}
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}
 DECLINED = {"en": ["No problem sir, do share if anything else comes up."], "hi": ["Koi baat nahi ji, aur kuch ho to bhejiye."]}
 ACKNOWLEDGE = "Thanks, we have noted your offer and will get back to you."  # off, not built

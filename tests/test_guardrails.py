@@ -1482,18 +1482,17 @@ def test_grade_and_working_go_together_and_the_grade_a_checks_join_once_the_grad
 
 
 @pytest.mark.parametrize("name, says, still, ready", [
-    ("an offer with model, price and quantity", {"records": [item()]}, 3, 8),
+    ("an offer with model, price and quantity", {"records": [item()]}, 25, 35),
     ("an offer without a price: more is coming", {"records": [item(outcome="incomplete", missing="price", their_price_inr=None,
-                                                                   extracted={"price_text": None, "price_kind": "unknown"})]}, 17, 35),
-    ("a full answer to the agent's question", {"answer": "condition"}, 3, 8),
-    ("half an answer to a joint question", {"answer": "condition+working"}, 8, 17),
+                                                                   extracted={"price_text": None, "price_kind": "unknown"})]}, 25, 35),
+    ("a full answer to the agent's question", {"answer": "condition"}, 25, 35),
+    ("half an answer to a joint question", {"answer": "condition+working"}, 25, 35),
 ], ids=lambda v: v if isinstance(v, str) else "")
-def test_the_agent_answers_fast_when_the_trader_is_done(tmp_path, name, says, still, ready):
-    """DEC-066, DEC-068 (26 Oct): 30 s felt long. After a complete message (an offer with model, price and
-    quantity, or a full answer to what the agent asked) the agent replies once the trader has been quiet for
-    conversation.quiet_short_seconds (5); after half an answer to a joint question, quiet_partial_seconds (15); when
-    more is likely coming it still waits quiet_window_seconds (30). Seconds after the trader's message: nothing yet
-    at `still`, the agent's next message by `ready`."""
+def test_the_agent_waits_for_the_trader_to_finish(tmp_path, name, says, still, ready):
+    """DEC-132 (18 Nov, the first day on real traders): after 5 s the agent asked "What's your rate?" while the trader
+    was still typing the price. It waits 30 s of quiet whatever the message (quiet_short_seconds and
+    quiet_partial_seconds, DEC-066 and DEC-068, set to 30 like quiet_window_seconds). Seconds after the trader's
+    message: nothing yet at `still`, the agent's next message by `ready`."""
     c = Chat(tmp_path)
     if "answer" in says:  # the agent's question went; the trader answers condition, and not working
         c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
@@ -1511,7 +1510,8 @@ def test_the_agent_answers_fast_when_the_trader_is_done(tmp_path, name, says, st
 def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
     """DEC-067, DEC-069 (26 Oct): the agent's first message to a trader each day is preceded by a greeting of
     its own for the time of day; later, after a pause of conversation.greet_after_pause_hours, by "Hello sir!";
-    never in between. The message itself is unchanged."""
+    never in between. The message itself is unchanged. DEC-132 (18 Nov): a message waiting for a buyer's approval is
+    greeted when it goes, never ahead of it."""
     ist = timezone(timedelta(hours=5, minutes=30))
     c = Chat(tmp_path, greetings=True, start=datetime(2026, 10, 26, 9, 0, tzinfo=ist))
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash",
@@ -1529,7 +1529,10 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
            [item(item="Dell 7490 i5-8 8/256 14\"", extracted={**item()["extracted"], "model_raw": "7490"})])
     before = len(c.store.outgoing(EVERY_SEND, c.chat))
     new = c.step(301)[before:]  # 4.5 hours after "no touch"
-    assert [(r["action"], r["text"][:10]) for r in new] == [("greeting", "Hello sir!"), ("counter_at_target", "Our rates,")], new
+    assert [(r["action"], r["mode"], r["text"][:10]) for r in new] == [("counter_at_target", "approve", "Our rates,")], new
+    c.talk.drafts([{"reply_id": new[0]["reply_id"], "approve": "TRUE"}], c.start + timedelta(minutes=305))  # approved
+    assert [(r["action"], r["text"]) for r in c.store.outgoing(EVERY_SEND, c.chat)[before:]] == [
+        ("counter_at_target", new[0]["text"]), ("greeting", "Hello sir!")]  # the greeting went just before it
 
 
 def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_path):
@@ -2159,3 +2162,85 @@ def test_with_live_sending_off_the_test_numbers_can_come_from_the_servers_env(tm
     assert recipient_problems(f"+{trader}", c.talk._context(trader, NOW)) == [
         "during testing the agent only messages the test numbers"]
     assert {"919811111111", tester, "919844444444"} <= alerts.Alerts(c.s, c.store, None)._switches(True).allowed
+
+
+def _not_an_offer() -> list[dict]:
+    return [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}]
+
+
+@pytest.mark.parametrize("text, action", [
+    ("who is this?", "who_reply"), ("Aap kaun ho", "who_reply"), ("Stock hai", "stock_reply"),
+    ("Lot available sir", "stock_reply"), ("Stock nahi hai", None), ("ok", None),
+])
+def test_who_is_this_and_stock_hai_get_their_fixed_answers(tmp_path, text, action):
+    """DEC-133, DEC-134 (18 Nov, the first day on real traders): "who is this?" got only "Good evening sir!" while the
+    LLM's answer waited for a buyer's approval nobody gave; "Stock hai" (the requirement message's button) got silence.
+    Each now gets a fixed answer of its own, sent by the agent, never a reply in its own words, and nothing is left
+    for a person. "Stock nahi hai" still gets nothing, not even a greeting."""
+    c = Chat(tmp_path, greetings=True)
+    c.says("m", 0, text, _not_an_offer(), asks=("other",) if action == "who_reply" else ())
+    out = c.step(2)
+    assert [r["action"] for r in out if r["action"] != "greeting"] == ([action] if action else []), out
+    if action:
+        assert (out[-1]["mode"], out[-1]["reply_to"]) == ("auto", "m"), out[-1]
+    else:
+        assert not out, out
+    assert not c.store.asks(c.chat, ("open", "needs_reply"))
+
+
+def test_stock_hai_during_an_offer_asks_nothing_more(tmp_path):
+    """DEC-134: "Stock hai" while the agent is already talking about an offer of theirs isn't asked which models."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "840 G6 available", [item(outcome="incomplete", missing="price", their_price_inr=None)])
+    c.says("stock", 1, "Stock hai", _not_an_offer())
+    assert "stock_reply" not in [r["action"] for r in c.step(3)]
+
+
+def test_an_opt_out_gets_the_confirmation_only(tmp_path):
+    """DEC-136 (18 Nov): "Stop messages" (the requirement message's button) got the opt-out confirmation, then "Good
+    evening sir!" and a drafted answer explaining how to stop: its words were read as a question as well. Now it gets
+    the confirmation only."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.conversation import ASK_STATUSES
+    from purchase_agent.njt.pushes import Pushes
+
+    c = Chat(tmp_path, greetings=True)
+    m = Message(message_id="stop", source="live", chat_id=c.chat, chat_name="t", sender="Trader", sender_role="trader",
+                direction="inbound", sent_at=c.start, text="Stop messages", msg_type="text")
+    c.store.add_message(m)
+    rows = [{"record_id": "stop", "message_id": "stop", "item_index": None, "intent": "question", "outcome": "not_an_offer",
+             "tab": "Offers Log", "asks": [{"kind": "other", "summary": "asks how to stop the messages"}]}]
+    c.talk.take(m, Pushes(c.s, c.store, None, c.talk).on_message(m, rows, None, m.sent_at))
+    c.step(2)
+    assert [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)] == ["opt_out_confirmation"]
+    assert not c.store.asks(c.chat, ASK_STATUSES)
+
+
+def test_the_greeting_goes_with_a_message_and_a_requirement_message_counts_as_one(tmp_path):
+    """DEC-132, DEC-135 (18 Nov): "Good evening sir!" went on its own, ahead of an answer that waited for a buyer's
+    approval; and traders who had our 17:00 requirement message ("Hi Sir ji, good evening!") were greeted again by
+    the agent's first reply. The greeting goes only with a message that goes now, and a requirement message sent
+    today counts as the day's greeting."""
+    from types import SimpleNamespace
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    c = Chat(tmp_path, greetings=True, start=datetime(2026, 11, 17, 17, 10, tzinfo=ist))
+    c.talk.drafter = lambda m, context: SimpleNamespace(parsed=SimpleNamespace(can_answer=True, text="We buy used laptops."))
+    c.says("q", 0, "what do you buy?", _not_an_offer(), asks=("other",))
+    assert [(r["action"], r["mode"]) for r in c.step(1)] == [("llm_reply", "approve")]  # no greeting ahead of it
+    c.store.add_push({"push_id": "p", "chat_id": c.chat, "trader": "t", "req_ids": [], "summary": "Dell i5 8th 50 pcs",
+                      "more": 0, "template": "njt_new_requirements", "category": None, "status": "sent",
+                      "created_at": (c.start - timedelta(minutes=10)).isoformat()})
+    c.says("offer", 2, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="touch")])
+    assert [r["action"] for r in c.step(3)][1:] == ["ask_missing"]  # the 17:00 message greeted them already
+
+
+def test_nothing_goes_while_a_newer_message_from_the_trader_is_unread(tmp_path):
+    """DEC-132 (18 Nov): the price came in while the agent was deciding, and "What's your rate?" went a second later.
+    Right before anything goes, the agent checks for a message of theirs not read yet: if there is one, nothing goes,
+    the greeting included, and the next run reads it first."""
+    c = Chat(tmp_path, greetings=True)
+    c.talk.newer = lambda chat: True
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", missing="price", their_price_inr=None)])
+    assert [(r["action"], r["status"]) for r in c.step(2)] == [("ask_missing", "waiting")]
+    assert c.talk.counts.get("held: the trader wrote again")
