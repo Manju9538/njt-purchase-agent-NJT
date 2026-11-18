@@ -174,13 +174,16 @@ DEMAND = Demand.from_rows([  # invented rows in the sheet's own spellings; the n
 @pytest.mark.parametrize("text, kind, qty, unit, lot, note", [
     ("17500", "unknown", 10, 17500, None, "per_piece_from_price_size"),  # below 20,000: per piece (NJT, DEC-094)
     ("8.5 lakh", "unknown", 50, 17000, 850000, "lot_price_from_price_size"),  # above 50,000: the lot's
-    ("35000", "unknown", 10, None, None, "price_kind"),  # between: asked
+    ("35000", "unknown", 10, 35000, None, "per_piece_assumed_in_band"),  # between: per piece (DEC-137)
+    ("35000", "unknown", None, 35000, None, "per_piece_assumed_in_band"),  # no quantity: per piece
     ("60000", "per_unit", 2, 60000, None, ""),  # what the trader wrote wins
     ("35000", "unknown", 1, 35000, None, ""),  # one piece: the same either way
 ])
 def test_per_piece_or_lot_from_the_price(text, kind, qty, unit, lot, note):
     """DEC-094 (NJT, 6 Nov): a price that doesn't say per piece or for the lot is read from its size; between the
-    two it is asked. Code decides, from pricing.price_kind_by_size_inr; the model only reports what was written."""
+    two, per piece since DEC-137 (18 Nov: it was asked, and traders found
+    "per piece or for the lot?" pointless for a laptop's price). Code decides, from pricing.price_kind_by_size_inr;
+    the model only reports what was written."""
     from purchase_agent.config import get_settings
     from purchase_agent.njt.extract import ExtractedItem
     from purchase_agent.njt.normalise import normalise
@@ -374,3 +377,27 @@ def test_po_working_days_skip_sundays():
     from purchase_agent.njt.po_tracking import add_days
     assert add_days(date(2026, 10, 24), 5, {"day_count": "working", "weekend_days": [6]}) == date(2026, 10, 30)  # Sat + 5, Sunday skipped
     assert add_days(date(2026, 10, 24), 5, {"day_count": "calendar"}) == date(2026, 10, 29)
+
+
+@pytest.mark.parametrize("raw, norm, condition, flagged", [
+    ("A++ condition", "unknown", "grade_a", True), ("A+++ superb condition", "unknown", "grade_a", True),
+    ("A+ class", "unknown", "grade_a", True), ("A grade", "grade_a", "grade_a", False),
+    ("as is", "as_is", "as_is", False), ("import", "unknown", "unknown", False),
+])
+def test_a_plus_grades_are_grade_a(raw, norm, condition, flagged):
+    """DEC-139 (18 Nov): "A+", "A++" and "A+++ class" got "Grade A or as-is?" in four chats on the first
+    day. They are Grade A, flagged, and get the Grade A checks as any Grade A offer; "import" is still asked."""
+    from purchase_agent.config import get_settings
+    from purchase_agent.njt.extract import ExtractedItem
+    from purchase_agent.njt.normalise import normalise
+
+    item = ExtractedItem(item_index=0, raw_span="", references_previous=False, device_type="laptop", brand="Dell",
+                         model_raw="5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
+                         storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=14,
+                         touch=False, gpu=None, working="working", condition_raw=raw, condition_norm=norm,
+                         battery_raw=None, display_raw=None, paint_raw=None, gpu_gb=0, paint_check=None,
+                         screen_check=None, battery_check=None, qty=10, price_text="17500", price_kind="per_unit",
+                         gst_terms="cash", location=None, llm_confidence="high")
+    n = normalise(item, get_settings().pricing)
+    assert n.condition == condition and ("grade_a_from_a_plus" in n.flags) == flagged
+    assert ("condition" in n.missing) == (condition == "unknown")

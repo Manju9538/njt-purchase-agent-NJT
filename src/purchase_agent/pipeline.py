@@ -31,7 +31,7 @@ from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
                                         FileLayout, extract, extract_document, guess_models, read_layout)
-from purchase_agent.njt.normalise import normalise
+from purchase_agent.njt.normalise import PER_PIECE_IN_BAND, normalise
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
 INBOUND_ROLES = {"trader", "unknown"}
@@ -601,7 +601,7 @@ class Pipeline:
         before, values = r.get("extracted"), self.s.decide.get("assume_after_asks") or {}
         update, flags = {}, []
         for f in (f for f in fields if f in values and before):
-            if f == "screen_in" and (size := self._model_screen(before)):
+            if f == "screen_in" and (size := self._model_screen(before.get("brand"), before.get("model_raw"))):
                 update[f], flag = size, "screen_from_model"
             else:
                 update[AFTER_ASKS_KEYS.get(f, f)] = values[f]
@@ -615,16 +615,22 @@ class Pipeline:
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions), True)
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), *flags])))})
 
-    def _model_screen(self, item: dict) -> float | None:
-        """DEC-117: the model's screen size when its specs (the web check's cache, DEC-095) give exactly one."""
+    def _model_screen(self, brand: str | None, model: str | None, fetch: bool = False, line: int | None = None) -> float | None:
+        """DEC-117: the model's screen size when its specs (the web check's cache, DEC-095) give exactly one. fetch
+        (DEC-138: before asking a text offer's screen): searched when not in the cache, the search the spec check
+        makes anyway, so it costs nothing more."""
         cfg = getattr(self.s, "specs", None) or {}
-        name = specs.model_name(canonical_brand(item.get("brand")) or item.get("brand"), item.get("model_raw"))
+        name = specs.model_name(canonical_brand(brand) or brand, model)
         if not (self.check_specs and cfg.get("enabled") and self.llm and name):
             return None
         try:
-            spec = specs.lookup(self.llm, name, cfg, cache_only=True).parsed
+            result = specs.lookup(self.llm, name, cfg, cache_only=not fetch)
         except Exception:
             return None
+        if fetch:
+            self.calls.append({"line": line, "source": "local cache" if result.from_cache else "api",
+                               **({} if result.from_cache else result.usage.__dict__)})
+        spec = result.parsed
         sizes = sorted(set(spec.screen_sizes_in or [])) if spec and spec.found else []
         return sizes[0] if len(sizes) == 1 else None
 
@@ -634,7 +640,11 @@ class Pipeline:
         if listed and not n.query.brand and (brand := brand_from_lot_model(item.model_raw)):  # DEC-110: L470 is Lenovo's
             n.query = n.query.model_copy(update={"brand": brand})
             n.flags.append("brand_from_model")
-        summary = _summary(item.model_copy(update={"brand": n.query.brand}))  # a brand from the model family shows too
+        if (not listed and cfg.screen_from_model and n.query.device_type == "laptop" and n.query.screen_in is None
+                and (size := self._model_screen(n.query.brand, item.model_raw, fetch=True, line=m.line_no))):
+            n.query = n.query.model_copy(update={"screen_in": size})  # "Latitude 5430": 14", never asked (DEC-138)
+            n.flags.append("screen_from_model")
+        summary = _summary(item.model_copy(update={"brand": n.query.brand, "screen_in": n.query.screen_in}))
         q = n.query
         if listed:  # DEC-093: a lot's row priced as NJT's lot-quotation skill does (storage)
             q = n.query = n.query.model_copy(update={"lot_rules": True})
@@ -675,6 +685,12 @@ class Pipeline:
                 grades = _both_grades(priced, cfg)
             flags += tflags
             quote = priced.targets[basis].quote_inr if basis else None
+            if target and PER_PIECE_IN_BAND in n.flags and (n.qty or 0) > 1 and n.unit_price_inr \
+                    and n.unit_price_inr / n.qty >= cfg.lot_reading_min_unit_inr \
+                    and n.unit_price_inr / cfg.gst_compare_divisors.get(n.gst_terms, 1.0) > cfg.lot_reading_over_target * target:
+                # DEC-137: per piece it would be far above the target, for the lot a fair price a piece: the lot's
+                n.unit_price_inr = n.unit_price_inr / n.qty
+                flags = [f for f in flags if f != PER_PIECE_IN_BAND] + ["lot_price_assumed_from_target"]
             gst_asked = n.gst_terms == "unknown" and cfg.ask_gst_terms  # asked, not assumed (DEC-032)
             if target and target > 0 and n.unit_price_inr and not gst_asked:
                 if n.gst_terms == "unknown":

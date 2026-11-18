@@ -112,6 +112,14 @@ class PricingConfig(BaseModel):
     # DEC-094: a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the
     # second, asked between them; null switches it off (always asked)
     price_kind_by_size_inr: tuple[int, int] | None = (20000, 50000)
+    # DEC-137: between the two, assume per piece (assume) or ask (ask, DEC-094 as before); a price read per piece there
+    # is read for the lot only when that gives at least lot_reading_min_unit_inr a piece and per piece would be more
+    # than lot_reading_over_target times the target
+    price_kind_in_band: Literal["assume", "ask"] = "assume"
+    lot_reading_min_unit_inr: int = 8000
+    lot_reading_over_target: float = 2.0
+    a_plus_is_grade_a: bool = True  # DEC-139: "A+", "A++", "A+++ condition" are Grade A
+    screen_from_model: bool = True  # DEC-138: no screen written, the model's one size from its specs, before asking
     price_shorthand_k_threshold: int = 1000
 
 

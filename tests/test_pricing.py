@@ -450,7 +450,8 @@ def test_a_lot_row_needs_no_brand(engine):
     make ("Derive Make from the model family"); the agent asked for the brand and left those rows unpriced. A lot's row
     takes its brand from a ThinkPad or ThinkCentre number (L470, L14, M710) or a line's name (Yoga), flagged, and is
     priced without one otherwise (the template has no brand term), flagged; its processor comes from NJT's table with
-    no brand written (L14: 10th gen). A text offer with no brand is still asked (DEC-032)."""
+    no brand written (L14: 10th gen). A text offer with no brand is still asked (DEC-032), unless a ThinkPad
+    number names it (DEC-138)."""
     from datetime import datetime, timezone
 
     from purchase_agent.core.message import Message
@@ -477,8 +478,10 @@ def test_a_lot_row_needs_no_brand(engine):
         flags = set(r.flags.split(", "))
         assert r.target_as_is_inr and "brand" not in (r.missing or ""), (name, r.status, r.missing, r.reason)
         assert ("brand_not_stated" if name == "V520" else "brand_from_model") in flags, (name, flags)
-    text = pipe.item(m, "-1", rows["L470"], versions)  # a text offer: asked
-    assert "brand" in text.missing and not text.target_as_is_inr
+    text = pipe.item(m, "-1", rows["L470"], versions)  # a text offer: a ThinkPad number names Lenovo too (DEC-138)
+    assert "brand" not in text.missing and "brand_from_model" in text.flags, (text.missing, text.flags)
+    other = pipe.item(m, "-2", rows["V520"], versions)  # a number that names no maker: still asked
+    assert "brand" in other.missing and not other.target_as_is_inr
     l14 = ExtractedItem(**blank, device_type="laptop", model_raw="L14", cpu_tier=None, cpu_gen=None)
     (resolved, flag), = pipe._model_cpus(m, [l14])
     assert (resolved.cpu_gen, flag) == (10, "cpu_from_model_table"), (resolved, flag)
@@ -794,3 +797,89 @@ def test_legacy_13th_gen_needs_ddr5(sheet):
     has_ddr5 = (16.0, "ddr5") in sheet.vocab.index("LR").label
     result = sheet.price(LegacyQuery(**{**BASE, "cpu_gen": 13, "ram_gb": 16}))
     assert result.status == ("priced" if has_ddr5 else "ask_njt"), result.status
+
+
+@pytest.mark.parametrize("model, brand", [
+    ("T14 Gen 2", "Lenovo"), ("T480", "Lenovo"), ("E14", "Lenovo"), ("L14", "Lenovo"), ("X1 Carbon", "Lenovo"),
+    ("445R G5", "HP"), ("445 G6", "HP"), ("840 G5", "HP"), ("x360 1030 G3", "HP"),
+    ("5490", None), ("x360", None), ("P330", None), ("800 G3", None), ("M720q", None),
+])
+def test_a_laptop_number_written_alone_names_its_maker(model, brand):
+    """DEC-138 (18 Nov, the first day on real traders): "T14 Gen 2" got "Laptop or desktop? Which brand?" and
+    "445R G5" got laptop or desktop, brand and processor. A ThinkPad number alone is Lenovo's and an HP laptop number
+    with its generation is HP's, so the device follows (DEC-080); a number any maker could use is still asked, and
+    a desktop's (800 G3, M720q) stays a question."""
+    from purchase_agent.njt.vocabulary import brand_from_number
+
+    assert brand_from_number(model) == brand
+    assert device_from_model(brand, model) == ("laptop" if brand else None)
+
+
+def _offer(**fields):
+    from purchase_agent.njt.extract import ExtractedItem
+
+    blank = dict(item_index=0, raw_span="", references_previous=False, device_type="laptop", brand="Dell",
+                 model_raw="Latitude 5490", cpu_vendor="intel", cpu_tier="i5", cpu_gen=8, ram_gb=8, ram_type=None,
+                 storage_gb=256, storage_type="ssd", storage2_gb=None, storage2_type=None, screen_in=14, touch=False,
+                 gpu=None, working="working", condition_raw=None, condition_norm="as_is", battery_raw=None,
+                 display_raw=None, paint_raw=None, gpu_gb=0, paint_check=None, screen_check=None, battery_check=None,
+                 qty=10, price_text=None, price_kind="unknown", gst_terms="cash", location=None, llm_confidence="high")
+    return ExtractedItem(**{**blank, **fields})
+
+
+def test_a_price_between_20k_and_50k_is_per_piece_unless_far_above_the_target(engine):
+    """DEC-137 (18 Nov): "per piece or for the whole lot?" was asked of plain laptop prices. Between 20,000 and
+    50,000 a price is per piece. It is read for the lot only when that gives at least 8,000 a piece and per piece
+    would be more than twice the target; the offer's price is then the price a piece, flagged."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.pipeline import Pipeline
+
+    pipe = Pipeline(get_settings(), engine, llm=None)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    target = pipe.item(m, "-0", _offer(price_text="15000", price_kind="per_unit"), versions).target_inr
+    assert target, "the base offer wasn't priced"
+    far = round(2.2 * target * CFG.gst_compare_divisors["cash"])  # more than twice the target, per piece
+    if not 20000 <= far <= 50000:
+        pytest.skip(f"the invented offer's target ({target:.0f}) puts the test price outside the band")
+    for qty, unit, flag in ((2, far / 2, "lot_price_assumed_from_target"),  # 1.1 x target a piece: the lot's
+                            (far // 8000 + 1, far, "per_piece_assumed_in_band"),  # under 8,000 a piece as a lot: per piece
+                            (None, far, "per_piece_assumed_in_band")):  # no quantity: per piece
+        r = pipe.item(m, "-1", _offer(price_text=str(far), qty=qty), versions)
+        assert (r.their_price_inr, flag in r.flags) == (unit, True), (qty, r.their_price_inr, r.flags)
+        assert "price_kind" not in (r.missing or "")
+    near = pipe.item(m, "-2", _offer(price_text="21000", qty=2), versions)  # not twice the target: per piece
+    assert near.their_price_inr == 21000 or 21000 > 2 * target * CFG.gst_compare_divisors["cash"], near.flags
+
+
+def test_a_laptop_with_no_screen_written_takes_its_models_one_size(engine, monkeypatch):
+    """DEC-138 (18 Nov): "Dell Latitude 5430" got "Screen size?". A laptop's screen, when not written, is its model's
+    when the model's specs give exactly one size (the web check, DEC-095, searched once either way), flagged; a model
+    sold in two sizes is still asked."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import specs
+    from purchase_agent.pipeline import Pipeline
+
+    sizes = {"dell latitude 5490": [14.0], "hp probook 450 g5": [15.6, 14.0]}
+
+    def lookup(llm, name, cfg, cache_only=False):
+        spec = specs.ModelSpec(found=True, model=name, device_type="laptop", processors=[], screen_sizes_in=sizes[name],
+                               touch="unknown", graphics="unknown", ram_types=[], max_ram_gb=None, sources=[])
+        return SimpleNamespace(parsed=spec, from_cache=True)
+
+    monkeypatch.setattr(specs, "lookup", lookup)
+    pipe = Pipeline(get_settings(), engine, llm=object(), check_specs=True)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    one = pipe.item(m, "-1", _offer(screen_in=None, price_text="15000", price_kind="per_unit"), versions)
+    assert "screen_from_model" in one.flags and "screen_in" not in (one.missing or ""), (one.flags, one.missing)
+    two = pipe.item(m, "-2", _offer(screen_in=None, brand="HP", model_raw="ProBook 450 G5", price_text="15000",
+                                    price_kind="per_unit"), versions)
+    assert "screen_from_model" not in two.flags and "screen_in" in (two.missing or ""), (two.flags, two.missing)

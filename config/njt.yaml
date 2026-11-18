@@ -59,7 +59,7 @@ pricing:
     laptop: {ryzen_3: [i3, 8]}
   missing_cpu_gen: ask                # TBC: "i5" with no generation → ask the trader (ask) or use the sheet's generic I3/I5/I7 row (use_generic_row)
   missing_screen: ask                 # DEC-032: screen not stated → ask the trader (ask), or price with no screen adjustment, flagged screen_not_stated (sheet_blank)
-  brand_from_model: true              # DEC-045: no brand written but a model family that names one ("Latitude 5490" → Dell): code fills it, flagged brand_from_model. false: asked
+  brand_from_model: true              # DEC-045: no brand written but a model family that names one ("Latitude 5490" → Dell): code fills it, flagged brand_from_model. DEC-138: also a ThinkPad number alone ("T14 Gen 2", "T480", "E14": Lenovo) and an HP laptop number with its generation ("840 G5", "445R G6": HP). false: asked
   device_from_model: true             # DEC-080: no device type written but a laptop-only line or its numbers ("Latitude 5490", "dell 5420", "840 G7", "T480"): code reads a laptop, flagged device_from_model; never with a stated screen of 19" or more. NJT's buyers never ask (TBC). false: asked
   unknown_device_type: ask           # DEC-032: device type not stated → ask the trader (ask), or price as a laptop, flagged device_type_assumed (laptop)
   upgrade_policy: full_value          # TBC: or cap_at_requirement
@@ -67,6 +67,11 @@ pricing:
   plausible_unit_price_inr: [3000, 150000]
   price_shorthand_k_threshold: 1000   # a price below this in a price position is read as thousands, flagged price_scaled_k
   price_kind_by_size_inr: [20000, 50000]  # DEC-094 (NJT, 6 Nov): a price that doesn't say per piece or for the lot: per piece below 20,000, for the lot above 50,000, asked between; null: always asked. What the trader wrote wins
+  price_kind_in_band: assume          # DEC-137 (18 Nov): between the two, per piece, never asked, flagged per_piece_assumed_in_band; ask: asked, as DEC-094
+  lot_reading_min_unit_inr: 8000      # DEC-137: ... unless read for the lot it gives at least this much a piece
+  lot_reading_over_target: 2.0        # DEC-137: ... and per piece it would be more than this many times the target: then the lot's, a unit price of price / quantity, flagged lot_price_assumed_from_target
+  a_plus_is_grade_a: true             # DEC-139 (18 Nov): "A+", "A++", "A+++ condition" are Grade A, flagged grade_a_from_a_plus, with the Grade A checks as any Grade A
+  screen_from_model: true             # DEC-138: a laptop with no screen written takes its model's size when the model's specs (the web check, DEC-095) give exactly one, flagged screen_from_model; else asked
 
 demand:
   source: to_purchase                 # DEC-030: To Purchase replaces Open Demand, read live through the Sheets API

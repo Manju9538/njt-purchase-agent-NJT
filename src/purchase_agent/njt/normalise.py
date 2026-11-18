@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from purchase_agent.config import PricingConfig
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.pricing import PriceQuery
-from purchase_agent.njt.vocabulary import brand_from_model, canonical_brand, device_from_model
+from purchase_agent.njt.vocabulary import brand_from_model, brand_from_number, canonical_brand, device_from_model
 
 BINARY_TB = {1024.0: 1000.0, 2048.0: 2000.0, 4096.0: 4000.0}  # "1024 GB" is 1 TB, which the sheet calls 1000
 
@@ -23,6 +23,8 @@ _THOUSAND = re.compile(rf"{_NUMBER}\s*k\b")
 _PLAIN = re.compile(_NUMBER)
 _HIDDEN = re.compile(r"\d[?x*]|[?x*]\d")  # digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051)
 _LETTER_O = re.compile(r"(?<=\d)o|o(?=\d)")  # "25,45O": a letter O typed for a zero
+A_PLUS = re.compile(r"(?<![a-z])a\s*\+{1,3}", re.IGNORECASE)  # "A+", "A++ condition", "A+++ class" (DEC-139)
+PER_PIECE_IN_BAND = "per_piece_assumed_in_band"  # DEC-137: a price between the two sizes, read per piece
 
 
 @dataclass
@@ -71,7 +73,8 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
     unit = lot = None
     kind = item.price_kind
     if kind == "unknown" and price is not None and item.qty != 1 and cfg.price_kind_by_size_inr:
-        # DEC-094 (NJT): the message doesn't say; a small price is per piece, a large one for the lot, between: asked
+        # DEC-094 (NJT): the message doesn't say; a small price is per piece, a large one for the lot; between, per
+        # piece (DEC-137: the pipeline reads it for the lot only when per piece is far above the target), or asked
         per_piece_below, lot_above = cfg.price_kind_by_size_inr
         if price < per_piece_below:
             kind = "per_unit"
@@ -79,6 +82,9 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         elif price > lot_above:
             kind = "lot"
             flags.append("lot_price_from_price_size")
+        elif cfg.price_kind_in_band == "assume":
+            kind = "per_unit"
+            flags.append(PER_PIECE_IN_BAND)
     if kind == "lot":
         lot = price
         if lot is not None and item.qty:
@@ -95,7 +101,11 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         if not low <= unit <= high:
             flags.append("price_out_of_range")
 
-    if item.condition_norm == "unknown":  # a written "Import" comes back unknown: the grade is asked (DEC-023, DEC-036)
+    condition = item.condition_norm
+    if condition == "unknown" and cfg.a_plus_is_grade_a and A_PLUS.search(item.condition_raw or ""):
+        condition = "grade_a"  # "A++ condition": Grade A, with the Grade A checks as any (DEC-139)
+        flags.append("grade_a_from_a_plus")
+    if condition == "unknown":  # a written "Import" comes back unknown: the grade is asked (DEC-023, DEC-036)
         missing.append("condition")
     if item.gst_terms == "unknown" and cfg.ask_gst_terms:
         missing.append("gst_terms")
@@ -109,8 +119,8 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         flags.append("llm_low_confidence")
 
     brand = canonical_brand(item.brand)  # "Dell Inc." (asset lists) is Dell
-    if not brand and cfg.brand_from_model and (brand := brand_from_model(item.model_raw)):
-        flags.append("brand_from_model")  # "Latitude 5490" with no brand written: Dell (code, not the LLM)
+    if not brand and cfg.brand_from_model and (brand := brand_from_model(item.model_raw) or brand_from_number(item.model_raw)):
+        flags.append("brand_from_model")  # "Latitude 5490": Dell; "T14 Gen 2": Lenovo (code, not the LLM; DEC-138)
     device_type = item.device_type
     big_screen = (item.screen_in or 0) >= 19  # an all-in-one's: never read as a laptop
     if device_type in (None, "unknown") and cfg.device_from_model and not big_screen and device_from_model(brand, item.model_raw):
@@ -124,4 +134,4 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         screen_in=item.screen_in, touch=item.touch,
         working=working, gpu_gb=gpu_gb,
     )
-    return NormalisedItem(query, unit, lot, item.qty, item.condition_norm, item.gst_terms, missing, flags)
+    return NormalisedItem(query, unit, lot, item.qty, condition, item.gst_terms, missing, flags)

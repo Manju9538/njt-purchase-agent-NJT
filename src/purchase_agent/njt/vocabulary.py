@@ -208,8 +208,8 @@ _DESKTOP_WORDS = re.compile(r"desk|tower|sff|tiny|mini|optiplex|thinkcentre|elit
 _DELL_LAPTOP = re.compile(r"(?:insp(?:iron)?(?:1[3-7])?)?e?(\d[2-5]\d\d)")  # Latitude, Inspiron: the second digit is the screen class
 _DELL_SHARED = {"3420", "3430", "3431", "3440", "3450", "3460", "3470", "3471",  # Precision, Vostro, Inspiron desktops too
                 "3280", "5400", "5410", "5490", "7400", "7410"}  # all-in-ones too, written as desktops in NJT's chats
-_HP_LAPTOP = re.compile(r"(?:x360)?(\d{3,4})g\d{1,2}")
-_HP_LAPTOP_NUMBERS = {"820", "830", "840", "850", "860", "1030", "1040", "1050", "430", "440", "450", "455", "460", "470",
+_HP_LAPTOP = re.compile(r"(?:x360)?(\d{3,4})r?g\d{1,2}")  # "445R G6": the R is the Ryzen ProBook (DEC-138)
+_HP_LAPTOP_NUMBERS = {"820", "830", "840", "850", "860", "1030", "1040", "1050", "430", "440", "445", "450", "455", "460", "470",
                       "630", "640", "645", "650", "655", "240", "245", "250", "255", "340", "348"}  # not 400/600/800 (desktops)
 _LENOVO_LAPTOP = re.compile(r"(?:[txl]\d{2,3}[a-z]?|e(?:1[4-6]|4[01]|[45]\d0)[a-z]?|p(?:1[4-7]|[57][1-3])[a-z]?"  # ThinkPad
                             r"|x1(?:carbon|yoga|nano|extreme)?)(?:gen\d+)?"  # not M (ThinkCentre), P330-P920 (ThinkStation), E73
@@ -237,6 +237,20 @@ def device_from_model(brand: str | None, model: str | None) -> str | None:
 
 
 _THINKCENTRE = re.compile(r"m\d{2,3}[a-z]{0,2}")  # ThinkCentre M710, M720q, M93p, M910s
+_THINKPAD = re.compile(r"(?:[txl]\d{2,3}[a-z]?|e(?:1[4-6]|4[01]|[45]\d0)[a-z]?|p(?:1[4-7]|[57][1-3])[a-z]?"
+                       r"|x1(?:carbon|yoga|nano|extreme)?)(?:gen\d+)?")  # as _LENOVO_LAPTOP, its ThinkPads only
+
+
+def brand_from_number(model: str | None) -> str | None:
+    """DEC-138: the maker of a laptop number written without its line: a ThinkPad's ("T14 Gen 2", "T480", "E14", "L14",
+    "X1 Carbon") is Lenovo's; an HP laptop number with its generation ("840 G5", "445R G6") is HP's. None otherwise
+    ("5490" alone could be anyone's; an x360 is HP's, never a ThinkPad X)."""
+    shape = "".join(w for w in re.findall(r"[a-z0-9]+", clean(model or "")) if not _part_number(w))
+    if not shape or shape.startswith("x360") and not _HP_LAPTOP.fullmatch(shape):
+        return None
+    if (m := _HP_LAPTOP.fullmatch(shape)) and m[1] in _HP_LAPTOP_NUMBERS:
+        return "HP"
+    return "Lenovo" if _THINKPAD.fullmatch(shape) else None
 
 
 def brand_from_lot_model(model: str | None) -> str | None:
