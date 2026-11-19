@@ -42,6 +42,7 @@ class Record(BaseModel):
     record_id: str
     message_id: str
     chat: str
+    chat_id: str | None = None  # DEC-147: tells a group's record from a DM's on the sheet (the channel column)
     sender: str | None = None
     sender_phone: str | None = None
     line_no: int | None
@@ -182,7 +183,7 @@ class Pipeline:
 
     def _base(self, m: Message, suffix: str = "") -> dict:
         return dict(
-            record_id=m.message_id + suffix, message_id=m.message_id, chat=m.chat_name,
+            record_id=m.message_id + suffix, message_id=m.message_id, chat=m.chat_name, chat_id=m.chat_id,
             sender=m.sender, sender_phone=m.sender_phone,
             line_no=m.line_no, sent_at=m.sent_at.isoformat(), pipeline_version=self.s.pipeline_version,
             config_hash=self.s.config_hash, sheet_hash=self.sheet.sheet_hash, media_ref=m.media_ref,

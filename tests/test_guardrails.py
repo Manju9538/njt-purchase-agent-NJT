@@ -2132,11 +2132,10 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
                                                  brands=frozenset({"dell"}), processors=(), group="laptop", qty=50)])
     channel = Channel()
     Pushes(c.s, c.store, channel, c.talk).push(demand, NOW, dry_run=False)
-    daily = c.s.pushes["templates"]["daily"]
     sent = {to: (kind, what) for kind, to, what in channel.sent}
     assert sent[open_][0] == "text" and "Dell" in sent[open_][1]  # the window is open: plain text, no template
     assert sent[by_buyer][0] == "text"  # opened by the buyer's message
-    assert sent[closed] == ("template", daily)  # a group: its one-line template
+    assert sent[closed] == ("template", "njt_group_list_1")  # a group: its text-only list (DEC-146)
     assert sent[f"+{c.chat}"] == ("template", "njt_requirement_list_1")  # a DM trader: one numbered line each (DEC-142)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)
 
@@ -2421,3 +2420,22 @@ def test_every_who_is_this_is_answered(tmp_path):
     assert [r["reply_to"] for r in out if r["action"] == "who_reply"] == ["q1", "q2", "q3"], out
     left = c.store.asks(c.chat, ("open", "needs_reply", "replying"))
     assert [a["summary"] for a in left] == ["asks where the stock should be delivered"], left
+
+
+def test_a_groups_list_is_text_only_in_its_own_words():
+    """DEC-146 (19 Nov): Meta sends no interactive message to a group, so the list templates' quick-reply buttons
+    would stop a group's requirement message outside its window. A group gets njt_group_list_<n>: text only, one
+    numbered line each, in words and a footer of its own (Meta refuses a template whose body and footer repeat
+    another's); its plain text in the window is the template's body word for word."""
+    from purchase_agent.njt import templates
+
+    def part(components, kind):
+        return next((c["text"] for c in components if c["type"] == kind), None)
+
+    for n in range(1, 8):
+        group, dm = templates.TEMPLATES[f"njt_group_list_{n}"][1], templates.TEMPLATES[f"njt_requirement_list_{n}"][1]
+        assert not [c for c in group if c["type"] == "BUTTONS"], group
+        assert (part(group, "BODY"), part(group, "FOOTER")) != (part(dm, "BODY"), part(dm, "FOOTER"))
+        assert part(group, "BODY") != part(dm, "BODY") and part(group, "FOOTER") != part(dm, "FOOTER")
+        filled = re.sub(r"\{\{(\d+)\}\}", lambda m: f"<{m[1]}>", part(group, "BODY"))
+        assert filled == replies.list_push("<1>", "<2>", [f"<{i}>" for i in range(3, n + 3)], group=True), filled

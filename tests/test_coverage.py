@@ -943,3 +943,57 @@ def test_no_offer_waits_silently(tmp_path):
     assert [o["status"] for o in offers] == ["escalated"] * 3, [(o["offer_id"], o["status"]) for o in offers]
     assert all("can't message this trader" in o["record"]["reason"] for o in offers), [o["record"]["reason"] for o in offers]
     store.close()
+
+
+def test_every_shared_tab_says_whether_a_row_came_from_a_group_or_a_dm(monkeypatch, tmp_path):
+    """DEC-147 (19 Nov): the shared tabs (Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Trader
+    Questions, Pushes) hold rows from DMs and from traders' groups alike. A "channel" column says which: DM or Group.
+    It is the last column of every tab, so a sheet made before it only grows a column. Invented messages, numbers."""
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    store = Store(tmp_path / "live.db")
+    dm = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")
+    group = fake_meta.group_message_body("HP 840 G5 i5 8th 8/256 16.8k", number=fake_meta.GROUPS_NUMBER_ID)
+    for body in (dm, group):
+        store.add_event("meta", "inbound", json.dumps(body))
+    settings = get_settings()
+    both = meta_cloud.MetaNumbers(meta(), MetaCloud("http://127.0.0.1:8101", "v27.0", fake_meta.GROUPS_NUMBER_ID, "token"))
+    run = jobs.Jobs(settings, store, both, pipeline.Pipeline(settings, BrokenSheet(), llm=None))
+    tabs = {"Traders": [], jobs.TRADER_GROUPS_TAB: [{"group_name": "Invented Laptops", "group_id": fake_meta.GROUP_ID,
+                                                    "trader_numbers": f"+{fake_meta.TRADER}"}],
+            jobs.CONTROL.name: [], jobs.PENDING_REPLIES.name: [], jobs.LOTS: []}
+    run.run(approvals=lambda: jobs.apply_sheet(tabs, run.talk))
+    first = lambda b: b["entry"][0]["changes"][0]["value"]["messages"][0]["id"]  # noqa: E731
+    for body, chat in ((dm, fake_meta.TRADER), (group, f"group:{fake_meta.GROUP_ID}")):  # what the agent leaves
+        at = "2026-11-19T10:00:00+05:30"
+        store.add_outgoing({"reply_id": f"r-{chat}", "chat_id": chat, "phone": chat, "offer_ids": [], "action": "llm_reply",
+                            "mode": "approve", "text": "We buy used laptops.", "status": "waiting", "detail": None,
+                            "created_at": at, "label_numbers": [], "reply_to": None})
+        store.add_ask(first(body), chat, "other", "asks about pickup", at, status="needs_reply", action="a person answers")
+        store.add_push({"push_id": f"p-{chat}", "chat_id": chat, "trader": "Invented", "req_ids": [],
+                        "summary": "Dell i5 8th 50 pcs", "more": 0, "template": "njt_requirement_list_1",
+                        "category": None, "status": "sent", "created_at": at})
+
+    class Sheet:  # records what each tab gets
+        def __init__(self):
+            self.tabs = {}
+
+        def upsert(self, tab, rows, columns, buyer_columns=()):
+            self.tabs.setdefault(tab, []).extend(rows)
+            return SimpleNamespace(added=len(rows), updated=0, existing=True)
+
+        def rows(self, tab):
+            return []
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    sheet = Sheet()
+    jobs.sync_sheet(settings, store, sheet, "")
+    for tab in ("Offers Log", "Escalations", jobs.PENDING_REPLIES.name, jobs.NEEDS_REPLY.name, jobs.PUSHES.name):
+        assert sorted(r.get("channel") for r in sheet.tabs[tab]) == ["DM", "Group"], (tab, sheet.tabs.get(tab))
+    for t in (*jobs.TABS, jobs.PENDING_REPLIES, jobs.NEEDS_REPLY, jobs.PUSHES):
+        assert [*t.columns, *t.buyer_columns][-1] == "channel", t.name
+    store.close()

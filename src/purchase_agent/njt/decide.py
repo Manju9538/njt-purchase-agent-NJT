@@ -91,26 +91,28 @@ class Tab:
 
 
 TABS = (
+    # DEC-147: "channel" (DM or Group) goes last, so a sheet made before it only grows a column: after the agent's
+    # columns where a tab has no buyer columns, else after those, written when the row is added (it never changes)
     Tab(OFFERS_LOG, ("offer_id", "received_at", "trader", "trader_phone", "source", "item", "config", "condition",
                      "gst_terms", "qty", "their_price", "target_price", "ratio", "requirement_ref", "outcome",
                      "status", "missing", "flags", "media_link", "message_ref", "target_grade_a", "target_as_is",
-                     "our_counter", "spec_check")),
+                     "our_counter", "spec_check", "channel")),
     Tab(WINNING, ("offer_id", "date", "trader", "trader_phone", "config", "condition", "qty", "their_price",
-                  "our_target", "ratio", "requirement_ref"), ("status", "buyer", "notes")),
+                  "our_target", "ratio", "requirement_ref"), ("status", "buyer", "notes", "channel")),
     Tab(LOST, ("offer_id", "date", "trader", "trader_phone", "config", "qty", "their_last_price",
-               "our_last_counter", "target", "reason_lost", "requirement_ref")),
+               "our_last_counter", "target", "reason_lost", "requirement_ref", "channel")),
     Tab(ESCALATIONS, ("offer_id", "date", "trader", "reason", "summary", "media_link", "suggested_next_step"),
-        ("assigned_buyer", "resolved")),
+        ("assigned_buyer", "resolved", "channel")),
     # DEC-091: one row per lot, quoted as a whole; its lines and units are in the quotation workbook
     Tab(LOTS, ("lot_id", "date", "trader", "trader_phone", "lot", "units", "config_lines", "quote_as_is_lakh",
                "cash_lakh", "quote_grade_a_lakh", "avg_per_unit", "units_not_priced", "units_fit_to_purchase",
                "their_ask", "gst_terms", "full_lot", "latest_from_trader", "quotation", "file_link", "status"),
-        ("decision", "our_offer", "notes")),
+        ("decision", "our_offer", "notes", "channel")),
 )
 
 # Tabs the conversation layer keeps (spec §14), besides the records' tabs above
 PENDING_REPLIES = Tab("Approve Replies", ("reply_id", "created", "trader_phone", "action", "mode", "draft_text",
-                                          "status", "detail", "offers"), ("approve", "edited_text"))
+                                          "status", "detail", "offers"), ("approve", "edited_text", "channel"))
 CONTROL = Tab("Control", ("control", "last_job_run", "pipeline_version", "sources_warning"), ("sending_enabled",))
 # DEC-046's 80/20: messages that went out on their own vs work for a person, over the last 7 days
 AUTONOMY = Tab("Autonomy", ("window", "agent_share", "by_the_agent", "for_a_person", "counters_approved",
@@ -118,7 +120,7 @@ AUTONOMY = Tab("Autonomy", ("window", "agent_share", "by_the_agent", "for_a_pers
                             "llm_replies_approved_unchanged"))  # new columns go last (sheets extend)
 # DEC-046: what traders asked that only a person can answer (and what the agent did about each question)
 NEEDS_REPLY = Tab("Trader Questions", ("ask_id", "date", "trader", "trader_phone", "asked", "summary", "status",
-                                       "agent_did"), ("handled", "notes"))
+                                       "agent_did"), ("handled", "notes", "channel"))
 RENAMED = {"Pending Replies": PENDING_REPLIES.name, "Needs Reply": NEEDS_REPLY.name}  # 26 Oct: names buyers can tell apart
 # 26 Oct: the note on each tab's first row, above its header (outputs.header_row), saying what the tab is for
 NOTES = {
@@ -171,7 +173,7 @@ TRADER_GROUPS = ("group_name", "group_id", "trader", "trader_numbers", "invite_l
                  "notes")  # ITEM_GROUPS: what the trader deals in, for requirement messages (DEC-096)
 TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
-                        "detail", "follow_up", "replied", "delivery", "cost_inr"))  # new columns go last (sheets extend)
+                        "detail", "follow_up", "replied", "delivery", "cost_inr", "channel"))  # new columns go last (sheets extend)
 
 GROUP_UNLISTED = "group_member_unlisted"  # DEC-130: a group member on neither list of the group's row
 _NEXT_STEP = {
@@ -198,6 +200,14 @@ _NEXT_STEP = {
     "document_too_large": "Too long to read automatically: open the file",
     "document_unreadable": "The file couldn't be opened (damaged, password-protected or another format): open it",
 }
+
+
+def channel_of(chat_id: str | None, chat: str | None = None) -> str:
+    """DEC-147: where a row came from: "Group" (a trader's WhatsApp group: its chat id is guardrails.GROUP + Meta's
+    group id) or "DM" (a one-to-one chat). A record from before chat ids were kept: by its chat's name ("group 1a2b3c")."""
+    if chat_id:
+        return "Group" if chat_id.startswith("group:") else "DM"
+    return "Group" if (chat or "").startswith("group ") else "DM"
 
 
 def _lifecycle(r: dict) -> str:
@@ -249,7 +259,7 @@ def _row(r: dict) -> dict:
                        + (f", row {r['row']}" if r.get("row") else ""),
         "reason": f"{plain.outcome(label)}: {plain.clean(r['reason'])}" if r["reason"] else plain.outcome(label),
         "suggested_next_step": _NEXT_STEP.get(label, ""),
-        "spec_check": specs_words(r.get("spec_check")),
+        "spec_check": specs_words(r.get("spec_check")), "channel": channel_of(r.get("chat_id"), r.get("chat")),
         **(_lot_row(r) if r.get("lot") else {}),
     }
 

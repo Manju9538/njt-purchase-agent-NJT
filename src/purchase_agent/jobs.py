@@ -58,7 +58,7 @@ from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
                                        PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
-                                       TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, route)
+                                       TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
 from purchase_agent.njt.extract import draft_reply, interpret, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
@@ -855,7 +855,7 @@ def needs_reply_row(store: Store, a: dict) -> dict:
             "trader": (m.sender or m.chat_name) if m else "", "trader_phone": guardrails.address(a["chat_id"]), "asked": asked,
             "summary": f"{ASK_WORDS.get(a['kind']) or plain.clean(a['kind'])}: {a['summary'] or ''}".rstrip(": "),
             "status": ASK_STATUS.get(a["status"], a["status"]), "agent_did": _clip(" ".join(did), 900),
-            "handled": False, "notes": ""}
+            "handled": False, "notes": "", "channel": channel_of(a["chat_id"])}
 
 
 def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> None:
@@ -891,7 +891,7 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
                  "action": plain.action(d["action"]), "mode": plain.mode(d["mode"]), "draft_text": d["text"],
                  "status": plain.send_status(d["status"]), "detail": plain.clean(d["detail"]),
                  "offers": ", ".join(d["offer_ids"]), "approve": False,
-                 "edited_text": ""} for d in drafts]
+                 "edited_text": "", "channel": channel_of(d["chat_id"])} for d in drafts]
         res = write(PENDING_REPLIES.name, rows, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
         if res.added and not res.existing:
             sheet.checkbox(PENDING_REPLIES.name, "approve")
@@ -910,7 +910,8 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
                  "delivery": p["delivery"] or "", "detail": plain.clean(p["detail"]),
                  "follow_up": plain.send_status(p["follow_up"]) if p["follow_up"] else "",
                  "replied": (p["replied_at"] or "")[:16].replace("T", " "),
-                 "cost_inr": sum(c for c in (p["cost_inr"], p["follow_up_cost_inr"]) if c) or ""} for p in pushes]
+                 "cost_inr": sum(c for c in (p["cost_inr"], p["follow_up_cost_inr"]) if c) or "",
+                 "channel": channel_of(p["chat_id"])} for p in pushes]
         write(PUSHES.name, rows, PUSHES.columns)
         store.mark_pushes_synced([p["push_id"] for p in pushes])
     for o in store.unsynced_opt_outs():  # STOP: untick opted_in on the trader's row (spec §12); the note is added to
