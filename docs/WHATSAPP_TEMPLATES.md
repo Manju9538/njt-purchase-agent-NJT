@@ -106,7 +106,7 @@ The whole message with its lines filled in must stay within Meta's 1,024 charact
 
 ## 2b. `njt_group_list_1` to `njt_group_list_7` (a trader's group, text only)
 
-Built 19 Nov 2026 (DEC-146). Meta sends no interactive message to a group, so the list templates' quick-reply buttons would stop a group's requirement message outside its 24-hour window. A group gets these instead: text only, one numbered line each, as `groups.list_template`. Meta refuses a template whose body and footer repeat another's, so they have words and a footer of their own. Inside the group's window it gets the same words as plain text.
+Built and submitted 19 Nov 2026 (DEC-146): `_1` to `_6` approved by Meta the same day, as marketing; `_7` still in review. Meta sends no interactive message to a group, so the list templates' quick-reply buttons would stop a group's requirement message outside its 24-hour window. A group gets these instead: text only, one numbered line each, as `groups.list_template`. Meta refuses a template whose body and footer repeat another's, so they have words and a footer of their own. Inside the group's window it gets the same words as plain text.
 
 Header: `NewJaisa requirements`
 
