@@ -249,8 +249,7 @@ media:
 pushes:                               # requirement pushes
   enabled: true                       # on 7 Nov for NJT's test: requirement messages go on the schedule below (while serve runs), or when NJT runs the command; still only to traders ticked opted_in, agent_enabled and pilot
   schedule:                           # DEC-096 (NJT, 7 Nov): India time; each once a day, within slot_window_minutes of its time
-    - {at: "10:00", kind: daily}      # the morning list, njt_daily_requirements
-    - {at: "17:00", kind: new}        # what each trader hasn't had today, urgent first, njt_new_requirements (DEC-127, 17 Nov: the 14:00 one dropped)
+    - {at: "10:00", kind: daily}      # DEC-148 (NJT, 19 Nov): one requirement message a day, the morning list. The 17:00 one (kind: new, what each trader hasn't had today) is retired; a line {at: "17:00", kind: new} brings it back
   slot_window_minutes: 90             # a slot missed by more than this (the agent was off) is skipped, never sent late
   greet_as: Sir                       # the name in the templates' greeting ("Good morning Sir ji!"); null: the Traders tab's name
   untagged_get_all: true              # a trader with no item group ticked gets every group's requirements

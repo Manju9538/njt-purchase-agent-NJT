@@ -39,7 +39,7 @@ def _body(text: str, *samples: str) -> dict:
 def _list(n: int) -> dict:
     """The requirement list one per line, numbered (18 Nov): a variable can't hold a line break or be sent
     empty, so the lines are the template's own and there is one template per list length, 1 to 7
-    (pushes.max_requirements_per_push); one wording for 10:00 and 17:00, {{2}} the time of day."""
+    (pushes.max_requirements_per_push); one wording whatever the hour, {{2}} the time of day."""
     lines = "\n".join(f"{i}. {{{{{i + 2}}}}}" for i in range(1, n + 1))
     return _body("Hi {{1}} ji, {{2}}! Hamari requirements ye hain:\n\n" + lines + "\n\nAapke paas stock ho to model, "
                  "config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.",

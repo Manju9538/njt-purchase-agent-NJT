@@ -5,7 +5,8 @@
     uv run python -m purchase_agent.njt.pushes --send                 # NJT only
 
 When (DEC-096). With pushes.enabled, the timer jobs send them on pushes.schedule (India time): at 10:00 the
-day's list (njt_daily_requirements); at 17:00 (DEC-127) only what each trader hasn't had today, High Priority
+day's list, the one message a day since DEC-148 (19 Nov). A "new" slot, if put back (it was 17:00, DEC-127), sends
+only what each trader hasn't had today, High Priority
 first and marked (Urgent) (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
 day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it. Each trader gets only
 the item groups ticked for them on the Traders tab (laptop, desktop, mac, chromebook, aio); none ticked: all.

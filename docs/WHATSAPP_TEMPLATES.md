@@ -56,7 +56,7 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 
 When the trader replies (any button or text), the window opens. The full list goes as free text only when they ask for it: "LIST", or a question about what NJT is buying.
 
-## 2. `njt_new_requirements` (at 17:00, only when there is something new)
+## 2. `njt_new_requirements` (at 17:00, only when there is something new; not sent since 19 Nov, DEC-148: one message a day)
 
 Only the requirements added to To Purchase since the last message to that trader, or marked High Priority there; none at all when there are none. High Priority lines come first, marked `(Urgent)`.
 
@@ -77,7 +77,7 @@ The earlier follow-up (`njt_requirement_followup`, sent once a day after a push 
 
 ## 2a. `njt_requirement_list_1` to `njt_requirement_list_7` (one requirement per line)
 
-Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. Since DEC-142 the agent sends them for the 10:00 and 17:00 messages to a trader outside the 24-hour window (`pushes.list_template`); a trader who wrote in the last 24 hours gets the same words as plain text, with no template to pay for (`pushes.free_form_in_window`). Traders' groups keep their one-line templates (groups have their own number), and get numbered lines when their window is open.
+Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. Since DEC-142 the agent sends them for the 10:00 message (and the 17:00 one until DEC-148) to a trader outside the 24-hour window (`pushes.list_template`); a trader who wrote in the last 24 hours gets the same words as plain text, with no template to pay for (`pushes.free_form_in_window`). Traders' groups keep their one-line templates (groups have their own number), and get numbered lines when their window is open.
 
 A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. The 10:00 and 17:00 messages share one wording, with the time of day in {{2}}.
 

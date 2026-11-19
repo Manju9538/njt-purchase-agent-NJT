@@ -53,7 +53,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
-| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list), `--kind new` (the 17:00 message) |
+| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list) |
 | Run the tests | `uv run pytest` |
 
 `uv` is in `~/.local/bin`. Run one copy only: a second one can't take the port and stops. The log never holds message text or phone numbers.
@@ -77,7 +77,7 @@ What the log tells you:
 | Approve Replies | counters and lot offers waiting for a buyer's tick (every counter while `pricing.rules_confirmed` is off, and any counter with an assumed detail), and suggested questions for list items | buyers tick `approve`, may edit (a lot's offer never above the drafted amount) |
 | Trader Questions | traders' questions the agent couldn't answer | buyers |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
-| Pushes | requirement messages sent: at 10:00 the day's list; at 17:00 only what each trader hasn't had that day, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
+| Pushes | requirement messages sent: one a day, at 10:00, the day's list, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
@@ -112,8 +112,8 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
-| `pushes.schedule`, `slot_window_minutes` | 10:00 list, 17:00 new; 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
-| `pushes.new_only_priority` | off | on: the 17:00 message carries only urgent rows |
+| `pushes.schedule`, `slot_window_minutes` | 10:00 list only (19 Nov); 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
+| `pushes.new_only_priority` | off | on: a "new" slot, if put back in the schedule, carries only urgent rows |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `versions.pipeline_version` | 0.69.0 | on every record, with the model, prompt and config hash; shown on the Control tab |

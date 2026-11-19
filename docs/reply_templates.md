@@ -114,7 +114,7 @@ Items read from a PDF, a spreadsheet or a picture of a list get the same questio
 
 Sent when a trader asks for it: "LIST" (the push's "+N more, reply LIST"), or a question about what NJT is buying (`pushes.full_list_on_reply` off, DEC-127). Never a price.
 
-The 10:00 and 17:00 requirement message itself is a template (`WHATSAPP_TEMPLATES.md`); to a trader who wrote in the last 24 hours it goes as plain text in the same words, one numbered line each (DEC-142):
+The 10:00 requirement message (one a day since DEC-148) is a template (`WHATSAPP_TEMPLATES.md`); to a trader who wrote in the last 24 hours it goes as plain text in the same words, one numbered line each (DEC-142):
 
 > Hi Sir ji, good morning! Hamari requirements ye hain:
 >
