@@ -168,6 +168,12 @@ class Pushes:
         own = (self.s.groups or {}).get("templates") or {} if chat.startswith(guardrails.GROUP) else {}
         return own.get(kind) or self.p["templates"][kind]
 
+    def _list_prefix(self, chat: str) -> str | None:
+        """The numbered list's templates for this chat: a group's text-only ones (groups.list_template, DEC-146), a
+        trader's (pushes.list_template, DEC-142); None: the one-line templates."""
+        return ((self.s.groups or {}).get("list_template") if chat.startswith(guardrails.GROUP)
+                else self.p.get("list_template"))
+
     def _free_text(self, chat: str, now: datetime) -> bool:
         """A chat whose 24-hour window is open gets the message as plain text, with no template to pay for: a group
         (DEC-125, groups.push_free_form_in_window), a trader who wrote (DEC-142, pushes.free_form_in_window)."""
@@ -266,9 +272,9 @@ class Pushes:
                 continue
             text, ids, more = summary(lines, self.p["max_requirements_per_push"], self.p["summary_max_chars"])
             use = FREE_TEXT if self._free_text(phone, now) else self._template(kind, phone)
-            if use != FREE_TEXT and self.p.get("list_template") and not phone.startswith(guardrails.GROUP):
+            if use != FREE_TEXT and (prefix := self._list_prefix(phone)):
                 ids = ids[: int(self.p.get("list_template_lines") or 7)]  # a template per length: at most its longest
-                use = f"{self.p['list_template']}_{len(ids)}"  # DEC-142: one numbered line each
+                use = f"{prefix}_{len(ids)}"  # DEC-142, DEC-146: one numbered line each
                 more = len(lines) - len(ids)
             shown = [line for req_id, line in lines if req_id in ids]  # as sent: (Urgent) marked
             plain_lines = {r.req_id: requirement_line(r) for r in wanted}
@@ -300,10 +306,11 @@ class Pushes:
         new = row.get("kind") == "new" or row.get("template") == self.p["templates"].get("new")
         plain = template == FREE_TEXT
         hello = row.get("greeting") or greeting(datetime.fromisoformat(row["created_at"]))
-        prefix = self.p.get("list_template")
+        prefix = self._list_prefix(row["chat_id"])
         numbered = not follow and (plain or bool(prefix) and template.startswith(f"{prefix}_"))  # DEC-142
         shown = row.get("shown") or row["summary"].split(" | +")[0].split(" | ")
-        preview = (replies.list_push(name, hello, shown) if numbered else
+        group = row["chat_id"].startswith(guardrails.GROUP)  # a group's own wording (DEC-146)
+        preview = (replies.list_push(name, hello, shown, group) if numbered else
                    (replies.FOLLOW_UP_PREVIEW if follow else replies.NEW_PREVIEW if new else replies.PUSH_PREVIEW).format(
                        name=name, summary=row["summary"], greeting=hello))
         context = self.talk._context(row["chat_id"], now)

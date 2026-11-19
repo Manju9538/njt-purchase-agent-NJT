@@ -104,6 +104,25 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 
 The whole message with its lines filled in must stay within Meta's 1,024 characters for a body, so a very long line is shortened.
 
+## 2b. `njt_group_list_1` to `njt_group_list_7` (a trader's group, text only)
+
+Built 19 Nov 2026 (DEC-146). Meta sends no interactive message to a group, so the list templates' quick-reply buttons would stop a group's requirement message outside its 24-hour window. A group gets these instead: text only, one numbered line each, as `groups.list_template`. Meta refuses a template whose body and footer repeat another's, so they have words and a footer of their own. Inside the group's window it gets the same words as plain text.
+
+Header: `NewJaisa requirements`
+
+Body (`njt_group_list_3`; the others differ only in the number of lines):
+> Namaste {{1}} ji, {{2}}! Is group ke liye NewJaisa ki requirements:
+>
+> 1\. {{3}}
+> 2\. {{4}}
+> 3\. {{5}}
+>
+> Stock ho to model, config, condition (Grade A ya as-is), qty aur rate isi group mein bhejiye. Poori list chahiye to LIST likhiye.
+
+Footer: `Reply STOP to stop requirement messages in this group`
+
+No buttons. Variables as section 2a.
+
 ## 3. `njt_offer_followup`
 
 For a trader who went quiet after NJT's counter, when the 24-hour window has closed. The price in {{3}} must pass the same guardrail as any price message: it must be the computed counter, never above walk-away.

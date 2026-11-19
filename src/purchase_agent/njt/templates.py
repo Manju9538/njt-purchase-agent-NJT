@@ -46,6 +46,18 @@ def _list(n: int) -> dict:
                  "Ramesh", "good morning", *LINES[:n])
 
 
+GROUP_STOP = {"type": "FOOTER", "text": "Reply STOP to stop requirement messages in this group"}
+
+
+def _group_list(n: int) -> dict:
+    """DEC-146: the list for a trader's group, text only: Meta sends no interactive message (quick-reply buttons) to
+    a group. Its own words and footer, since Meta refuses a template whose body and footer repeat another's."""
+    lines = "\n".join(f"{i}. {{{{{i + 2}}}}}" for i in range(1, n + 1))
+    return _body("Namaste {{1}} ji, {{2}}! Is group ke liye NewJaisa ki requirements:\n\n" + lines + "\n\nStock ho to "
+                 "model, config, condition (Grade A ya as-is), qty aur rate isi group mein bhejiye. Poori list chahiye "
+                 "to LIST likhiye.", "Ramesh", "good morning", *LINES[:n])
+
+
 TEMPLATES = {  # name: (the category asked for, components); Meta approved all six as marketing on 16 Nov 2026
     "njt_intro_requirements": ("MARKETING", [_body(
         "Namaste {{1}} ji! Ye NewJaisa ka naya purchase number hai, please save kar lijiye. Aaj ki requirements: {{2}}. "
@@ -66,6 +78,7 @@ TEMPLATES = {  # name: (the category asked for, components); Meta approved all s
         "Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.",
         "18 Oct", "42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent", SHEET)]),
     **{f"njt_requirement_list_{n}": ("MARKETING", [HEADER, _list(n), STOP, BUTTONS]) for n in range(1, 8)},  # 18 Nov
+    **{f"njt_group_list_{n}": ("MARKETING", [HEADER, _group_list(n), GROUP_STOP]) for n in range(1, 8)},  # DEC-146
 }
 
 

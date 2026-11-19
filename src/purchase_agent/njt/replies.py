@@ -442,8 +442,16 @@ LIST_PUSH = ("Hi {name} ji, {greeting}! Hamari requirements ye hain:\n\n{lines}\
              "condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.")
 
 
-def list_push(name: str, greeting: str, lines: list[str]) -> str:
-    return LIST_PUSH.format(name=name, greeting=greeting, lines="\n".join(f"{n}. {line}" for n, line in enumerate(lines, start=1)))
+# DEC-146: a trader's group: the njt_group_list_<n> templates' words (text only, their own wording), and the same as
+# plain text while the group's window is open
+GROUP_LIST_PUSH = ("Namaste {name} ji, {greeting}! Is group ke liye NewJaisa ki requirements:\n\n{lines}\n\nStock ho to "
+                   "model, config, condition (Grade A ya as-is), qty aur rate isi group mein bhejiye. Poori list chahiye "
+                   "to LIST likhiye.")
+
+
+def list_push(name: str, greeting: str, lines: list[str], group: bool = False) -> str:
+    return (GROUP_LIST_PUSH if group else LIST_PUSH).format(
+        name=name, greeting=greeting, lines="\n".join(f"{n}. {line}" for n, line in enumerate(lines, start=1)))
 REQUIREMENT_LIST = {"en": "We're buying these right now:\n{lines}\nSend model, config, condition (Grade A or as-is), qty and your rate.",
                     "hi": "Abhi humein ye chahiye:\n{lines}\nModel, config, condition (Grade A ya as-is), qty aur rate bhejiye."}
 OPT_OUT = {"en": "Ok, no more requirement messages from us. You can still send offers here anytime.",

@@ -123,6 +123,8 @@ The 10:00 and 17:00 requirement message itself is a template (`WHATSAPP_TEMPLATE
 >
 > Aapke paas stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.
 
+A trader's group gets its own words, as its text-only templates have them (DEC-146): "Namaste Sir ji, good morning! Is group ke liye NewJaisa ki requirements: … Stock ho to model, config, condition (Grade A ya as-is), qty aur rate isi group mein bhejiye. Poori list chahiye to LIST likhiye."
+
 > We're buying these right now:
 > \- Dell/HP/Lenovo i5 8th/10th, i7 8th, Ryzen 5 5000 series 60 pcs
 > \- Dell 7490/5490 i7 8th 120 pcs
