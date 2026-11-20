@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.83.0, 477 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.83.0, 478 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -28,7 +28,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
    - a photo or video of the laptops (never read) sent within 30 minutes after an offer from the chat goes on that offer's row (its link, "photos sent"), with no row or reply of its own; photos with no offer around them make one Escalations row for the burst, saying what they are (the reader's own words for a photo) and what to do;
    - fixed answers, sent at once: "who is this?" in any words gets "This is NewJaisa's new number for requirements and dealings."; "Stock hai" with no model gets "which models do you have?"; "please call me" gets "Sure sir, our team will call you." and another number to contact "Thanks sir, noted.", both with a row on Trader Questions for a person; "wrong number" or "don't message me" is an opt-out like STOP; answers about a lot get "Noted sir, thanks.";
    - the day's greeting goes only with a message that goes now, and the 10:00 requirement message counts as one;
-   - missing details: one numbered message, the deal-breakers first (the rate, grade and working, GST, quantity; what the item is too when no model or brand is named), the rest once the trader answers (DEC-154); each answer checked, the next message only what is left; several different models are asked their rate model by model, and a price or quantity naming no model, after a question about different models, is never spread over them: the agent asks which models it is for; the same model sent again (with or without its line or brand) is the same offer;
+   - missing details: one numbered message, the deal-breakers first (the rate, grade and working, GST, quantity; what the item is too when no model or brand is named), the rest once the trader answers (DEC-154; no answer at all, and nothing more is asked); each answer checked, the next message only what is left; several different models are asked their rate model by model, and a price or quantity naming no model, after a question about different models, is never spread over them: the agent asks which models it is for; the same model sent again (with or without its line or brand) is the same offer;
    - still missing after two asks: NJT's defaults are assumed (As Is, non-touch, no graphics card, all working, cash, no RAM, no SSD, the screen from the model's specs or 14"), named in our message with the price ("Assuming …"), and that counter waits for a buyer's approval. The processor and its generation have no default;
    - no price from the trader after two asks: the agent names its own, on the ladder's first step; a trader asking for our rate meanwhile is part of the offer, not a question for a person;
    - Grade A offers: the three checks, paint, screen and battery;
@@ -166,7 +166,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 477 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 478 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 

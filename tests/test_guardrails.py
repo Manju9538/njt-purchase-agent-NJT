@@ -1555,6 +1555,31 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
         ("counter_at_target", new[0]["text"]), ("greeting", "Hello sir!")]  # the greeting went just before it
 
 
+def test_no_reply_to_the_deal_breakers_ends_the_rest_with_them(tmp_path):
+    """DEC-154: a trader who never answers the first message (the deal-breakers) isn't sent the rest 12 hours later,
+    when the 24-hour window would close before our price: everything still missing ends at once, as when one
+    message held it all (DEC-117: assumed, and our price first; else a person)."""
+    c = Chat(tmp_path)
+    seen = []
+
+    def assume(record: dict, fields: list[str]) -> dict:
+        seen.extend(fields)
+        return {**record, "status": "incomplete", "outcome": "incomplete", "missing": "price", "target_inr": 16000.0,
+                "condition": "as_is", "extracted": {**record["extracted"], "touch": False, "ram_gb": 0},
+                "flags": "touch_assumed, ram_assumed_none, condition_assumed_as_is, working_assumed"}
+
+    c.talk.assume = assume
+    c.says("offer", 0, "Dell 5490 i5 8th 20 pcs", [item(outcome="incomplete", missing="price, ram_gb, condition, working, touch",
+                                                        their_price_inr=None, ratio=None, target_inr=None, condition=None)])
+    first = [r for r in c.step(1) if r["action"] == "ask_missing"]
+    assert len(first) == 1 and not _asks_for("ram_gb", first[0]["text"]), first
+    c.sent(1)
+    out = c.step(13 * 60)  # no reply within ask_timeout_hours
+    assert [r["action"] for r in out].count("ask_missing") == 1, out  # the rest was never sent
+    assert sorted(seen) == ["condition", "ram_gb", "touch", "working"], seen
+    assert [r for r in out if r["action"] == "counter_at_target"], out
+
+
 def test_a_question_left_unanswered_goes_to_a_person_with_a_holding_reply(tmp_path):
     """DEC-062 (26 Oct): "display working fine", sent to "All pieces working?", didn't answer it, so the offer went
     to a person, but the trader heard nothing and sent the offer again. Now they hear it was noted, quoting their

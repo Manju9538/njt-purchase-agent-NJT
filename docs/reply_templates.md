@@ -14,7 +14,7 @@ Examples below are invented.
 
 ## Questions (`ask_missing`, autonomy: auto)
 
-Numbered, in one message (DEC-084), the deal-breakers first (DEC-154): the first message asks only the rate (per piece or for the lot), grade and working, GST terms and the quantity (`decide.ask_first`; with them, laptop or desktop, brand and processor when the offer names no model or brand). Once those went, the next message asks what is left of them and everything else, in `decide.ask_order`, with the Grade A checks once the grade is known. When only the quantity is left of the deal-breakers, everything goes together. Grade and working, and screen size and touch, stay one question each. One question alone is sent as it is.
+Numbered, in one message (DEC-084), the deal-breakers first (DEC-154): the first message asks only the rate (per piece or for the lot), grade and working, GST terms and the quantity (`decide.ask_first`; with them, laptop or desktop, brand and processor when the offer names no model or brand). Once those went, the next message asks what is left of them and everything else, in `decide.ask_order`, with the Grade A checks once the grade is known. When only the quantity is left of the deal-breakers, everything goes together. A trader who doesn't answer the first message at all isn't sent the rest: everything still missing ends together, as below. Grade and working, and screen size and touch, stay one question each. One question alone is sent as it is.
 
 | | English | Hinglish |
 |---|---|---|

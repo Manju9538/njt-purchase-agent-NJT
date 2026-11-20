@@ -1176,6 +1176,10 @@ class Conversation:
         stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
         ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2) or (k == "spec" and replied)
                  or (k == "price" and st.get("price_first"))]  # DEC-117: they asked for our rate instead
+        rest = []  # DEC-154: no reply at all to the deal-breakers: the rest isn't asked either; it ends with them, as
+        if not replied and self.first:  # before (one message held it all): assumed and priced, or a person
+            rest = [k for k in self._needed(o, whole=True) if k not in left and k != "spec"]
+            ended += rest
         if "spec" in ended:  # DEC-095: asked once; still not the model's specs: a person checks it
             found = (o["record"].get("spec_check") or {}).get("mismatches") or []
             self._hand_over(o["chat_id"], o, "the specs still don't match the model after a recheck: " + "; ".join(found),
@@ -1196,7 +1200,8 @@ class Conversation:
             words = " / ".join(plain.fields(k) for k in minor)
             self._record(o, flags=_with_flag(o["record"].get("flags"), f"details_not_answered: {words}"))
         self._save(o, waiting=None, idle=idle, asked=[k for k in o["state"]["asked"] if k not in left or k in minor
-                                                      or k in needed], **({"price_first": True} if first else {}))
+                                                      or k in needed] + [k for k in rest if k in minor or k in needed],
+                   **({"price_first": True} if first else {}))
         return False
 
     def _finish(self, o: dict, ended: list[str]) -> tuple[dict, bool] | None:
@@ -1610,10 +1615,10 @@ class Conversation:
         """Which phrasing comes next: the chat's messages so far, so two in a row differ."""
         return len(self.store.outgoing(EVERY_SEND, chat))
 
-    def _needed(self, o: dict) -> list[str]:
+    def _needed(self, o: dict, whole: bool = False) -> list[str]:
         """DEC-084: the questions this offer still needs, in the configured order: its missing details (an open offer),
         DEC-027's checks once it is Grade A, and the quantity (DEC-056); none already asked and still awaited, or given
-        up."""
+        up. The deal-breakers first (DEC-154), unless `whole`: every one."""
         r, asked = o["record"], o["state"]["asked"]
         done = {p for k in asked for p in k.split("+")}
         missing = _missing(r) if o["status"] == OPEN else set()
@@ -1633,7 +1638,7 @@ class Conversation:
         if ((getattr(self.s, "specs", None) or {}).get("recheck", True) and "spec" not in asked
                 and (r.get("spec_check") or {}).get("status") == "mismatch"):
             keys.insert(0, "spec")  # DEC-095: the trader rechecks first, before any counter or recap; once
-        return self._first_round(o, keys)
+        return keys if whole else self._first_round(o, keys)
 
     def _first_round(self, o: dict, keys: list[str]) -> list[str]:
         """DEC-154: the deal-breakers first (decide.ask_first: the rate, grade and working, GST, quantity; what the item
