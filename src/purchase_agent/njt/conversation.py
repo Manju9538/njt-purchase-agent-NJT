@@ -353,6 +353,9 @@ class Conversation:
         self.checks = [f.removesuffix("_raw") for f in ask_order if f.removesuffix("_raw") in replies.CHECKS]
         # the questions and DEC-027's checks in the order they are asked (DEC-064: the checks right after the grade)
         self.order = [f.removesuffix("_raw") for f in ask_order if f in replies.QUESTIONS or f.removesuffix("_raw") in replies.CHECKS]
+        # DEC-154: the deal-breakers, asked before the rest; with them, what the item is when the offer names no model
+        self.first = set(s.decide.get("ask_first") or [])
+        self.unnamed = set(s.decide.get("ask_first_unnamed") or [])
 
     def _count(self, what: str) -> None:
         self.counts[what] = self.counts.get(what, 0) + 1
@@ -1294,7 +1297,8 @@ class Conversation:
             checks = all(k in self.checks for k in keys)
             if self._out(chat, lacking, "grade_a_check" if checks else "ask_missing", None,
                          replies.ask_many(questions, self.lang(chat, now), self._seed(chat),
-                                          again=any(o["state"].get("rounds") for o in lacking)), now,
+                                          again=self._asked_before(lacking, keys),
+                                          more=any(o["state"].get("rounds") for o in lacking)), now,
                          pending={o["offer_id"]: ("ask", ",".join(needs[o["offer_id"]]), None) for o in lacking},
                          reply_to=self._quote(lacking, "check" if checks else "detail")):
                 return
@@ -1336,6 +1340,12 @@ class Conversation:
                                reply_to=self._counter_quote([o for o, _ in lines])):
             return
         self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
+
+    @staticmethod
+    def _asked_before(offers: list[dict], keys: list[str]) -> bool:
+        """Whether this message asks again something an earlier one asked ("Still need:"), not only new questions (DEC-154)."""
+        seen = {p for o in offers for k, n in (o["state"].get("ask_times") or {}).items() if n for p in k.split("+")}
+        return any(set(k.split("+")) & seen for k in keys)
 
     def _thank(self, chat: str, free: list[dict], now: datetime) -> None:
         """DEC-072: an offer that reached Winning on the trader's own price, revised or new, hears what
@@ -1623,11 +1633,29 @@ class Conversation:
         if ((getattr(self.s, "specs", None) or {}).get("recheck", True) and "spec" not in asked
                 and (r.get("spec_check") or {}).get("status") == "mismatch"):
             keys.insert(0, "spec")  # DEC-095: the trader rechecks first, before any counter or recap; once
-        return keys
+        return self._first_round(o, keys)
 
-    def _rank(self, key: str) -> int:
+    def _first_round(self, o: dict, keys: list[str]) -> list[str]:
+        """DEC-154: the deal-breakers first (decide.ask_first: the rate, grade and working, GST, quantity; what the item
+        is too when the offer names no model or brand). While one the price needs has never been asked, the message
+        asks only those; once they went, the next message asks what is left of them and everything else. With no
+        deal-breaker the price needs left to ask, everything goes together, as before."""
+        if not self.first:
+            return keys
+        r = o["record"]
+        ex = r.get("extracted") or {}
+        first = self.first | (self.unnamed if not (ex.get("model_raw") or ex.get("brand") or r.get("brand")) else set())
+        head = [k for k in keys if set(k.split("+")) & first]
+        seen = {p for k, n in (o["state"].get("ask_times") or {}).items() if n for p in k.split("+")}
+        if any(not set(k.split("+")) & seen and not set(k.split("+")) <= MINOR for k in head):
+            return head
+        return head + [k for k in keys if k not in head]
+
+    def _rank(self, key: str) -> tuple[int, int]:
+        """A question's place in the message: the deal-breakers first (DEC-154), then the configured order."""
         first = key.split("+")[0]
-        return self.order.index(first) if first in self.order else len(self.order)
+        return (0 if set(key.split("+")) & (self.first | self.unnamed) else 1,
+                self.order.index(first) if first in self.order else len(self.order))
 
     def _ask_key(self, field: str, missing: set[str]) -> str | None:
         """The question that covers this field: its pair when every part is missing, else the field alone."""

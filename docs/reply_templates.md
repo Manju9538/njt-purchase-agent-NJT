@@ -14,13 +14,14 @@ Examples below are invented.
 
 ## Questions (`ask_missing`, autonomy: auto)
 
-All in one message (DEC-084): every detail an offer misses, numbered, in this order, deal-breakers first (`decide.ask_order`), with the Grade A checks once the grade is known and the quantity. Grade and working, and screen size and touch, stay one question each. One question alone is sent as it is.
+Numbered, in one message (DEC-084), the deal-breakers first (DEC-154): the first message asks only the rate (per piece or for the lot), grade and working, GST terms and the quantity (`decide.ask_first`; with them, laptop or desktop, brand and processor when the offer names no model or brand). Once those went, the next message asks what is left of them and everything else, in `decide.ask_order`, with the Grade A checks once the grade is known. When only the quantity is left of the deal-breakers, everything goes together. Grade and working, and screen size and touch, stay one question each. One question alone is sent as it is.
 
 | | English | Hinglish |
 |---|---|---|
-| the first message | A few details please:<br>1. What's your rate?<br>2. Grade A or as-is? And are all pieces working?<br>3. Screen size? And touch or non-touch?<br>4. GST included, GST extra, or cash? | Kuch details chahiye:<br>1. Rate kya hai?<br>… |
+| the first message: the deal-breakers | A few details please:<br>1. What's your rate?<br>2. Grade A or as-is? And are all pieces working?<br>3. GST included, GST extra, or cash?<br>4. How many pcs? | Kuch details chahiye:<br>1. Rate kya hai?<br>… |
 | several offers | the offers listed once at the top; a question that isn't for all of them ends "(for the HP 840 G5 i5 8th 8/256)" | "(… ke liye)" |
-| after the reply: what is still open, and what the answers now call for | Still need:<br>1. Any paint or body scratches?<br>2. … | Ye bhi bata dijiye:<br>1. … |
+| after the reply, only new questions: the rest | A few more details please:<br>1. Screen size? And touch or non-touch?<br>2. SSD or HDD?<br>3. Any paint or body scratches?<br>… | Kuch aur details chahiye:<br>1. … |
+| after the reply, asking again what it left open (with whatever else is due) | Still need:<br>1. GST included, GST extra, or cash?<br>2. Screen size? And touch or non-touch?<br>… | Ye bhi bata dijiye:<br>1. … |
 
 Each question is checked against the reply. A question asked twice without an answer, or any once the asking is stuck (3 messages, or 2 replies in a row that answer nothing), stops: a detail the price needs goes to a person with "Noted sir…"; a Grade A check or the quantity is noted as not answered and the offer goes on.
 

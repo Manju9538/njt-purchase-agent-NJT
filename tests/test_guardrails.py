@@ -1147,18 +1147,36 @@ def _asks_for(key, text):
     return any(q in text for lang in ("en", "hi") for q in options.get(lang, []))
 
 
-def test_every_missing_detail_goes_in_one_message(tmp_path):
-    """DEC-084 (1 Nov; NJT at the demo, 28 Oct: one question at a time is irritating, and every message
-    costs): the agent asks every missing detail in one numbered message, deal-breakers first."""
+def test_the_deal_breakers_go_first_and_the_rest_once_they_are_answered(tmp_path):
+    """DEC-084 (1 Nov; NJT at the demo, 28 Oct: one question at a time is irritating, and every message costs): the
+    questions go numbered in one message. DEC-154 (20 Nov: a twelve-question message went unanswered): the first
+    asks only the deal-breakers (the rate, grade and working, GST, quantity); once the trader answers, the next asks
+    the rest. An offer naming no model or brand is asked what it is with them."""
     c = Chat(tmp_path)
     c.says("offer", 0, "dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", condition=None, their_price_inr=None,
-                                                             missing="price, condition, working, screen_in, touch, gst_terms")])
+                                                             missing="price, condition, working, screen_in, touch, storage_type, gst_terms")])
     out = c.step(1)
     asks = [r for r in out if r["action"] == "ask_missing"]
     assert len(asks) == 1, out
     text = asks[0]["text"]
-    assert all(_asks_for(k, text) for k in ("price", "condition+working", "screen_in+touch", "gst_terms")), text
-    assert text.index("1.") < text.index("2.") < text.index("3.") < text.index("4."), text
+    assert all(_asks_for(k, text) for k in ("price", "condition+working", "gst_terms")), text
+    assert text.index("1.") < text.index("2.") < text.index("3."), text
+    assert not any(_asks_for(k, text) for k in ("screen_in+touch", "storage_type")), text  # not yet
+    c.sent(1)
+    c.says("reply", 2, "18k as is all working cash", [item("details_answer", outcome="incomplete", condition="as_is",
+                                                          missing="screen_in, touch, storage_type")])
+    rest = c.step(3)[-1]["text"]
+    assert all(_asks_for(k, rest) for k in ("screen_in+touch", "storage_type")), rest
+    assert not any(_asks_for(k, rest) for k in ("price", "condition+working", "gst_terms")), rest
+    assert rest.startswith(replies.ASK_MANY["en"]["more"]), rest  # new questions, not "Still need:"
+
+    unnamed = Chat(tmp_path / "unnamed")
+    unnamed.says("offer", 0, "laptops available 20 pcs", [item(outcome="incomplete", condition=None, their_price_inr=None,
+                                                              missing="price, brand, cpu_tier, condition, working, ram_gb",
+                                                              extracted={"price_text": None, "price_kind": "unknown"})])
+    text = [r for r in unnamed.step(1) if r["action"] == "ask_missing"][0]["text"]
+    assert all(_asks_for(k, text) for k in ("price", "brand", "cpu_tier", "condition+working")), text
+    assert not _asks_for("ram_gb", text), text
 
 
 def test_the_next_message_asks_only_what_the_reply_left_out(tmp_path):
@@ -1183,12 +1201,12 @@ def test_several_offers_hear_one_message_naming_who_each_question_is_for(tmp_pat
     """DEC-084: offers missing different details get one message; a question that isn't for all of them says who."""
     c = Chat(tmp_path)
     c.says("a", 0, "dell 5490 i5 8th 8/256 20 pcs 19k", [item(outcome="incomplete", missing="gst_terms")])
-    c.says("b", 0.2, "hp 840 g5 i5 8th 8/256 10 pcs 18k", [item(item_index=1, outcome="incomplete",
-                                                                 missing="screen_in, touch, gst_terms", **HP)])
+    c.says("b", 0.2, "hp 840 g5 i5 8th 8/256 10 pcs 18k", [item(item_index=1, outcome="incomplete", condition=None,
+                                                                 missing="condition, working, gst_terms", **HP)])
     asks = [r for r in c.step(1) if r["action"] == "ask_missing"]
     assert len(asks) == 1 and len(asks[0]["offer_ids"]) == 2, asks
     lines = asks[0]["text"].splitlines()
-    screen = next(line for line in lines if _asks_for("screen_in+touch", line))
+    screen = next(line for line in lines if _asks_for("condition+working", line))
     gst = next(line for line in lines if _asks_for("gst_terms", line))
     assert replies.label(HP) in screen and replies.label(RECORD) not in screen, screen
     assert replies.label(HP) not in gst, gst  # for both: no names
@@ -1461,14 +1479,14 @@ def test_a_question_quoting_an_offer_is_about_that_offer(tmp_path):
 
 
 def test_grade_and_working_go_together_and_the_grade_a_checks_join_once_the_grade_is_known(tmp_path):
-    """DEC-064, DEC-084 (1 Nov): grade and working stay one question, asked with every other missing detail;
-    the three Grade A checks join the next message once the grade is known. A reply that answers part of it isn't
+    """DEC-064, DEC-084 (1 Nov): grade and working stay one question, asked first (DEC-154: the rest, touch here,
+    after it); the three Grade A checks join the next message once the grade is known. A reply that answers part of it isn't
     "unclear": the next message asks the rest, and an answer to one check never settles the others."""
     c = Chat(tmp_path)
     c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash",
            [item(outcome="incomplete", missing="condition, working, touch", condition=None)])
     first = c.step(2)[-1]
-    assert _asks_for("condition+working", first["text"]) and _asks_for("touch", first["text"]), first["text"]
+    assert _asks_for("condition+working", first["text"]) and not _asks_for("touch", first["text"]), first["text"]
     c.sent(2)
     c.says("grade", 3, "A grade", [item("details_answer", outcome="incomplete", missing="working, touch", condition="grade_a")])
     rest = c.step(5)[-1]

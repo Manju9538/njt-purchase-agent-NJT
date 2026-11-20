@@ -327,8 +327,8 @@ def lot_hold(facts: list[str], lang: str = "en", seed: int = 0, base: dict | Non
     return text + "\n" + LOT_FACTS_HEAD.get(lang, LOT_FACTS_HEAD["en"]) + "\n" + "\n".join(lines)
 
 
-ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:"},
-            "hi": {"first": "Kuch details chahiye:", "again": "Ye bhi bata dijiye:"}}
+ASK_MANY = {"en": {"first": "A few details please:", "again": "Still need:", "more": "A few more details please:"},
+            "hi": {"first": "Kuch details chahiye:", "again": "Ye bhi bata dijiye:", "more": "Kuch aur details chahiye:"}}
 ONLY_FOR = {"en": " (for the {items})", "hi": " ({items} ke liye)"}
 
 
@@ -358,9 +358,12 @@ def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str
     return about(question(field, records, lang, seed), records, lang)
 
 
-def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: int = 0, again: bool = False) -> str:
+def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: int = 0, again: bool = False,
+             more: bool = False) -> str:
     """DEC-084: every question in one message, numbered, in the order given (deal-breakers first). One question alone
-    reads as before. Several items are named once at the top; a question that isn't for all of them names its own."""
+    reads as before. Several items are named once at the top; a question that isn't for all of them names its own.
+    The heading: "Still need:" when it asks something again, "A few more details please:" for new questions after an
+    earlier message (DEC-154: the rest after the deal-breakers)."""
     if len(questions) == 1:
         return ask(questions[0][0], questions[0][1], lang, seed)
     records = [r for _, recs in questions for r in recs]
@@ -373,7 +376,7 @@ def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: in
         if len(labels) > 1 and len(names) < len(labels) and len(names) <= LIST_NAMED:
             text += ONLY_FOR.get(lang, ONLY_FOR["en"]).format(items=", ".join(names))
         lines.append(f"{n}. {text}")
-    return about(words["again" if again else "first"], records, lang) + "\n" + "\n".join(lines)
+    return about(words["again" if again else "more" if more else "first"], records, lang) + "\n" + "\n".join(lines)
 
 
 def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:
