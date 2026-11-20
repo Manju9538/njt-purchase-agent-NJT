@@ -159,6 +159,15 @@ STOCK = re.compile(
     r"^\W*((yes|haan?|ji)\W*)?((ready\s*)?stock\s*(hai|he|h|available|availble|avl|ready)?|(lot|maal|material)\s*(hai|available|availble|avl)"
     r"|available(\s*(hai|he|h))?|in\s*stock|we\s*have\s*(the\s*)?stock|we\s*supply\s*in\s*bulk)(\s+(sir|ji|bhai|bhaiya))*\W*$",
     re.IGNORECASE)
+# DEC-150: asking not to be messaged, anywhere in the message: an opt-out, as STOP ("this isn't X's number, don't
+# message me" got a drafted answer that expired, and kept getting requirement messages)
+OPT_OUT_ASKED = re.compile(
+    r"\b((don'?t|do\s*not|pls\s*don'?t|please\s*don'?t)\s+(message|msg|text|contact|disturb)\b"
+    r"|(don'?t|do\s*not)\s+send\s+(me|us|any|more|messages?|msgs?)\b|stop\s+(sending|messaging|messages|msgs|texting)\b"
+    r"|wrong\s+(number|num)\b|not\s+(my|his|her|\w+'?s?)\s+(number|num)\b|remove\s+(me|my\s+number|this\s+number)\b"
+    r"|(message|msg|messages|msgs)\s+(mat|na|nahi|nhi)\s+(karo|bhejo|bhejna|karna|kare)\b|mat\s+bhej\w*|unsubscribe)",
+    re.IGNORECASE)
+LOT_ACK = {"en": ["Noted sir, thanks."], "hi": ["Note kar liya ji, thanks."]}  # DEC-151: their answers about a lot
 STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity and rate."],
                "hi": ["Thank you ji, kaun se models hain? Model, specs, quantity aur rate bhej dijiye."]}
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}

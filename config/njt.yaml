@@ -171,6 +171,7 @@ autonomy:                             # off | suggest | approve | auto
   requirement_list: auto              # the full list, after a reply to a push that showed "+N more", or "LIST"
   opt_out_confirmation: auto          # one confirmation after STOP
   who_reply: auto                     # DEC-133: "who is this?": "This is NewJaisa's new number for requirements and dealings." (fixed words, no LLM)
+  lot_ack: auto                       # DEC-151: the trader's answers about a lot (GST, where the stock is, full lot or part): "Noted sir, thanks.", never covered by "Got the list"
   stock_reply: auto                   # DEC-134: "stock hai" with no model: "Thank you sir, which models do you have? Please share model, specs, quantity and rate."
 
 guardrails:

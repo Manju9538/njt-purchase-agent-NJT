@@ -507,8 +507,9 @@ def item(intent="new_offer", **fields) -> dict:
 def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
     """DEC-091: a stock list is one lot. Its rows make no offers; the list's holding reply asks, in the same message,
     the lot's facts its caption didn't give (here not "full lot", which it did), and passes the guardrails. What the
-    trader says next about the lot (a price in lakhs, cash, where it is) goes on the lot's row, with "noted" and no
-    "which offer?"; a device named later is an offer as ever."""
+    trader says next about the lot (a price in lakhs, cash, where it is) goes on the lot's row, with no "which
+    offer?", and is acknowledged: "Noted sir, thanks." (DEC-151: "Got the list" no longer swallows it); a device
+    named later is an offer as ever."""
     from purchase_agent.core.message import Message
     from purchase_agent.njt.guardrails import Context, Outgoing, problems
 
@@ -535,7 +536,8 @@ def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
     assert (saved["their_ask_text"], saved["gst_terms"]) == ("49 lakh, cash", "cash") and "Bangalore" in saved["latest"]
     assert not c.store.offers(c.chat, ("open", "winning_pending_confirmation", "escalated"))  # no "which offer?"
     after = c.step(12)
-    assert any(r["action"] == "offer_hold" for r in after) and not any(r["action"] == "which_offer" for r in after)
+    assert [r["text"] for r in after if r["action"] == "lot_ack"] == ["Noted sir, thanks."], after
+    assert not any(r["action"] in ("which_offer", "offer_hold") for r in after), after
 
     c.says("dell", 20, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])  # a device named: an offer
     assert len(c.store.offers(c.chat, ("open",))) == 1
@@ -2439,3 +2441,55 @@ def test_a_groups_list_is_text_only_in_its_own_words():
         assert part(group, "BODY") != part(dm, "BODY") and part(group, "FOOTER") != part(dm, "FOOTER")
         filled = re.sub(r"\{\{(\d+)\}\}", lambda m: f"<{m[1]}>", part(group, "BODY"))
         assert filled == replies.list_push("<1>", "<2>", [f"<{i}>" for i in range(3, n + 3)], group=True), filled
+
+
+@pytest.mark.parametrize("outcome, says", [("large_lot", "offer_hold"), ("ask_njt", "handover_reply")])
+def test_an_offer_the_agents_own_repricing_sends_to_a_person_is_told(tmp_path, outcome, says):
+    """DEC-149 (19 Nov): a trader's answers left details unsettled, the agent assumed them (DEC-117) and priced the
+    offer again; with the answer's "1000 pcs" it became a large lot and went to a person, and the trader heard
+    nothing. Repricing that sends an offer to a person now tells the trader as any hand-over does: a large lot's
+    facts message (DEC-143), anything else the closing message (DEC-118)."""
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"decide": {**c.s.decide, "large_lot_first": "facts"}})
+    c.talk.s = c.s
+
+    def assume(record: dict, fields: list[str]) -> dict:
+        return {**record, "status": "ask_njt" if outcome == "ask_njt" else "priced", "outcome": outcome,
+                "tab": "Escalations", "missing": "", "qty": 1000, "flags": "touch_assumed, gpu_assumed"}
+
+    c.talk.assume = assume
+    keys = ["touch", "gpu_gb"]
+    c.says("offer", 0, "HP 840 G7 i5 10th 8/256 16k", [item(outcome="incomplete", missing="touch, gpu_gb")])
+    c.talk._save(c.offer(), waiting="ask", field=",".join(keys), asked=keys, ask_times={k: 2 for k in keys},
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("reply", 3, "a grade, plus gst")  # answers neither, the second time: assumed and priced again
+    c.step(5)
+    out = c.step(6)  # a large lot's facts message goes on the next pass
+    assert c.offer()["status"] == "escalated"
+    assert [r["action"] for r in out if r["action"] in ("offer_hold", "handover_reply")] == [says], out
+
+
+@pytest.mark.parametrize("text, out", [
+    ("This isn't Ramesh's number, don't message me", True), ("wrong number", True), ("message mat karo", True),
+    ("not available", False), ("do not have 5490 now", False),
+])
+def test_asking_not_to_be_messaged_is_an_opt_out(tmp_path, text, out):
+    """DEC-150 (20 Nov): "this isn't X's number, don't message me" got an answer drafted for a buyer, which expired,
+    and the person kept getting requirement messages. Asking not to be messaged, anywhere in a message, is an
+    opt-out like STOP: the confirmation only, and no more requirement messages."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.pushes import Pushes
+
+    c = Chat(tmp_path, trader=dict(ENABLED))
+    m = Message(message_id="m", source="live", chat_id=c.chat, chat_name="t", sender="Trader", sender_role="trader",
+                direction="inbound", sent_at=c.start, text=text, msg_type="text")
+    c.store.add_message(m)
+    rows = [{"record_id": "m", "message_id": "m", "item_index": None, "intent": "other", "outcome": "not_an_offer",
+             "tab": "Offers Log", "asks": [{"kind": "other", "summary": "asks something"}]}]
+    c.talk.take(m, Pushes(c.s, c.store, None, c.talk).on_message(m, rows, None, m.sent_at))
+    c.step(2)
+    actions = [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)]
+    assert ("opt_out_confirmation" in actions) == out, actions
+    if out:
+        assert actions == ["opt_out_confirmation"] and c.talk.traders[c.chat]["opted_in"] == "FALSE"
+

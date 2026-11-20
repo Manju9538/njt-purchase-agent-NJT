@@ -401,7 +401,7 @@ class Pushes:
     def on_message(self, m: Message, records: list[dict], demand: Demand | None, now: datetime) -> list[dict]:
         """A trader's message: STOP, LIST, or a reply to a push. Returns the records, matched to the push."""
         words = _words(m.text)
-        if words in {_words(w) for w in self.p["stop_words"]}:
+        if words in {_words(w) for w in self.p["stop_words"]} or replies.OPT_OUT_ASKED.search(m.text or ""):  # DEC-150
             self._stop(m, now)  # the confirmation only: not read as a question too, nor greeted (DEC-136)
             return [{**r, "asks": []} if r.get("asks") else r for r in records]
         push = self.push_for(m)

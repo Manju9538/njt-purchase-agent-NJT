@@ -106,7 +106,8 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
          "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
          "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
-         "stock": ("stock_reply", replies.STOCK_REPLY)}  # "stock hai" with no model: which models (DEC-134)
+         "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
+         "lot_answer": ("lot_ack", replies.LOT_ACK)}  # their answers about a lot: "Noted sir, thanks" (DEC-151)
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
 HOLD_ORDER = {"who": 0, "list": 1, "offer": 2, "question": 3}
@@ -480,7 +481,11 @@ class Conversation:
                 and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE):
             self.store.set_hold(m.chat_id, "stock", m.message_id)  # which models they have (DEC-134)
         text_list = any(TEXT_LIST in _flags(r) for r in out)
-        if not (until and datetime.fromisoformat(until) > m.sent_at) and (
+        lot_answer = (any(r.get("outcome") == "lot_note" for r in out) and not a_list and not text_list
+                      and not any(r.get("tab") == ESCALATIONS or r.get("lot") for r in out))
+        if free and lot_answer:  # answers about the lot: acknowledged, never covered by "Got the list" (DEC-151)
+            self.store.set_hold(m.chat_id, "lot_answer", m.message_id)
+        elif not (until and datetime.fromisoformat(until) > m.sent_at) and (
                 a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)
                 or any(r.get("outcome") == "lot_note" or r.get("lot") for r in out)):  # a lot, or about one (DEC-091, DEC-094)
             self.store.set_hold(m.chat_id, "list" if a_list or text_list else "offer",
@@ -1088,6 +1093,9 @@ class Conversation:
         left = [k for k in keys if _lacking(o["record"], k)]
         if left and replied and self._understood(o, st, replied, left):  # what did they mean? (DEC-076)
             o = self._latest(o["chat_id"], o["thread_id"]) or o
+            if o["status"] == ESCALATED:  # read so, it is a person's now: the trader hears it (DEC-149)
+                self._told_escalated(o, now, replied[-1].message_id)
+                return False
             left = [k for k in keys if _lacking(o["record"], k)]
         idle = 0 if len(left) < len(keys) else (st.get("idle") or 0) + 1
         times = st.get("ask_times") or {}
@@ -1107,6 +1115,9 @@ class Conversation:
                                 outcome="unclear_after_ask", quote=replied[-1].message_id if replied else None)
                 return False
             o, first = went  # DEC-117: assumed and priced, or our price first
+            if o["status"] == ESCALATED:  # priced so, it is a person's now: the trader hears it (DEC-149)
+                self._told_escalated(o, now, replied[-1].message_id if replied else None)
+                return False
         if minor := [k for k in ended if k not in needed]:  # noted as not answered: the offer goes on
             words = " / ".join(plain.fields(k) for k in minor)
             self._record(o, flags=_with_flag(o["record"].get("flags"), f"details_not_answered: {words}"))
@@ -1577,6 +1588,17 @@ class Conversation:
             return
         self._escalate(o, outcome, reason)
         self._hold(chat, now, quote or o["record"]["message_id"], hold)
+
+    def _told_escalated(self, o: dict, now: datetime, quote: str | None) -> None:
+        """DEC-149: an offer the agent's own repricing sent to a person (details assumed after the asks, DEC-117; a
+        reply read for its meaning, DEC-076) went silently: "1000 pcs" in an answer made a large lot and the trader
+        heard nothing. Now as any hand-over: a large lot's facts message (DEC-143), else the closing message (DEC-118)."""
+        r = o["record"]
+        if r.get("outcome") == "large_lot" and self._large_first():
+            self.store.set_hold(o["chat_id"], "offer", r["message_id"])  # "Noted sir" and the lot's facts, next pass
+            return
+        why = plain.outcome(r.get("outcome")) + (f": {plain.clean(r['reason'])}" if r.get("reason") else "")
+        self._hand_over(o["chat_id"], o, why, now, outcome=r.get("outcome") or "needs_human", quote=quote)
 
     def _handover_note(self, o: dict, reason: str) -> str:
         """DEC-118: what a buyer needs to take an offer over, once: why it ended, what the trader stated, what the agent
