@@ -167,6 +167,31 @@ OPT_OUT_ASKED = re.compile(
     r"|wrong\s+(number|num)\b|not\s+(my|his|her|\w+'?s?)\s+(number|num)\b|remove\s+(me|my\s+number|this\s+number)\b"
     r"|(message|msg|messages|msgs)\s+(mat|na|nahi|nhi)\s+(karo|bhejo|bhejna|karna|kare)\b|mat\s+bhej\w*|unsubscribe)",
     re.IGNORECASE)
+# DEC-153: a trader asking for a call, or giving another number to contact: a person (Trader Questions) and a reply
+CALL_ME = re.compile(
+    r"\b(call\s*me|pls\s*call|plz\s*call|please\s*(do\s*)?call|do\s*call|call\s*back|callback|give\s*(me\s*)?a\s*call"
+    r"|call\s*(karo|kariye|karein|kar\s*do|kar\s*lo|karna)|phone\s*(karo|kariye|kar\s*do)|ring\s*me|call\s*for\s*(more\s*)?details)\b",
+    re.IGNORECASE)
+PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")  # an Indian mobile number
+CONTACT_WORDS = re.compile(r"\b(message|msg|whats\s*app|whatsapp|contact|ping|bhejo|bhej|dalo|daalo|send|call|connect|baat)\b",
+                           re.IGNORECASE)
+CALL_REPLY = {"en": ["Sure sir, our team will call you."], "hi": ["Ji, team aapko call karegi."]}
+REFERRAL_REPLY = {"en": ["Thanks sir, noted."], "hi": ["Thanks ji, note kar liya."]}
+
+
+def contact_asked(text: str, own: str = "") -> tuple[str, str | None] | None:
+    """DEC-153: ("call", a number given or None) for a trader asking for a call; ("referral", the number) for one
+    giving another number to contact; None otherwise. A number that is the chat's own (`own`'s digits) is no
+    referral."""
+    numbers = [a + b for a, b in PHONE.findall(text or "")]
+    other = next((f"+91 {n[:5]} {n[5:]}" for n in numbers if not str(own).endswith(n)), None)
+    if CALL_ME.search(text or ""):
+        return "call", other
+    if other and CONTACT_WORDS.search(text or ""):
+        return "referral", other
+    return None
+
+
 LOT_ACK = {"en": ["Noted sir, thanks."], "hi": ["Note kar liya ji, thanks."]}  # DEC-151: their answers about a lot
 STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity and rate."],
                "hi": ["Thank you ji, kaun se models hain? Model, specs, quantity aur rate bhej dijiye."]}

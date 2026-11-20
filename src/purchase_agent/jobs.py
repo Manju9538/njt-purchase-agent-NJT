@@ -800,7 +800,8 @@ def sync_po_tracking(s: Settings, sheet: GoogleSheet) -> None:
 
 ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT needs", "our_price": "NJT's price",
              "best_price": "NJT's best price", "payment_pickup_po": "Payment, pickup or PO",
-             "photos_inspection": "Photos or inspection", "other": "General question"}
+             "photos_inspection": "Photos or inspection", "other": "General question",
+             "call_request": "Asks for a call", "referral": "Another number to contact"}  # DEC-153
 WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
                  "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
 SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")

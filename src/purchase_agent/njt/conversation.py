@@ -107,7 +107,9 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
          "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
          "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
-         "lot_answer": ("lot_ack", replies.LOT_ACK)}  # their answers about a lot: "Noted sir, thanks" (DEC-151)
+         "lot_answer": ("lot_ack", replies.LOT_ACK),  # their answers about a lot: "Noted sir, thanks" (DEC-151)
+         "call": ("call_reply", replies.CALL_REPLY),  # "please call me": a person calls (DEC-153)
+         "referral": ("referral_reply", replies.REFERRAL_REPLY)}  # "message this number": a person (DEC-153)
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
 HOLD_ORDER = {"who": 0, "list": 1, "offer": 2, "question": 3}
@@ -265,6 +267,8 @@ def _fit(r: dict, other: dict) -> int:
 
 
 MEDIA = ("photo", "video")  # DEC-152: sent with an offer, they go on its row
+CONTACT_ACTION = {"call": "told \"Sure sir, our team will call you\": call them",  # DEC-153: Trader Questions' note
+                  "referral": "told \"Thanks sir, noted\": contact the number they gave, or add it to the Traders tab"}
 LONE = ". No offer from them in the last {minutes} minutes: open it, then ask what they're offering"
 
 
@@ -484,9 +488,23 @@ class Conversation:
         if who:  # NJT's fixed answer covers it: no reply in the agent's own words as well (DEC-133)
             gone = identity or (other if len(other) == 1 else [])  # another question in it still gets its answer
             asks = [a for a in asks if a not in gone]
+        contact = replies.contact_asked(m.text or "", m.chat_id)  # a call, or another number (DEC-153)
+        if contact:  # a person takes it: no reply in the agent's own words as well
+            other = [a for a in asks if a["kind"] == "other"]
+            gone = [a for a in other if re.search(r"\b(call|phone|number|contact)\b", a.get("summary") or "", re.I)]
+            asks = [a for a in asks if a not in (gone or (other if len(other) == 1 else []))]
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
+        if contact:  # DEC-153: on Trader Questions for a person, and the trader hears it (unless a person is in the chat)
+            kind, number = contact
+            summary = (f"asks for a call{' on ' + number if number else ''}" if kind == "call"
+                       else f"gives another number to contact: {number}")
+            self.store.add_ask(m.message_id, m.chat_id, "call_request" if kind == "call" else "referral", summary,
+                               m.sent_at.isoformat(), status="needs_reply",
+                               action=CONTACT_ACTION[kind] if free else "a person is handling this chat")
+            if free:
+                self.store.set_hold(m.chat_id, kind, m.message_id)
         if free and who:
             self.store.set_hold(m.chat_id, "who", m.message_id)
         elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \

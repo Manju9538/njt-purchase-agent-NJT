@@ -2534,3 +2534,25 @@ def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_p
     row = c.store.records_for("p2")[0]
     assert row["media_ref"] == "https://drive.example/p2 https://drive.example/p3" and row["reason"].startswith("2 photos"), row
 
+
+@pytest.mark.parametrize("text, reply, kind", [
+    ("please call me sir", "call_reply", "call_request"),
+    ("Stock nahi hai, 98222 33333 ispe message dalo", "referral_reply", "referral"),
+    ("ok sir", None, None),
+])
+def test_a_call_request_or_another_number_goes_to_a_person(tmp_path, text, reply, kind):
+    """DEC-153 (20 Nov chat review): "please call for details" and "no stock, message this other number" got
+    nothing, and nobody was told. A call request hears "Sure sir, our team will call you." and a referral "Thanks
+    sir, noted.", each with a row on Trader Questions for a person (the number given in its summary); no reply in
+    the agent's own words besides. Invented numbers."""
+    c = Chat(tmp_path)
+    c.says("m", 0, text, _not_an_offer(), asks=("other",) if kind else ())
+    out = [r for r in c.step(2) if r["action"] != "greeting"]
+    assert [r["action"] for r in out] == ([reply] if reply else []), out
+    asks = c.store.asks(c.chat, ("open", "needs_reply", "replying"))
+    if kind:
+        assert [(a["kind"], a["status"]) for a in asks] == [(kind, "needs_reply")], asks
+        assert kind != "referral" or "+91 98222 33333" in asks[0]["summary"]
+    else:
+        assert not asks
+
