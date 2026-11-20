@@ -659,10 +659,12 @@ def test_a_stock_list_sent_as_an_image_is_read_as_a_lot(monkeypatch, tmp_path):
     assert len(rows) == 2 and all(r.lot_id == own.record_id and r.attachment_kind == "photo" for r in rows)
     assert (tmp_path / "quotations" / own.lot["quotation"]).exists()
     assert [(r.status, r.tab) for r in out["laptops"]] == [("attachment_linked", "Escalations")]  # as before
+    assert "a photo of laptops" in out["laptops"][0].reason  # what the reader saw, for the person (DEC-152)
     assert sent == [("list", "image/png"), ("laptops", "image/jpeg")]  # each image read once, as an image
     sent.clear()
     off = run(False)
     assert not sent and all([(r.status, r.tab) for r in rs] == [("attachment_linked", "Escalations")] for rs in off.values())
+    assert off["laptops"][0].reason == "a photo, not read"  # in words, not just "photo" (DEC-152)
 
 
 def test_every_unit_of_a_list_is_in_its_quotation(monkeypatch, tmp_path):

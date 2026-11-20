@@ -2493,3 +2493,44 @@ def test_asking_not_to_be_messaged_is_an_opt_out(tmp_path, text, out):
     if out:
         assert actions == ["opt_out_confirmation"] and c.talk.traders[c.chat]["opted_in"] == "FALSE"
 
+
+def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_path):
+    """DEC-152 (19 Nov): photos and videos of the laptops (the agent doesn't read them) went to Escalations one row
+    each, saying only "Photo or file: photo"; 7 of 8 came within 30 minutes of the trader's own offer. Sent within
+    conversation.photo_offer_minutes after an offer, a photo goes on that offer's row (its link, photos_sent) with
+    no row or holding reply of its own; photos with no offer around them make one row for the burst, saying what
+    they are and what to do. Invented messages and links."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+
+    def says(mid, minute, rows, kind="text"):  # as the jobs do: what take() returns is saved
+        m = Message(message_id=mid, source="live", chat_id=c.chat, chat_name="t", sender="Trader", sender_role="trader",
+                    direction="inbound", sent_at=c.start + timedelta(minutes=minute), text="" if kind != "text" else "x",
+                    msg_type="image" if kind != "text" else "text", attachment_kind=None if kind == "text" else kind)
+        c.store.add_message(m)
+        rows = [{**r, "message_id": mid, "record_id": f"{mid}-{n}", "sent_at": m.sent_at.isoformat()}
+                for n, r in enumerate(rows, start=1)]
+        out = c.talk.take(m, rows)
+        c.store.save_records(out)
+        return out
+
+    def media(mid, kind="photo"):
+        return [{"item_index": None, "intent": "other", "outcome": "attachment_linked", "tab": "Escalations",
+                 "attachment_kind": kind, "media_ref": f"https://drive.example/{mid}",
+                 "reason": "a photo, not a stock list (the reader saw: three laptops on a table)"}]
+
+    says("offer", 0, [item(outcome="incomplete", missing="touch")])
+    with_offer = says("p1", 2, media("p1"), "photo") + says("v1", 3, media("v1", "video"), "video")
+    assert {r["tab"] for r in with_offer} == {"Offers Log"} and all(r["outcome"] == "details_added" for r in with_offer)
+    offer = c.offer()["record"]
+    assert offer["media_ref"] == "https://drive.example/p1 https://drive.example/v1" and "photos_sent" in offer["flags"]
+    assert "offer" not in (c.store.holds_due().get(c.chat) or {})  # no "Noted sir" for each photo
+
+    lone = says("p2", 60, media("p2"), "photo")[0]  # an hour later, no offer around it: a person
+    assert lone["tab"] == "Escalations" and lone["reason"].endswith("then ask what they're offering"), lone["reason"]
+    again = says("p3", 61, media("p3"), "photo")[0]  # the same burst: on p2's row
+    assert (again["tab"], again["outcome"]) == ("Offers Log", "details_added")
+    row = c.store.records_for("p2")[0]
+    assert row["media_ref"] == "https://drive.example/p2 https://drive.example/p3" and row["reason"].startswith("2 photos"), row
+

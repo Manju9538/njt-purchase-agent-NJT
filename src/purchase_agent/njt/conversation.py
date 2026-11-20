@@ -264,6 +264,16 @@ def _fit(r: dict, other: dict) -> int:
     return -1 if any(a != b for a, b in pairs) else len(pairs)
 
 
+MEDIA = ("photo", "video")  # DEC-152: sent with an offer, they go on its row
+LONE = ". No offer from them in the last {minutes} minutes: open it, then ask what they're offering"
+
+
+def _loose_media(r: dict) -> bool:
+    """DEC-152: a photo or video read as no stock list, going to a person (not one whose caption held an offer)."""
+    return (r.get("item_index") is None and r.get("outcome") == "attachment_linked" and r.get("tab") == ESCALATIONS
+            and r.get("attachment_kind") in MEDIA and not r.get("lot"))
+
+
 def _spreads(r: dict, offers: list[dict], text: str | None) -> bool:
     """DEC-141: an answer naming no item may go to every offer one question asked about, unless it carries a price or
     a quantity, written in the message itself, and the offers are different models: "16500 incl gst" after a
@@ -426,7 +436,9 @@ class Conversation:
         continued: list[dict] = []  # the offers this message's items continue, as they were before it
         for r in records:
             if r.get("item_index") is None or r.get("lot_id"):
-                out.append(r)  # a lot's rows are its quotation's, never offers of their own (DEC-091)
+                # a lot's rows are its quotation's, never offers of their own (DEC-091); a photo or video goes with
+                # the offer it came with, or says what it is (DEC-152)
+                out.append(self._placed(m, r) if _loose_media(r) else r)
                 continue
             prev = self._link(r, m, pool) if pool and r.get("intent") in LINKED_INTENTS else None
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
@@ -514,6 +526,47 @@ class Conversation:
                 self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
                                    about=about)
         return out
+
+    def _placed(self, m: Message, r: dict) -> dict:
+        """DEC-152: a photo or video the agent doesn't read (not a stock list), which went to a person saying only
+        "Photo or file: photo". Sent within conversation.photo_offer_minutes after an offer from this chat, it goes
+        on that offer's row (its link, flagged photos_sent), with no row of its own; sent within
+        hold_same_kind_minutes after another one with no offer around, on that one's row (one row for a burst);
+        else it stays for a person, saying what it is and what to do."""
+        kind = r.get("attachment_kind") or "photo"
+        link = r.get("media_ref") or ""
+        window = timedelta(minutes=self.s.conversation.get("photo_offer_minutes") or 30)
+        near = [o for o in self.store.offers(m.chat_id, (OPEN, WINNING_PENDING, ESCALATED, HUMAN))
+                if o["record"].get("item_index") is not None and not _listed(o)
+                and timedelta(0) <= m.sent_at - datetime.fromisoformat(o["record"]["sent_at"]) <= window]
+        if near:
+            o = max(near, key=lambda o: o["record"]["sent_at"])
+            links = [*(o["record"].get("media_ref") or "").split(), *([link] if link else [])]
+            self._record(o, media_ref=" ".join(dict.fromkeys(links)) or None,
+                         flags=_with_flag(o["record"].get("flags"), "photos_sent"))
+            self._save(o)
+            when = datetime.fromisoformat(o["record"]["sent_at"]).astimezone(IST)
+            self._count("photos and videos put on their offer's row")
+            return {**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "media_for_offer",
+                    "reason": f"a {kind} sent with their offer of {replies.label(o['record'])} ({when:%H:%M}): on that offer's row"}
+        burst = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
+        for prev in reversed(self.store.chat_messages(m.chat_id, m.sent_at, 10)):
+            if m.sent_at - prev.sent_at > burst:
+                break
+            first = next((x for x in self.store.records_for(prev.message_id) if _loose_media(x)), None)
+            if first:
+                links = [*(first.get("media_ref") or "").split(), *([link] if link else [])]
+                n = len(links)
+                what = first.get("reason", "").split(". No offer from them")[0]
+                head = what if n < 2 else f"{n} photos or videos in a row; the first: {what}"
+                updated = {**first, "media_ref": " ".join(dict.fromkeys(links)) or None,
+                           "reason": head + LONE.format(minutes=int(window.total_seconds() // 60))}
+                self.store.save_records([updated])
+                self.changed[updated["record_id"]] = updated
+                self._count("photos and videos put on the burst's row")
+                return {**r, "outcome": "details_added", "tab": OFFERS_LOG, "offer_status": "media_burst",
+                        "reason": f"one of a burst of photos or videos: on {first['record_id']}'s row"}
+        return {**r, "reason": (r.get("reason") or f"a {kind}") + LONE.format(minutes=int(window.total_seconds() // 60))}
 
     def _restated(self, m: Message, records: list[dict]) -> list[dict]:
         """DEC-140: one message never gives one item two records. An item offered anew that is the same item as an

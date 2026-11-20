@@ -122,6 +122,12 @@ READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence
 TEXT_LIST = "text_stock_list"  # the flag on each item of a text message offering more than decide.text_list_over_items
 
 
+# DEC-152: an attachment nobody reads, in words: the Escalations row says what it is
+UNREAD = {"photo": "a photo, not read", "video": "a video: the agent doesn't open videos",
+          "voice": "a voice note: the agent doesn't listen to them", "pdf": "a PDF, not read",
+          "spreadsheet": "a spreadsheet, not read", "other": "a file the agent can't open"}
+
+
 def carry_over(before: dict, now: dict) -> dict:
     """DEC-060: an item read from an answer or revision, laid over the item it answers. Each field the new reading
     states wins; each it leaves unstated keeps its earlier value, so a reading that lost sight of the offer never
@@ -213,8 +219,9 @@ class Pipeline:
         records, listed = [], None
         if m.attachment_kind:  # stored and linked; a stock list is read (B4), anything else never is
             listed = self.document(m, context)
-            records = listed if listed is not None else [Record(
-                **self._base(m, "-att"), status="attachment_linked", reason=m.attachment_kind, attachment_kind=m.attachment_kind)]
+            records = listed if listed is not None else [Record(  # what it is, in words (DEC-152)
+                **self._base(m, "-att"), status="attachment_linked", attachment_kind=m.attachment_kind,
+                reason=UNREAD.get(m.attachment_kind or "", m.attachment_kind or "a file"))]
             if not m.text:
                 return records
         list_items = any(r.item_index is not None for r in listed or [])
@@ -357,8 +364,10 @@ class Pipeline:
         if not items and failed:  # nothing read: one record, for a buyer to open the file (Escalations)
             why = "; ".join(r.reason for r in records)
             return [Record(**own, status="attachment_linked", reason=f"{kind}: nothing read: {why}"[:300])]
-        if not items and doc.kind == "image":  # DEC-121: a photo, not a list: linked for a person, as before
-            return None
+        if not items and doc.kind == "image":  # DEC-121: a photo, not a list: linked for a person, as before, with what
+            seen = "; ".join(dict.fromkeys(n for n in notes if n))  # the reader saw in it (DEC-152)
+            return [Record(**own, status="attachment_linked",
+                           reason=("a photo, not a stock list" + (f" (the reader saw: {seen})" if seen else ""))[:300])]
         unit = {"pdf": "page", "image": "image"}.get(doc.kind, "row") + ("s" if doc.size != 1 else "")
         merged = f" ({doc.lines} after merging identical rows)" if doc.lines and doc.lines < doc.size else ""
         read = f"{kind}: {f'{doc.size} {unit}{merged}, ' if doc.size else ''}{items} items read" + (f", {failed} parts failed" if failed else "")

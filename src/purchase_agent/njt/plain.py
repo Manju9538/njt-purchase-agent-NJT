@@ -35,7 +35,7 @@ FLAGS = {
     "device_from_model_words": "laptop or desktop from the model's name", "storage_not_in_template": "storage size not in NJT's sheet: no value added",
     "storage_as_256_ssd": "SSD of 240-270 GB counted as 256 GB",
     "spec_mismatch": "specs don't match the model (web check)",
-    "per_piece_from_price_size": "per piece, read from the price's size", "lot_price_from_price_size": "for the whole lot, read from the price's size", "per_piece_assumed_in_band": "per piece assumed (the message didn't say)", "lot_price_assumed_from_target": "for the whole lot assumed: per piece it would be far above our price", "grade_a_from_a_plus": "Grade A, from A+ / A++ / A+++",
+    "per_piece_from_price_size": "per piece, read from the price's size", "lot_price_from_price_size": "for the whole lot, read from the price's size", "per_piece_assumed_in_band": "per piece assumed (the message didn't say)", "photos_sent": "photos or videos sent with this offer: see the media link", "lot_price_assumed_from_target": "for the whole lot assumed: per piece it would be far above our price", "grade_a_from_a_plus": "Grade A, from A+ / A++ / A+++",
     "cpu_from_model_table": "processor from NJT's model table", "cpu_guessed_from_model": "processor guessed from the model: check",
     "ram_assumed": "RAM not stated, base config assumed", "storage_assumed": "storage not stated, base config assumed",
     "touch_assumed": "touch not stated, assumed", "working_assumed": "working assumed", "gpu_assumed": "no graphics card assumed",

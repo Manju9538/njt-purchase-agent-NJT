@@ -180,7 +180,8 @@ _NEXT_STEP = {
     GROUP_UNLISTED: "Add their number to the group's row on Trader Groups (trader_numbers if they are the "
                     "trader's side, njt_members if NJT's), then handle this message yourself: the agent doesn't "
                     "go back to it",
-    "attachment_linked": "Open the attachment; price it by hand",
+    "attachment_linked": "Open it (the link) and reply to the trader yourself: the reason says what it is and why the "
+                         "agent couldn't use it",
     "needs_human": "Check the message and what was read from it",
     "llm_low_confidence": "Check what was read from the message",
     "price_out_of_range": "Check the price: it is outside the plausible range",
@@ -200,6 +201,10 @@ _NEXT_STEP = {
     "document_too_large": "Too long to read automatically: open the file",
     "document_unreadable": "The file couldn't be opened (damaged, password-protected or another format): open it",
 }
+
+
+ATTACHMENTS = {"photo": "Photo", "video": "Video", "voice": "Voice note", "pdf": "PDF", "spreadsheet": "Spreadsheet",
+               "other": "File"}  # DEC-152: the summary of a row that is only an attachment
 
 
 def channel_of(chat_id: str | None, chat: str | None = None) -> str:
@@ -243,7 +248,8 @@ def _row(r: dict) -> dict:
     return {
         "offer_id": r.get("thread_id") or r["record_id"], "received_at": when, "date": when[:10], "trader": r.get("sender") or r["chat"],
         "trader_phone": r.get("sender_phone"), "source": r.get("attachment_kind") or "text", "item": r["item"],
-        "summary": r["item"] or r.get("attachment_kind") or "", "config": _config(r),
+        "summary": r["item"] or ATTACHMENTS.get(r.get("attachment_kind") or "", r.get("attachment_kind") or ""),
+        "config": _config(r),
         "condition": plain.condition(r["condition"]), "gst_terms": plain.gst(r["gst_terms"]), "qty": r["qty"],
         "their_price": r["their_price_inr"], "target_price": r["target_inr"], "our_target": r["target_inr"],
         "their_last_price": r["their_price_inr"], "our_last_counter": r.get("last_counter_inr"),

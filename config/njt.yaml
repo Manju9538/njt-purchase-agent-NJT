@@ -129,6 +129,7 @@ conversation:                         # the per-chat state machine
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
   hold_same_kind_minutes: 10          # DEC-058: holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
+  photo_offer_minutes: 30            # DEC-152: a photo or video (not a stock list) sent within this many minutes after an offer from the chat goes on that offer's row (its link, flagged photos_sent), with no Escalations row of its own
   recent_offer_minutes: 30           # DEC-077: a reply goes to the offer the trader was just talking about when every other offer it could be for was last discussed longer ago than this (Winning offers stay for days)
   same_item_minutes: 10              # DEC-106: an item with no model sent again this soon, with the same processor, RAM and storage and no other price, is the same offer ("ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512")
   reply_language: auto                # DEC-056: auto (English, or Hinglish when the trader's newest message is), english or hinglish. The Traders tab's language column wins for a trader
