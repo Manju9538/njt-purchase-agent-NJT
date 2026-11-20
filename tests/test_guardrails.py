@@ -2586,7 +2586,7 @@ def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_p
 def test_a_call_request_or_another_number_goes_to_a_person(tmp_path, text, reply, kind):
     """DEC-153 (20 Nov chat review): "please call for details" and "no stock, message this other number" got
     nothing, and nobody was told. A call request hears "Sure sir, our team will call you." and a referral "Thanks
-    sir, noted.", each with a row on Trader Questions for a person (the number given in its summary); no reply in
+    sir, noted." (DEC-155: and that our messages to this number stop), each with a row on Trader Questions for a person (the number given in its summary); no reply in
     the agent's own words besides. Invented numbers."""
     c = Chat(tmp_path)
     c.says("m", 0, text, _not_an_offer(), asks=("other",) if kind else ())
@@ -2598,4 +2598,38 @@ def test_a_call_request_or_another_number_goes_to_a_person(tmp_path, text, reply
         assert kind != "referral" or "+91 98222 33333" in asks[0]["summary"]
     else:
         assert not asks
+
+
+def test_another_number_to_message_stops_the_requirement_messages_to_this_one(tmp_path, monkeypatch):
+    """DEC-155 (20 Nov: a trader asked for the messages on another number): a referral unticks opted_in for the
+    trader's own number, with a dated note for the Traders tab; the trader hears that our messages here stop, and the
+    Trader Questions row says so. Until the tab shows it, the daily list skips them anyway. Their own messages are
+    still answered (agent_enabled stays). Invented numbers."""
+    from types import SimpleNamespace
+
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.pushes import Pushes
+
+    c = Chat(tmp_path, trader=dict(ENABLED))
+    pushes = Pushes(c.s, c.store, None, c.talk)
+
+    def listed():
+        with monkeypatch.context() as mp:  # sending on only for this check: nothing is sent
+            mp.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+            mp.setattr(c.talk, "sending_enabled", True)
+            return pushes.recipients(c.start)
+
+    assert listed(), "a trader who gets the daily list"
+    c.says("m", 0, "98222 33333 pe message dalo regular", _not_an_offer())
+    out = [r for r in c.step(2) if r["action"] != "greeting"]
+    assert [r["action"] for r in out] == ["referral_reply"], out
+    assert out[0]["text"] in (replies.REFERRAL_REPLY["en"][0], replies.REFERRAL_REPLY["hi"][0]), out
+    trader = c.talk.traders[c.chat]
+    assert (trader["opted_in"], trader["agent_enabled"]) == ("FALSE", "TRUE"), trader
+    (u,) = c.store.unsynced_trader_updates()
+    assert (u["phone"], u["fields"]) == (c.chat, {"opted_in": False}) and "+91 98222 33333" in u["note"], u
+    (a,) = c.store.asks(c.chat, ("needs_reply",))
+    assert "stopped" in a["summary"] and "opted_in" in a["action"], a
+    c.talk.traders = {c.chat: dict(ENABLED)}  # the Traders tab read again before the untick reached it
+    assert not listed()
 

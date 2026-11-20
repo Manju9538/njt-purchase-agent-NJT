@@ -109,7 +109,8 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
          "lot_answer": ("lot_ack", replies.LOT_ACK),  # their answers about a lot: "Noted sir, thanks" (DEC-151)
          "call": ("call_reply", replies.CALL_REPLY),  # "please call me": a person calls (DEC-153)
-         "referral": ("referral_reply", replies.REFERRAL_REPLY)}  # "message this number": a person (DEC-153)
+         "referral": ("referral_reply", replies.REFERRAL_REPLY),  # "message this number": a person (DEC-153); the
+         "referral_group": ("referral_reply", replies.REFERRAL_NOTED)}  # list stops here (DEC-155), but not in a group
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
 HOLD_ORDER = {"who": 0, "list": 1, "offer": 2, "question": 3}
@@ -269,6 +270,10 @@ def _fit(r: dict, other: dict) -> int:
 MEDIA = ("photo", "video")  # DEC-152: sent with an offer, they go on its row
 CONTACT_ACTION = {"call": "told \"Sure sir, our team will call you\": call them",  # DEC-153: Trader Questions' note
                   "referral": "told \"Thanks sir, noted\": contact the number they gave, or add it to the Traders tab"}
+# DEC-155: another number given in a one-to-one chat: the requirement messages to this one stop
+REFERRAL_STOPPED = ("requirement messages to this number stopped (opted_in unticked on the Traders tab): add the number "
+                    "they gave to the Traders tab once its owner agrees to get messages; tick opted_in again here if they "
+                    "meant both numbers")
 LONE = ". No offer from them in the last {minutes} minutes: open it, then ask what they're offering"
 
 
@@ -501,13 +506,20 @@ class Conversation:
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
         if contact:  # DEC-153: on Trader Questions for a person, and the trader hears it (unless a person is in the chat)
             kind, number = contact
+            stop = kind == "referral" and not m.chat_id.startswith(guardrails.GROUP)  # DEC-155: the list stops here
+            if stop:
+                self._stop_list(m, number)
             summary = (f"asks for a call{' on ' + number if number else ''}" if kind == "call"
-                       else f"gives another number to contact: {number}")
+                       else f"gives another number to contact: {number}"
+                       + (". Requirement messages to this number stopped" if stop else ""))
+            action = CONTACT_ACTION[kind] if free else "a person is handling this chat"
+            if stop:
+                told = replies.REFERRAL_REPLY["en"][0]
+                action = (f"told \"{told}\": " if free else "a person is handling this chat; ") + REFERRAL_STOPPED
             self.store.add_ask(m.message_id, m.chat_id, "call_request" if kind == "call" else "referral", summary,
-                               m.sent_at.isoformat(), status="needs_reply",
-                               action=CONTACT_ACTION[kind] if free else "a person is handling this chat")
+                               m.sent_at.isoformat(), status="needs_reply", action=action)
             if free:
-                self.store.set_hold(m.chat_id, kind, m.message_id)
+                self.store.set_hold(m.chat_id, kind if kind == "call" or stop else "referral_group", m.message_id)
         if free and who:
             self.store.set_hold(m.chat_id, "who", m.message_id)
         elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \
@@ -1668,6 +1680,18 @@ class Conversation:
             return None
         pair = self.pairs.get(field)
         return pair if pair and set(pair.split("+")) <= missing else field
+
+    def _stop_list(self, m: Message, number: str | None) -> None:
+        """DEC-155: another number given to message (a referral, DEC-153): the requirement messages to this number
+        stop, whether they meant instead of it or as well (a person ticks opted_in again for both). Unticked on the
+        Traders tab with a dated note, as a trader's own changes are (DEC-098); at once for this run, and the daily
+        list skips them until the tab shows it (pushes.recipients). Replies to their own messages go on."""
+        note = f"gave another number ({number}) on {m.sent_at.astimezone(IST):%d %b}: requirement messages stopped"
+        self.store.add_trader_update(f"{m.message_id}:stop", m.chat_id, m.sent_at.isoformat(), {"opted_in": False},
+                                     note, "DEC-155")
+        if (trader := self.traders.get(m.chat_id)) is not None:
+            self.traders[m.chat_id] = {**trader, "opted_in": "FALSE"}
+        self._count("requirement messages stopped: another number given")
 
     def _lot(self, o: dict) -> bool:
         """DEC-061: a lot, which never gets a price from the agent, is decided by the offer, not the trader: a stock

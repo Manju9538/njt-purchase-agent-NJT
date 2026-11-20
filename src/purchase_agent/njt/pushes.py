@@ -225,9 +225,11 @@ class Pushes:
     def recipients(self, now: datetime) -> list[dict]:
         """Traders who may get a template now; why the others can't is counted."""
         out = []
+        stopped = {u["phone"] for u in self.store.unsynced_trader_updates()  # DEC-155: unticked, not on the tab yet
+                   if u["fields"].get("opted_in") is False}
         for phone, trader in self.talk.traders.items():
             problems = guardrails.recipient_problems(self._to(phone), self.talk._context(phone, now))
-            if self._opted_out(phone, trader) or not guardrails._yes(trader.get("opted_in")):
+            if self._opted_out(phone, trader) or phone in stopped or not guardrails._yes(trader.get("opted_in")):
                 problems.append("not opted in")
             if problems:
                 self._count(f"not pushed: {problems[0]}")

@@ -176,7 +176,9 @@ PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")  #
 CONTACT_WORDS = re.compile(r"\b(message|msg|whats\s*app|whatsapp|contact|ping|bhejo|bhej|dalo|daalo|send|call|connect|baat)\b",
                            re.IGNORECASE)
 CALL_REPLY = {"en": ["Sure sir, our team will call you."], "hi": ["Ji, team aapko call karegi."]}
-REFERRAL_REPLY = {"en": ["Thanks sir, noted."], "hi": ["Thanks ji, note kar liya."]}
+REFERRAL_REPLY = {"en": ["Thanks sir, noted. We'll stop our messages on this number."],  # DEC-155: the list stops here
+                  "hi": ["Thanks ji, note kar liya. Is number pe messages band kar rahe hain."]}
+REFERRAL_NOTED = {"en": ["Thanks sir, noted."], "hi": ["Thanks ji, note kar liya."]}  # in a group: nothing stops (DEC-153)
 
 
 def contact_asked(text: str, own: str = "") -> tuple[str, str | None] | None:
