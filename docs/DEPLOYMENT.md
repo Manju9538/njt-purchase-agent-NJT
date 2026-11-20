@@ -70,7 +70,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `llm.model` | the OpenAI model | `gpt-6.1-sol` |
 | `documents.image_enabled` | a trader's picture is read for a stock list | on |
 | `pricing.rules_confirmed` | on: counters within the agreed limits may go without a buyer's tick | off until NJT signs off the pricing rules |
-| `pushes.enabled` | requirement messages on the schedule (`pushes.schedule`) | on |
+| `pushes.enabled` | requirement messages on the schedule (`pushes.schedule`: one a day, at 10:00) | on |
 | `alerts.enabled`, `alerts.recipients` | WhatsApp alerts to buyers | off until the alert templates are approved and the handler is confirmed |
 | `telemetry.enabled` | the developers' log, when `TELEMETRY_TOKEN` is set | on |
 
@@ -117,7 +117,8 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 | What you see | Look at |
 |---|---|
-| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does Meta send the number's webhooks to the server (`webhook.subscriptions show`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` and `pilot`? Is `live_sending` on? |
+| No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does Meta send the number's webhooks to the server (`webhook.subscriptions show`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` (and `pilot`, only with `pilot_traders_only` on)? Is `live_sending` on? |
+| `ssh: … Connection timed out` | The server's AWS security group lets SSH in only from listed addresses: add your current one (https://checkip.amazonaws.com shows it) to the inbound SSH rule (port 22). The agent itself keeps running |
 | `webhook meta: refused, missing or wrong signature` | `META_APP_SECRET` in `.env` isn't the app's secret (App settings > Basic) |
 | `webhook meta verification: refused` | the verify token typed in the app isn't `META_VERIFY_TOKEN` |
 | `webhook …: … s after meta had it` | Meta delivered late or retried; nothing is lost. A minute or more means Meta's first try failed and it retried: the agent or nginx was unreachable. Repeated, check both |

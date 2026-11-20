@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.77.0, 416 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.82.0, 477 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -20,18 +20,22 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 
 1. **Meta** sends the message to the agent's webhook on NJT's server (`https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta`: nginx, passing `/purchase-agent/` to the agent on the server's port 8000). The webhook checks Meta's signature, stores it in a few milliseconds and answers Meta at once.
 2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`). Stock lists go to the list prompt (`document_v7`): a PDF's pages, a spreadsheet's rows, or a picture. A picture of a list or table is read row by row; a photo of the devices gives no items, and nothing is ever read off a device, its badge, sticker or screen. The model returns the items and their fields; it never sets a price.
-3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target. `pricing_logic.md` has the rules.
+3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target. `pricing_logic.md` has the rules. A ThinkPad number written alone (T14, T480, E14) is a Lenovo laptop and an HP laptop number with its generation (840 G5, 445R G6) an HP one; a laptop with no screen written takes its model's one size; "A+", "A++" and "A+++" are Grade A; a price between 20,000 and 50,000 that doesn't say per piece or for the lot is per piece, never asked (DEC-137 to DEC-139).
 4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range"). A column named Priority or High Priority holding High, Yes or Urgent marks a row as urgent; the column now on the tab is spelt differently and holds codes, so no row is read as urgent yet. An offer NJT doesn't need hears "we don't need this right now".
 5. **Outcome and tab:** incomplete, Winning (at or near target), above the band (counter), a lot (the Lots tab), or a person (Escalations) for what the agent can't handle.
-6. **Conversation** (`njt/conversation.py`), once the trader has been quiet for 30 seconds:
+6. **Conversation** (`njt/conversation.py`), once the trader has been quiet for 30 seconds, and never while a newer message of theirs is still unread:
    - one holding reply for a burst of messages: "Got the list" for a stock list, "Noted" for an offer or a photo going to a person, "Let me check with the team" for a question only a person can answer;
-   - missing details: all in one numbered message, each answer checked, the next message only what is left;
+   - a photo or video of the laptops (never read) sent within 30 minutes after an offer from the chat goes on that offer's row (its link, "photos sent"), with no row or reply of its own; photos with no offer around them make one Escalations row for the burst, saying what they are (the reader's own words for a photo) and what to do;
+   - fixed answers, sent at once: "who is this?" in any words gets "This is NewJaisa's new number for requirements and dealings."; "Stock hai" with no model gets "which models do you have?"; "please call me" gets "Sure sir, our team will call you." and another number to contact "Thanks sir, noted.", both with a row on Trader Questions for a person; "wrong number" or "don't message me" is an opt-out like STOP; answers about a lot get "Noted sir, thanks.";
+   - the day's greeting goes only with a message that goes now, and the 10:00 requirement message counts as one;
+   - missing details: all in one numbered message, each answer checked, the next message only what is left; several different models are asked their rate model by model, and a price or quantity naming no model, after a question about different models, is never spread over them: the agent asks which models it is for; the same model sent again (with or without its line or brand) is the same offer;
    - still missing after two asks: NJT's defaults are assumed (As Is, non-touch, no graphics card, all working, cash, no RAM, no SSD, the screen from the model's specs or 14"), named in our message with the price ("Assuming …"), and that counter waits for a buyer's approval. The processor and its generation have no default;
    - no price from the trader after two asks: the agent names its own, on the ladder's first step; a trader asking for our rate meanwhile is part of the offer, not a question for a person;
    - Grade A offers: the three checks, paint, screen and battery;
    - above the band: the ladder, 5% below target, at target, then 5% above, each step after the trader came down, or pushed twice without a number ("too low", "you tell me": the first push after a counter hears "What's your best price?", the second gets the next step); "our rate stays" when they only restate their price;
    - Winning: a recap of the offer as the agent has it, subject to confirmation;
-   - an offer only a person can price (Ask NJT, Grade B, a processor and RAM type that don't go together, a large lot): the agent first asks what is missing, then hands it over once, with a note in Escalations of what was stated, assumed and not answered and its prices; the trader hears one closing message ("Thanks sir. We have your offer as: … Still to check: … Our team will get back to you shortly."), never a price;
+   - a large lot (a text offer over 100 units or ₹5 lakh): a buyer at once, with no per-model questions; the trader hears "Noted sir" and the lot's facts they didn't give (the rate if none, cash or GST bill, where the material is, full lot or part);
+   - an offer only a person can price (Ask NJT, Grade B, a processor and RAM type that don't go together): the agent first asks what is missing, then hands it over once, with a note in Escalations of what was stated, assumed and not answered and its prices; the trader hears one closing message ("Thanks sir. We have your offer as: … Still to check: … Our team will get back to you shortly."), never a price; the same when the agent's own repricing (details assumed after the asks, or a reply read for its meaning) sends the offer to a person;
    - a lot: its missing facts asked once (cash or GST bill, where the material is, full lot or part); its offer drafted for a buyer (section 4).
 7. **Spec check** (`njt/specs.py`): for a text offer that names its model, one web search per model (OpenAI's web search, manufacturer pages first, cached) gives the configurations it shipped with; code compares the offer's processor, screen, touch, graphics card and RAM with them. A model named without its generation isn't a mismatch on a newer processor. A mismatch: the trader is asked once to recheck before any counter or recap; still not matching, a person takes the offer. A lot's rows aren't searched: their stated generation is checked against NJT's model table (`lots.model_cpu`) and a mismatch is noted on the quotation line. The Offers Log's `spec_check` column and each quotation line show the result with its source.
 8. **Guardrails** (`njt/guardrails.py`) check every message before it goes (section 6).
@@ -75,14 +79,14 @@ What the log tells you:
 | Escalations | offers and messages a person must handle, with the reason, what the agent collected and a suggested next step | buyers |
 | Lots | every lot (a stock list sent as a file or a picture, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs. Its quotation is NJT's own quotation template filled with the lot, filed in the Quotations folder of NJT's shared drive and linked on the row (`file_link`): Summary columns A-P are the quote (the part to share with a seller, after hiding or deleting column R onward), R onward the template's own formulas over the Assumptions sheet, which holds the numbers the agent priced with (the master's selling prices, RAM and storage rates, K, C and GST); a line's processor, RAM, storage, touch, working and grade have drop-downs and it recalculates; beside each line the agent's quotes and a Check (0 while the line is as the agent priced it); then Details (a row per unit) and the seller's original sheets. Every unit of the list is in the quotation: monitors, printers and other non-computers as lines with no price, to price by hand. An inspection (QC) sheet in the file is joined to the list by serial number, and what it found (RAM, storage, not working) prices those units. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, its brand from the model family (or none: still priced), and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The same file or picture sent again is the same lot; a price for the whole list sent just after it ("full lot 12 lakh") goes on its row, as does what the trader says next about the lot (their price, GST terms, full lot or part). **The lot's offer:** a buyer enters `our_offer` (lakhs, in the trader's terms), or, when every unit is priced, NJT's As Is quote is drafted; either waits in Approve Replies and reaches the trader only when a buyer ticks approve, never above the drafted amount | buyers fill in decision, our_offer and notes |
 | Approve Replies | counters and lot offers waiting for a buyer's tick (every counter while `pricing.rules_confirmed` is off, and any counter with an assumed detail), and suggested questions for list items | buyers tick `approve`, may edit (a lot's offer never above the drafted amount) |
-| Trader Questions | traders' questions the agent couldn't answer | buyers |
+| Trader Questions | traders' questions the agent couldn't answer, calls they asked for, and other numbers they gave to contact | buyers: reply or call, then tick handled |
 | Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
 | Pushes | requirement messages sent: one a day, at 10:00, the day's list, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
 
-Every column header has a note saying what the column holds (hover over it). The agent writes only to this sheet. It never writes to NJT's pricing, To Purchase or ERP sheets.
+Every shared tab (Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Trader Questions, Pushes) ends with a `channel` column: DM or Group. Every column header has a note saying what the column holds (hover over it). The agent writes only to this sheet. It never writes to NJT's pricing, To Purchase or ERP sheets.
 
 ## 5. Settings that matter (`config/njt.yaml`)
 
@@ -101,7 +105,10 @@ Every rule is a setting, with a comment saying what it does.
 | `decide.assume_after_asks` | As Is, non-touch, no graphics card, working, cash, no RAM, no SSD, 14" | what is assumed for a detail still missing after two asks |
 | `decide.max_asks`, `max_ask_rounds`, `max_idle_replies` | 2, 3, 2 | when the questions stop |
 | `decide.ask_timeout_hours`, `lost_after_hours` | 12, 48 | no answer to a question: a person; no reply after a counter: Lost |
-| `pricing.price_kind_by_size_inr` | 20000, 50000 | a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the second, asked between (NJT's rule) |
+| `pricing.price_kind_by_size_inr`, `price_kind_in_band` | 20000, 50000; assume | a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the second; between, per piece (for the lot only when that gives at least 8,000 a piece and per piece would be over twice the target) |
+| `decide.large_lot_qty`, `large_lot_value_inr`, `large_lot_first` | 100, 500000, facts | a text offer over either goes to a buyer at once, the trader asked only the lot's facts (collect: asked everything first) |
+| `conversation.quiet_window_seconds`, `quiet_short_seconds`, `quiet_partial_seconds` | 30, 30, 30 | how long the trader must be quiet before the agent answers |
+| `conversation.photo_offer_minutes` | 30 | a photo or video sent within this long after an offer goes on that offer's row |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |
 | `specs.enabled`, `specs.recheck`, `specs.lots` | on, on, off | the web spec check for text offers, and the trader asked once to recheck a mismatch; not for a lot's rows |
 | `lots.check_generation`, `lots.model_cpu` | on; NJT's model table | a lot row's processor from its model, and a stated generation checked against it |
@@ -114,9 +121,10 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list only (19 Nov); 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
 | `pushes.new_only_priority` | off | on: a "new" slot, if put back in the schedule, carries only urgent rows |
+| `pushes.list_template`, `pushes.free_form_in_window`, `groups.list_template` | njt_requirement_list, on, njt_group_list | the requirement message one numbered line each: the template for its number of lines outside the 24-hour window, the same words as plain text inside it; a group's own text-only templates |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
-| `versions.pipeline_version` | 0.69.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.82.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -157,7 +165,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 405 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 477 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 
@@ -170,9 +178,9 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
-- Group chats; voice notes (stored and linked, not transcribed); photos of devices (linked, not read).
+- Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
-- Taking over a chat by replying from the WhatsApp Business app: Meta's echoes are read as documented (DEC-126), to be confirmed in the first live test on NJT's number. Replies from WhatsApp for Windows or WearOS never reach the agent, so they don't pause it.
+- Taking over a chat by replying from the WhatsApp Business app: Meta's echoes are read as documented (DEC-126), but few have arrived from NJT's number so far; to be confirmed. Replies from WhatsApp for Windows or WearOS never reach the agent, so they don't pause it.
 - The pilot report.
-- Buyer alerts are built but off until their WhatsApp templates are approved.
+- Buyer alerts are built, and their templates approved, but switched off (`alerts.enabled`): nobody is told when Escalations, Trader Questions or Approve Replies get a new row.
