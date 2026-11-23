@@ -40,6 +40,7 @@ from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
 from purchase_agent.core.google_files import GOOGLE_SHEET, GoogleFiles
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate, SheetChanged, sheet_hash
+from purchase_agent.core import capture
 
 STATE = "current.json"
 FROM_TEMPLATE = "template used"  # how the engine's `differences` mark a value taken from the template
@@ -132,6 +133,9 @@ def _history(state: dict, kind: str, version: str, files: list[Path]) -> None:
     history = state.setdefault("history", [])
     if not any(h["kind"] == kind and h["version"] == version for h in history):
         history.append({"kind": kind, "version": version, "files": [_rel(f) for f in files], "first_used": _now()})
+        capture.record("source_version", payload={"kind": kind, "version": version, "files": [_rel(f) for f in files]})
+        for f in files:  # the file itself, kept with the capture
+            capture.keep_file(f, f"sources/{kind}/{version}")
 
 
 def refresh(s: Settings, force: bool = False, retry: bool = False) -> list[str]:

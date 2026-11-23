@@ -19,9 +19,11 @@ import contextvars
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
+import time
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -62,6 +64,33 @@ def stop() -> None:
 
 def active() -> bool:
     return _state is not None
+
+
+def root() -> Path | None:
+    """The capture's folder while recording."""
+    return (_state or {}).get("root")
+
+
+def api_call(service: str, method: str, endpoint: str, started: float, *, status=None, request=None, response=None,
+             error: str | None = None) -> None:
+    """A call to an outside service (Meta, Google): what was sent, what came back, how long it took."""
+    record("api_call", payload={"service": service, "method": method, "endpoint": endpoint, "status": status,
+                                "request": request, "response": response, "error": error},
+           metrics={"seconds": round(time.monotonic() - started, 3)})
+
+
+def keep_file(path, under: str) -> None:
+    """A copy of a file (one of NJT's file versions) kept with the capture and shipped with the media. Never raises."""
+    base = root()
+    if base is None:
+        return
+    try:
+        dest = Path(base) / "files" / under / Path(path).name
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+    except Exception:
+        pass
 
 
 @contextlib.contextmanager

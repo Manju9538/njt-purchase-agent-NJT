@@ -56,7 +56,7 @@ from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
-from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, WINNING, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
                                        PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
 from purchase_agent.njt.extract import draft_reply, interpret, read_profile
@@ -745,11 +745,74 @@ def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     groups = [TRADER_GROUPS_TAB] if _groups_on() else []
     if groups:
         sheet.ensure(TRADER_GROUPS_TAB, TRADER_GROUPS)
-    return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS])  # one read (Sheets' quota)
+    watched = [ESCALATIONS, WINNING, NEEDS_REPLY.name] if capture.active() else []  # buyers' edits, for the capture
+    return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS, *watched])  # one read (Sheets' quota)
+
+
+def _buyers(name: str) -> set[str]:
+    """A tab's columns buyers edit (channel is written once by the agent, never edited)."""
+    tab = next((t for t in (*TABS, PENDING_REPLIES, CONTROL, NEEDS_REPLY) if t.name == name), None)
+    return set(tab.buyer_columns) - {"channel"} if tab else set()
+
+
+# The data capture: the tabs read each pass; each row's key; the columns buyers edit; whether rows added or removed
+# count too (a tab NJT keeps, not one the agent fills)
+SHEET_WATCH = {
+    "Traders": ("phone", set(TRADERS), True),
+    TRADER_GROUPS_TAB: ("group_name", set(TRADER_GROUPS) - {"group_id", "invite_link", "members_joined", "njt_members"},
+                        True),
+    CONTROL.name: ("control", _buyers(CONTROL.name), False),
+    PENDING_REPLIES.name: ("reply_id", _buyers(PENDING_REPLIES.name), False),
+    LOTS: ("lot_id", _buyers(LOTS), False),
+    ESCALATIONS: ("offer_id", _buyers(ESCALATIONS), False),
+    WINNING: ("offer_id", _buyers(WINNING), False),
+    NEEDS_REPLY.name: ("ask_id", _buyers(NEEDS_REPLY.name), False),
+}
+
+
+def _capture_sheet_edits(tabs: dict[str, list[dict]]) -> None:
+    """Buyers' changes to the tabs read each pass (SHEET_WATCH): each changed cell once, when first seen, and rows added
+    to or removed from the tabs NJT keeps. The first read is kept whole, as the baseline. Never raises."""
+    base = capture.root()
+    if base is None:
+        return
+    try:
+        path = base / "sheet_seen.json"
+        seen = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        now = {}
+        for tab, rows in tabs.items():
+            key = SHEET_WATCH.get(tab, ("",))[0]
+            now[tab] = {str(r.get(key) or f"row {i}"): {k: str(v) for k, v in r.items()} for i, r in enumerate(rows)}
+        if seen is None:
+            capture.record("sheet_snapshot", payload={"tabs": now, "baseline": True})
+        else:
+            for tab, rows in now.items():
+                if tab not in seen:  # first read of this tab (the capture just turned on, or a new tab): its baseline
+                    capture.record("sheet_snapshot", payload={"tabs": {tab: rows}, "baseline": True})
+                    continue
+                _, columns, whole = SHEET_WATCH.get(tab, ("", set(), False))
+                before = seen[tab]
+                for key, row in rows.items():
+                    if key not in before:
+                        if whole:
+                            capture.record("buyer_edit", payload={"tab": tab, "row": key, "added": row})
+                        continue
+                    for col, value in row.items():
+                        if col in columns and before[key].get(col, "") != value:
+                            capture.record("buyer_edit", payload={"tab": tab, "row": key, "column": col,
+                                                                  "old": before[key].get(col), "new": value})
+                            if tab == CONTROL.name and col == "sending_enabled":
+                                capture.record("kill_switch", payload={"sending_enabled": value, "was": before[key].get(col)})
+                for key in (before.keys() - rows.keys()) if whole else ():
+                    capture.record("buyer_edit", payload={"tab": tab, "row": key, "removed": before[key]})
+        path.write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
+    _capture_sheet_edits(tabs)
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
     talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
@@ -995,6 +1058,7 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     sheet = None if no_sheet else output_sheet(s)
     for note in sources.refresh(s):  # NJT's files, at most every sources.check_every_minutes
         print(note)
+        capture.record("source_check", payload={"note": note})
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
@@ -1020,6 +1084,7 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
                 return apply_sheet(tabs, jobs.talk)
             except Exception as e:  # sending stays off this run (fail safe); the conversation still moves on
                 print(f"sheet: couldn't read it ({_why(e)}); nothing is sent this run")
+                capture.record("error", payload={"where": "sheet read", "error": _why(e)})
                 forget_sheets()
                 return []
 
@@ -1040,6 +1105,7 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
             sync_sheet(s, store, sheet, warning)
         except Exception as e:  # records and drafts stay unsynced: the next run writes them
             print(f"sheet: couldn't write it ({_why(e)}); the next run tries again")
+            capture.record("error", payload={"where": "sheet write", "error": _why(e)})
             forget_sheets()
     lap("sheet write")
     watch = timedelta(minutes=s.serve.get("approval_watch_minutes", 0))
@@ -1048,6 +1114,10 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     store.close()
     if jobs.counts or sum(took.values()) >= 3:  # a pass that did something, or a slow one
         summary += "; took " + ", ".join(f"{step} {seconds:.1f} s" for step, seconds in took.items())
+    if jobs.counts or records:  # the data capture: every pass that did something, with where its time went
+        capture.record("pass", payload={"counts": dict(jobs.counts), "records": len(records),
+                                        "outcomes": dict(Counter(r.outcome for r in records))},
+                       metrics={"took": {step: round(t, 3) for step, t in took.items()}})
     return summary
 
 

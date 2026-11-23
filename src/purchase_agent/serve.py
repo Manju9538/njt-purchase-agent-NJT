@@ -155,6 +155,7 @@ def _jobs(s: Settings, no_sheet: bool, stop: threading.Event) -> None:
             print(f"{_now()} jobs stopped: {e}", flush=True)
         except Exception as e:  # never the message: an error's text can quote one
             print(f"{_now()} jobs failed: {type(e).__name__}; the next pass runs as usual", flush=True)
+            capture.record("error", payload={"where": "jobs pass", "error": f"{type(e).__name__}: {str(e)[:1000]}"})
         try:
             if made := backup(db, folder, c.get("backup_keep_days", 14), date.today()):
                 print(f"{_now()} backup: {made.relative_to(ROOT)}", flush=True)
@@ -162,6 +163,24 @@ def _jobs(s: Settings, no_sheet: bool, stop: threading.Event) -> None:
             print(f"{_now()} backup failed: {type(e).__name__}", flush=True)
         if not stop.is_set():  # a new body (or stopping) wakes it early
             ARRIVALS.event.wait(max(0.5, next_pass(started, _every(s), dues) - time.monotonic()))
+
+
+def _git_commit() -> str | None:
+    """The commit the code folder is on (read from .git, no git command), for the capture's deploy record."""
+    try:
+        git = ROOT / ".git"
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref: "):
+            return head
+        ref = head[5:]
+        if (git / ref).exists():
+            return (git / ref).read_text(encoding="utf-8").strip()
+        for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+            if line.endswith(" " + ref):
+                return line.split()[0]
+    except Exception:
+        pass
+    return None
 
 
 def main() -> None:
@@ -183,7 +202,9 @@ def main() -> None:
         print(f"{_now()} logging to {args.log.resolve()}", flush=True)
     s = get_settings()
     token = get_secrets().telemetry_token
-    capture.start(s)  # the data capture (capture.enabled)
+    if capture.start(s):  # the data capture (capture.enabled): which code and settings are running from now
+        capture.record("deploy", payload={"pipeline_version": s.pipeline_version, "config_hash": s.config_hash,
+                                          "git_commit": _git_commit()})
     if telemetry.start(s, token.get_secret_value() if token else None):  # DEC-100: what is printed goes there too
         sys.stdout = telemetry.Tee(sys.stdout)
         sys.stderr = sys.stdout if args.log else telemetry.Tee(sys.stderr)

@@ -8,12 +8,16 @@ written once, when the row is added, and never touched again.
 from __future__ import annotations
 
 import csv
+import functools
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 import gspread
 from gspread.utils import rowcol_to_a1
+
+from purchase_agent.core import capture
 
 
 class SheetLayoutChanged(RuntimeError):
@@ -56,6 +60,23 @@ def _as_rows(values: list[list[str]], header_row: int = 1) -> list[dict]:
     return [dict(zip(header, row)) for row in values[header_row:] if _filled(row)]
 
 
+def _sheet_call(fn):
+    """A Google Sheets call in the data capture: which call and tab, how many rows, how long, whether it failed."""
+    @functools.wraps(fn)
+    def wrapped(self, *args, **kwargs):
+        started = time.monotonic()
+        tab = args[0] if args else kwargs.get("tab") or kwargs.get("tabs")
+        try:
+            out = fn(self, *args, **kwargs)
+        except Exception as e:
+            capture.api_call("sheets", fn.__name__, str(tab), started, error=f"{type(e).__name__}: {str(e)[:300]}")
+            raise
+        rows = len(args[1]) if len(args) > 1 and isinstance(args[1], list) else None
+        capture.api_call("sheets", fn.__name__, str(tab), started, status="ok", request={"rows": rows})
+        return out
+    return wrapped
+
+
 class GoogleSheet:
     """One spreadsheet. Each tab is looked up once and remembered (every lookup is a read against Sheets' quota); a
     caller that keeps this object between runs drops it after a failed read or write, so a tab someone renamed or
@@ -80,6 +101,7 @@ class GoogleSheet:
         self._tabs[tab] = self.book.add_worksheet(tab, rows=rows, cols=cols)
         return self._tabs[tab]
 
+    @_sheet_call
     def rows(self, tab: str) -> list[dict]:
         """A tab's rows as {header: value} (values as the sheet shows them); [] when the tab doesn't exist."""
         try:
@@ -87,6 +109,7 @@ class GoogleSheet:
         except gspread.WorksheetNotFound:
             return []
 
+    @_sheet_call
     def rows_of(self, tabs: Sequence[str]) -> dict[str, list[dict]]:
         """Several tabs' rows in one read. A tab that doesn't exist fails the whole read (gspread.exceptions.APIError):
         then each is read on its own, a missing one as []."""
@@ -114,6 +137,7 @@ class GoogleSheet:
             ws.update([lacking], rowcol_to_a1(self.h, len(current) + 1))
         self._ensured.add(tab)
 
+    @_sheet_call
     def set_where(self, tab: str, column: str, match, values: dict) -> int:
         """In a tab people keep, set some cells of every row whose `column` value satisfies `match`. A value that is
         a function gets the cell's current value and returns the new one (to add to a note, not replace it).
@@ -130,6 +154,7 @@ class GoogleSheet:
             ws.batch_update(updates)
         return len(hits)
 
+    @_sheet_call
     def append(self, tab: str, row: dict) -> None:
         """Add a row at the bottom of a tab people keep, under its header."""
         ws = self._ws(tab)
@@ -242,6 +267,7 @@ class GoogleSheet:
             "range": {"sheetId": ws.id, "startRowIndex": self.h, "startColumnIndex": c, "endColumnIndex": c + 1},
             "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}}]})
 
+    @_sheet_call
     def upsert(self, tab: str, rows: list[dict], columns: Sequence[str],
                buyer_columns: Sequence[str] = ()) -> Upserted:
         """Creates the tab and its header if missing. Two rows with one key would overwrite each other,

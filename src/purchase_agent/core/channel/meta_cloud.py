@@ -41,6 +41,7 @@ answer never came is still settled by its report, and a follow-up's ("-f") repor
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timezone, tzinfo
 from urllib.parse import urlparse
 
@@ -48,6 +49,7 @@ import httpx
 
 from purchase_agent.core.channel.base import GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.message import Message
+from purchase_agent.core import capture
 
 # Meta message type → (msg_type, attachment_kind)
 TYPES = {
@@ -262,7 +264,14 @@ class MetaCloud:
         return {"recipient_type": "individual", **({"recipient": to} if BSUID.match(to) else {"to": _digits(to)})}
 
     def _post(self, body: dict) -> str:
-        response = self.http.post(f"{self.base}/{self.phone_number_id}/messages", json=body)
+        started = time.monotonic()
+        try:
+            response = self.http.post(f"{self.base}/{self.phone_number_id}/messages", json=body)
+        except Exception as e:
+            capture.api_call("meta", "POST", "messages", started, request=body, error=f"{type(e).__name__}: {e}")
+            raise
+        capture.api_call("meta", "POST", "messages", started, status=response.status_code, request=body,
+                         response=_answer(response))
         response.raise_for_status()
         return response.json()["messages"][0]["id"]
 
@@ -285,7 +294,14 @@ class MetaCloud:
     # --- groups (DEC-125): only njt/groups.py calls these ------------------------------------------
 
     def _call(self, method: str, path: str, **kwargs) -> dict:
-        response = self.http.request(method, f"{self.base}/{path}", **kwargs)
+        started = time.monotonic()
+        try:
+            response = self.http.request(method, f"{self.base}/{path}", **kwargs)
+        except Exception as e:
+            capture.api_call("meta", method, path, started, request=kwargs, error=f"{type(e).__name__}: {e}")
+            raise
+        capture.api_call("meta", method, path, started, status=response.status_code, request=kwargs,
+                         response=_answer(response))
         response.raise_for_status()
         return response.json() if response.content else {}
 
@@ -326,16 +342,30 @@ class MetaCloud:
         u = urlparse(url)
         if (u.scheme, u.netloc) != (graph.scheme, graph.netloc):
             raise ValueError(f"media reference isn't on the Graph API: {u.scheme}://{u.netloc}")
+        started = time.monotonic()
         meta = self.http.get(url, params={"phone_number_id": self.phone_number_id})
         meta.raise_for_status()
         info = meta.json()
+        capture.api_call("meta", "GET", "media", started, status=meta.status_code,  # never its temporary URL
+                         response={k: info.get(k) for k in ("id", "mime_type", "file_size", "sha256")})
         d = urlparse(info["url"])
         if not ((d.scheme, d.netloc) == (graph.scheme, graph.netloc)
                 or (d.scheme == "https" and any(d.hostname == h or (d.hostname or "").endswith("." + h) for h in MEDIA_HOSTS))):
             raise ValueError(f"media URL isn't on a Meta host: {d.scheme}://{d.netloc}")
+        started = time.monotonic()
         response = self.http.get(info["url"])
+        capture.api_call("meta", "GET", "media_download", started, status=response.status_code,
+                         response={"bytes": len(response.content or b"")})
         response.raise_for_status()
         return response.content, info.get("mime_type") or response.headers.get("content-type")
+
+
+def _answer(response) -> dict | str:
+    """Meta's answer for the capture: its JSON, else the start of its text."""
+    try:
+        return response.json()
+    except Exception:
+        return (getattr(response, "text", "") or "")[:2000]
 
 
 def _number(payload: dict) -> str | None:
