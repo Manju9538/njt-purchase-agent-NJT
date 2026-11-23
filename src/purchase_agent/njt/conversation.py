@@ -61,6 +61,7 @@ import httpx
 from purchase_agent.config import ROOT, Settings, get_secrets
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
+from purchase_agent.core import capture
 from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, lots, plain, replies
@@ -1073,28 +1074,34 @@ class Conversation:
         open_asks = {a["chat_id"] for a in self.store.asks(None, ("open",))}
         holds = self.store.holds_due()
         for chat in sorted(set(self.store.chats_with_offers(ACTIVE)) | open_asks | set(holds)):
-            until = self.store.takeover_until(chat)
-            if until and datetime.fromisoformat(until) > now:
-                continue
-            if not self._quiet(chat, now):
-                continue
-            if chat in holds:  # an offer or photo went to a person ("noted"), a list came ("got the list")
-                for kind, held in sorted(holds[chat].items(), key=lambda kv: HOLD_ORDER.get(kv[0], len(HOLD_ORDER))):
-                    self._hold(chat, now, held, kind)  # one "will check and get back" for the burst (DEC-115)
-                self.store.clear_holds(chat)
-            if chat in open_asks and self._asks(chat, now):
-                continue  # the agent asked for their best price: that answer comes first
-            self._answers_to_counters(chat, now)
-            holding = False
-            for o in self.store.offers(chat, ACTIVE):
-                if self._settle(o, now) and o["state"]["waiting"] in ("ask", "check", "draft"):
-                    holding = True  # one question at a time; a counter doesn't hold new offers back
-            free = [o for o in self.store.offers(chat, ACTIVE) if not o["state"]["waiting"]]
-            if not holding:
-                self._next(chat, free, now)
-            elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
-                self._thank(chat, [o for o in free if not self._unchecked(o)], now)
+            with capture.context(chat_id=chat):  # its drafts' AI calls and records tied to the chat (the data capture)
+                self._step_chat(chat, now, holds, open_asks)
         self._close_loops(now)  # one closing message per chat for what went to a person (DEC-118)
+
+    def _step_chat(self, chat: str, now: datetime, holds: dict, open_asks: set) -> None:
+        """One chat's turn in a pass: holding replies, the trader's questions, answers to our counters, then the
+        next message."""
+        until = self.store.takeover_until(chat)
+        if until and datetime.fromisoformat(until) > now:
+            return
+        if not self._quiet(chat, now):
+            return
+        if chat in holds:  # an offer or photo went to a person ("noted"), a list came ("got the list")
+            for kind, held in sorted(holds[chat].items(), key=lambda kv: HOLD_ORDER.get(kv[0], len(HOLD_ORDER))):
+                self._hold(chat, now, held, kind)  # one "will check and get back" for the burst (DEC-115)
+            self.store.clear_holds(chat)
+        if chat in open_asks and self._asks(chat, now):
+            return  # the agent asked for their best price: that answer comes first
+        self._answers_to_counters(chat, now)
+        holding = False
+        for o in self.store.offers(chat, ACTIVE):
+            if self._settle(o, now) and o["state"]["waiting"] in ("ask", "check", "draft"):
+                holding = True  # one question at a time; a counter doesn't hold new offers back
+        free = [o for o in self.store.offers(chat, ACTIVE) if not o["state"]["waiting"]]
+        if not holding:
+            self._next(chat, free, now)
+        elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
+            self._thank(chat, [o for o in free if not self._unchecked(o)], now)
 
     def _with_a_buyer(self, chat: str) -> bool:
         """Every message the chat waits on is a draft for a buyer (approve or suggest): no question to the trader."""
