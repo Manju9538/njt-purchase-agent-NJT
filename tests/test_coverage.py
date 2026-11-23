@@ -3,6 +3,7 @@ with an outcome and a tab, whatever fails, from exports and from the live webhoo
 sheet and no network: all stubs here."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1076,3 +1077,67 @@ def test_every_inbound_message_is_captured(captured, monkeypatch, tmp_path):
     assert any(r["type"] == "webhook_received" and "17.5k" in json.dumps(r["payload"]) for r in records), sorted(types)
     store.close()
 
+
+# --- shipping the capture to the buckets (logging design, 23 Nov 2026) ---------------------------------------------
+
+SHIP_AT = datetime(2026, 11, 24, 6, 0, tzinfo=timezone.utc)
+
+
+class _Bucket:
+    """A stand-in for one S3 bucket: what was put, by key. fail: every upload raises."""
+
+    def __init__(self, fail: bool = False):
+        self.fail, self.objects, self.puts = fail, {}, []
+
+    def put_object(self, **kw):
+        if self.fail:
+            raise ConnectionError("invented network failure")
+        self.puts.append(kw["Key"])
+        self.objects[kw["Key"]] = kw
+        return {"ETag": '"invented-etag"'}
+
+    def head_object(self, Bucket, Key):
+        return {"ContentLength": len(self.objects[Key]["Body"]), "ETag": '"invented-etag"'}
+
+
+def _shipper(tmp_path, bucket):
+    from purchase_agent.core.capture_ship import Shipper
+    s = get_settings()
+    dest = {"name": "vero", "bucket": "invented-bucket", "region": "ap-south-1", "prefix": "", "enabled": True}
+    s = s.model_copy(update={"capture": {**s.capture, "destinations": [dest]}})
+    return Shipper(s, lambda d: bucket, root=tmp_path / "capture", media_dir=tmp_path / "media")
+
+
+def _closed_hour(tmp_path):
+    f = tmp_path / "capture" / "2026" / "11" / "24" / "03-host-111.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text('{"type": "message_in"}\n', encoding="utf-8")
+    return f
+
+
+def test_failed_upload_keeps_the_file_and_retries(tmp_path):
+    f = _closed_hour(tmp_path)
+    report = _shipper(tmp_path, _Bucket(fail=True)).ship_once(SHIP_AT)
+    assert report.pending == 1 and report.failed and report.shipped == 0, report
+    assert f.exists()
+    report = _shipper(tmp_path, _Bucket()).ship_once(SHIP_AT + timedelta(minutes=5))
+    assert report.shipped == 1 and report.pending == 0, report
+    lines = (tmp_path / "capture" / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1, lines
+    assert json.loads(lines[0])["key"].startswith("raw/v1/date=2026-11-24/hour=03/host-111-"), lines
+    assert f.exists()  # nothing local is ever deleted
+
+
+def test_shipping_twice_uploads_once(tmp_path):
+    _closed_hour(tmp_path)
+    (tmp_path / "media" / "2026-11").mkdir(parents=True)
+    (tmp_path / "media" / "2026-11" / "list.pdf").write_bytes(b"%PDF invented")
+    still_open = tmp_path / "capture" / "2026" / "11" / "24" / "06-host-111.jsonl"  # this hour: still being written
+    still_open.write_text("{}\n", encoding="utf-8")
+    bucket = _Bucket()
+    ship = _shipper(tmp_path, bucket)
+    ship.ship_once(SHIP_AT)
+    ship.ship_once(SHIP_AT + timedelta(minutes=5))
+    assert len(bucket.puts) == 2 == len(set(bucket.puts)), bucket.puts
+    assert "media/2026-11/list.pdf" in bucket.puts, bucket.puts
+    assert all(o["ObjectLockMode"] == "GOVERNANCE" and o["ChecksumAlgorithm"] == "SHA256" for o in bucket.objects.values())

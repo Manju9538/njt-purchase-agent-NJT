@@ -170,6 +170,10 @@ class Secrets(BaseSettings):
     meta_access_token: SecretStr | None = None  # DEC-124: the system user's permanent token for Meta's Cloud API
     meta_app_secret: SecretStr | None = None  # DEC-124: the Meta app's secret; webhooks signed with it are kept, no others
     meta_verify_token: SecretStr | None = None  # DEC-124: our string Meta sends back when the webhook URL is checked
+    # The data capture's upload key for Vero's bucket (logging design, 23 Nov): write-only, no delete; without it the
+    # shipper uses the machine's own role
+    capture_aws_access_key_id: SecretStr | None = None
+    capture_aws_secret_access_key: SecretStr | None = None
 
 
 @lru_cache(maxsize=1)

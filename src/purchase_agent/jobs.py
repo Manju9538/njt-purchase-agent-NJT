@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core import capture, documents, media, telemetry
+from purchase_agent.core import capture, capture_ship, documents, media, telemetry
 from purchase_agent.core.channel import fake_meta
 from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.channel.meta_cloud import GROUP, MetaCloud, MetaNumbers
@@ -1060,6 +1060,8 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         print(note)
         capture.record("source_check", payload={"note": note})
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
+    if shipping := capture_ship.warning():  # the data capture's backlog or disk, while it is too old or too full
+        warning = " | ".join(w for w in (warning, shipping) if w)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")

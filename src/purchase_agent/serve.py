@@ -34,7 +34,7 @@ import uvicorn
 
 from purchase_agent import jobs
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core import capture, telemetry
+from purchase_agent.core import capture, capture_ship, telemetry
 from purchase_agent.webhook.app import ARRIVALS, app
 
 CLOUDFLARED = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"  # where winget installs it
@@ -221,6 +221,10 @@ def main() -> None:
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()
+    if capture.active() and (s.capture.get("destinations") or []):  # the capture's uploads, beside the jobs
+        threading.Thread(target=capture_ship.run_forever, args=(s, stop), name="capture-ship", daemon=True).start()
+        print(f"{_now()} data capture: shipping to {', '.join(d['name'] for d in s.capture['destinations'])} every "
+              f"{s.capture.get('ship_every_seconds', 300)} s", flush=True)
     try:
         uvicorn.run(app, host=c.get("host", "127.0.0.1"), port=c.get("port", 8000), log_level="warning")
     finally:
