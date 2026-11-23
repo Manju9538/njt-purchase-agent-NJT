@@ -2181,7 +2181,7 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     assert sent[open_][0] == "text" and "Dell" in sent[open_][1]  # the window is open: plain text, no template
     assert sent[by_buyer][0] == "text"  # opened by the buyer's message
     assert sent[closed] == ("template", "njt_group_list_1")  # a group: its text-only list (DEC-146)
-    assert sent[f"+{c.chat}"] == ("template", "njt_requirement_intro_1")  # a DM trader: one numbered line each (DEC-142, DEC-162)
+    assert sent[f"+{c.chat}"] == ("template", "njt_requirement_list_1")  # a DM trader: one numbered line each (DEC-142)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)
 
 
@@ -2399,8 +2399,7 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     channel = Channel()
     Pushes(c.s, c.store, channel, c.talk).push(demand, NOW, dry_run=False)
     [(kind, template, placeholders)] = channel.sent
-    assert (kind, template, len(placeholders)) == ("template", "njt_requirement_intro_3", 5), channel.sent
-    assert "NewJaisa Technologies" in next(x for x in templates.TEMPLATES[template][1] if x["type"] == "BODY")["text"]
+    assert (kind, template, len(placeholders)) == ("template", "njt_requirement_list_3", 5), channel.sent
     body = next(x for x in templates.TEMPLATES[template][1] if x["type"] == "BODY")["text"]
     filled = _re.sub(r"\{\{(\d+)\}\}", lambda m: placeholders[int(m[1]) - 1], body)
     assert filled == replies.list_push(*placeholders[:2], placeholders[2:]), filled  # the same words both ways

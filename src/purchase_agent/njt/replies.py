@@ -158,7 +158,7 @@ WHO_REPLY = {"en": ["This is NewJaisa Technologies, Bangalore. We buy used lapto
              "hi": ["Ye NewJaisa Technologies, Bangalore ka purchase number hai. Hum used laptops aur desktops bulk mein "
                     "khareedte hain; requirements aur dealings isi number pe."]}
 # DEC-161: how did we get their number (in English or Hinglish, or the reading's summary of it): who we are and where
-# the number came from. The wording waits for NJT's review before it goes live
+# the number came from (wording chosen 24 Nov)
 NUMBER_ASKED = re.compile(
     r"\b((how|where|from\s*where)\s*(did|do|have)?\s*(you|u)\s*(get|got|found|find|have)\s*(my|this|mera)\s*(number|no|num|contact)"
     r"|who\s*(gave|shared|give|share|provided|sent)\s*(you|u)?\s*(my|this|mera)\s*(number|no|num|contact)"
@@ -170,11 +170,10 @@ NUMBER_SUMMARY = re.compile(r"\bwho\s+(shared|gave|provided|passed)\b.*\b(number
                             r".*\b(number|contact)|\bsource\s+of\s+(their|his|her|my|the)\s+(phone\s+)?(number|contact)",
                             re.IGNORECASE)
 NUMBER_REPLY = {"en": ["This is NewJaisa Technologies, Bangalore. We buy used laptops and desktops in bulk. Your number is "
-                       "from NewJaisa's supplier contacts, and this is our purchase number for requirements and dealings. "
-                       "If you'd rather not get our messages, just reply STOP."],
+                       "from NewJaisa's supplier contacts, and this is our purchase number for requirements and dealings."],
                 "hi": ["Ye NewJaisa Technologies, Bangalore hai. Hum used laptops aur desktops bulk mein khareedte hain. "
                        "Aapka number NewJaisa ke supplier contacts se hai, aur ye hamara purchase number hai requirements "
-                       "aur dealings ke liye. Messages nahi chahiye to STOP likh dijiye."]}
+                       "aur dealings ke liye."]}
 # DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
 # "Stock nahi hai" never matches: it gets nothing, as before
 STOCK = re.compile(
@@ -497,10 +496,9 @@ PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock h
                 "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
 NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
 FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
-# DEC-142: the requirement list one numbered line each: the list templates' words (templates.py), and the same as plain
-# text to a trader who wrote in the last 24 hours. DEC-162: it introduces NewJaisa (njt_requirement_intro_<n>)
-LIST_PUSH = ("Hi {name} ji, {greeting}! NewJaisa Technologies, Bangalore se: hum used laptops aur desktops bulk mein "
-             "khareedte hain. Hamari requirements ye hain:\n\n{lines}\n\nAapke paas stock ho to model, config, "
+# DEC-142: the requirement list one numbered line each: the njt_requirement_list_<n> templates' words (templates.py),
+# and the same as plain text to a trader who wrote in the last 24 hours
+LIST_PUSH = ("Hi {name} ji, {greeting}! Hamari requirements ye hain:\n\n{lines}\n\nAapke paas stock ho to model, config, "
              "condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.")
 
 

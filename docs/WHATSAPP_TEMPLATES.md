@@ -104,21 +104,6 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 
 The whole message with its lines filled in must stay within Meta's 1,024 characters for a body, so a very long line is shortened.
 
-## 2a-2. `njt_requirement_intro_1` to `njt_requirement_intro_7` (the list, introducing NewJaisa)
-
-Defined 24 Nov 2026 (DEC-162), **not yet submitted**: NJT reviews the wording first. They replace `njt_requirement_list_<n>` (`pushes.list_template: njt_requirement_intro`). They must be approved by Meta before requirement messages are switched back on.
-
-Header, footer and quick-reply buttons as 2a. Body (`njt_requirement_intro_3`; the others differ only in the number of lines):
-> Hi {{1}} ji, {{2}}! NewJaisa Technologies, Bangalore se: hum used laptops aur desktops bulk mein khareedte hain. Hamari requirements ye hain:
->
-> 1\. {{3}}
-> 2\. {{4}}
-> 3\. {{5}}
->
-> Aapke paas stock ho to model, config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.
-
-The plain-text version inside the 24-hour window uses the same words. Submit with `uv run python -m purchase_agent.njt.templates --submit`.
-
 ## 2b. `njt_group_list_1` to `njt_group_list_7` (a trader's group, text only)
 
 Built and submitted 19 Nov 2026 (DEC-146): `_1` to `_6` approved by Meta the same day, as marketing; `_7` still in review. Meta sends no interactive message to a group, so the list templates' quick-reply buttons would stop a group's requirement message outside its 24-hour window. A group gets these instead: text only, one numbered line each, as `groups.list_template`. Meta refuses a template whose body and footer repeat another's, so they have words and a footer of their own. Inside the group's window it gets the same words as plain text.
