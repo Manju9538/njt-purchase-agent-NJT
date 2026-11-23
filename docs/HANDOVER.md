@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.84.0, 479 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.85.0, 479 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -117,7 +117,7 @@ Every rule is a setting, with a comment saying what it does.
 | `autonomy.*` | see file | per message kind: off, suggest, approve or auto (`lot_quote`: approve; `handover_reply`: auto) |
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id`, `lots.quotation_folder_id` | gdrive; the Media and Quotations folders in NJT's shared drive "NJT Quotations" | photos, files and lot quotations are copied there and linked in the sheet (the service account is a member of the shared drive: it may add files and move them to the bin, not delete them) |
-| `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on since the templates were approved (still only to traders ticked opted_in, agent_enabled and pilot); alerts off |
+| `pushes.enabled`, `alerts.enabled` | off, off | requirement messages paused since 24 Nov until per-trader memory is built (DEC-160); a trader who asks for the list still gets it; alerts off |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
 | `pushes.schedule`, `slot_window_minutes` | 10:00 list only (19 Nov); 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
@@ -125,14 +125,14 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.list_template`, `pushes.free_form_in_window`, `groups.list_template` | njt_requirement_list, on, njt_group_list | the requirement message one numbered line each: the template for its number of lines outside the 24-hour window, the same words as plain text inside it; a group's own text-only templates |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
-| `versions.pipeline_version` | 0.84.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.85.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
 ## 6. Rules that never change
 
 These are enforced in code and covered by tests:
-- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (a buyer's own reply from the WhatsApp Business app pauses the agent in that chat for 12 hours; a buyer's message into a quiet chat, one where the trader hasn't written for 24 hours and has nothing open, such as an introduction, doesn't: `conversation.echo_takeover_hours`).
+- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (a buyer's own reply from the WhatsApp Business app pauses the agent in that chat for 1 hour (DEC-159); a buyer's message into a quiet chat, one where the trader hasn't written for 24 hours and has nothing open, such as an introduction, doesn't: `conversation.echo_takeover_hours`).
 - **Never commits NJT:** no message may accept, order, pay or promise delivery; banned phrases are blocked (`guardrails.banned_phrases`), and every fixed message text is tested against them.
 - **Prices come from code, never from the model:** a message with a price must be a counter, a recap or a lot's offer, say "subject to confirmation", and stay at or below the walk-away. A lot's price goes only as the offer a buyer approved, never above the drafted amount.
 - **Coverage is 100%:** every trader message gets a record; every offer item gets a row with an outcome; a lot is one offer, its units in its quotation.
