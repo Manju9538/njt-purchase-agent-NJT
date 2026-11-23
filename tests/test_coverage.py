@@ -1042,3 +1042,37 @@ def test_capture_files_are_per_process(captured, monkeypatch):
         assert {"event_id", "type", "at", "schema", "agent", "host", "pid", "seq", "pipeline_version", "config_hash",
                 "payload", "metrics"} <= set(r), r
 
+
+def test_every_inbound_message_is_captured(captured, monkeypatch, tmp_path):
+    """The capture holds every inbound message (logging design 5.2): the webhook body as received, the message, and its
+    record, each tied to the message's id. Invented message; the reading and pricing are stubs."""
+    from purchase_agent.njt.pricing import PriceResult
+
+    capture, root = captured
+    reading = {**ITEM, "model_raw": "Latitude 5490", "price_text": "17.5k", "qty": 10, "gst_terms": "cash"}
+
+    def fake_extract(llm, message, context, per_call, asked=None):
+        return SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**reading)], asks=[]),
+                               from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    class Unpriced:
+        sheet_hash = "stub"
+
+        def price(self, query):
+            return PriceResult(status="incomplete")
+
+    monkeypatch.setattr(pipeline, "extract", fake_extract)
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    settings = get_settings()
+    store = Store(tmp_path / "live.db")
+    store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")))
+    jobs.Jobs(settings, store, meta(), pipeline.Pipeline(settings, Unpriced(), llm=None)).run()
+
+    [mid] = [r[0] for r in store.db.execute("SELECT message_id FROM messages WHERE direction = 'inbound'")]
+    records = _records(root)
+    types = {(r["type"], r.get("message_id")) for r in records}
+    assert ("message_in", mid) in types, sorted(types)
+    assert ("record_version", mid) in types, sorted(types)
+    assert any(r["type"] == "webhook_received" and "17.5k" in json.dumps(r["payload"]) for r in records), sorted(types)
+    store.close()
+

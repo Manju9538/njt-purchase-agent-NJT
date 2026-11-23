@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from purchase_agent.core import capture
 from purchase_agent.core.message import Message
 
 SCHEMA = """
@@ -198,6 +199,17 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+MESSAGE_TYPES = {"inbound": "message_in", "outbound": "message_out", "echo": "echo"}  # the capture's names
+
+
+def _parsed(body: str):
+    """A webhook body as data when it is JSON, else as received."""
+    try:
+        return json.loads(body)
+    except (TypeError, ValueError):
+        return body
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -232,7 +244,9 @@ class Store:
         key = hashlib.sha256(f"{provider}\n{kind}\n{body}".encode()).hexdigest()
         cur = self.db.execute("INSERT OR IGNORE INTO events (key, provider, kind, received_at, body) "
                               "VALUES (?, ?, ?, ?, ?)", (key, provider, kind, _now(), body))
-        return cur.rowcount == 1
+        new = cur.rowcount == 1
+        capture.record("webhook_received", payload={"provider": provider, "kind": kind, "body": _parsed(body), "new": new})
+        return new
 
     def pending_events(self, limit: int = 200) -> list[Event]:
         rows = self.db.execute("SELECT id, provider, kind, body FROM events WHERE processed_at IS NULL "
@@ -244,6 +258,7 @@ class Store:
 
     def event_done(self, event_id: int, error: str | None = None) -> None:
         self.db.execute("UPDATE events SET processed_at = ?, error = ? WHERE id = ?", (_now(), error, event_id))
+        capture.record("webhook_processed", ids={"event_id": event_id}, payload={"error": error})
 
     # --- messages ---------------------------------------------------------------------------------
 
@@ -252,7 +267,10 @@ class Store:
         cur = self.db.execute("INSERT OR IGNORE INTO messages (message_id, chat_id, sent_at, direction, body) "
                               "VALUES (?, ?, ?, ?, ?)", (m.message_id, m.chat_id, m.sent_at.isoformat(),
                                                          m.direction, m.model_dump_json()))
-        return cur.rowcount == 1
+        new = cur.rowcount == 1
+        capture.record(MESSAGE_TYPES.get(m.direction, f"message_{m.direction}"),
+                       ids={"message_id": m.message_id, "chat_id": m.chat_id}, payload={**m.model_dump(mode="json"), "new": new})
+        return new
 
     def get_message(self, message_id: str) -> Message | None:
         row = self.db.execute("SELECT body FROM messages WHERE message_id = ?", (message_id,)).fetchone()
@@ -260,6 +278,7 @@ class Store:
 
     def update_message(self, m: Message) -> None:
         self.db.execute("UPDATE messages SET body = ? WHERE message_id = ?", (m.model_dump_json(), m.message_id))
+        capture.record("message_updated", ids={"message_id": m.message_id, "chat_id": m.chat_id}, payload=m.model_dump(mode="json"))
 
     def chat_messages(self, chat_id: str, before: datetime, limit: int) -> list[Message]:
         """The chat's last messages before a time, oldest first: the context the LLM sees."""
@@ -286,6 +305,9 @@ class Store:
         self.db.execute("INSERT OR IGNORE INTO asks (ask_id, message_id, chat_id, kind, summary, created_at, status, action, "
                         "about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (f"{message_id}:{kind}", message_id, chat_id, kind, summary, created_at, status, action, about))
+        capture.record("question_created", ids={"ask_id": f"{message_id}:{kind}", "message_id": message_id, "chat_id": chat_id},
+                       payload={"kind": kind, "summary": summary, "created_at": created_at, "status": status,
+                                "action": action, "about": about})
 
     def asks(self, chat_id: str | None, statuses: tuple[str, ...]) -> list[dict]:
         marks = ",".join("?" * len(statuses))
@@ -296,6 +318,7 @@ class Store:
         """Change an ask; it is written to the Trader Questions tab again."""
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE asks SET {sets}, synced_at = NULL WHERE ask_id = :id", {**fields, "id": ask_id})
+        capture.record("question_updated", ids={"ask_id": ask_id}, payload=fields)
 
     def unsynced_asks(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM asks WHERE synced_at IS NULL")]
@@ -393,6 +416,7 @@ class Store:
 
     def add_upload(self, message_id: str, link: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO uploads VALUES (?, ?, ?)", (message_id, link, _now()))
+        capture.record("media_stored", ids={"message_id": message_id}, payload={"link": link})
 
     def quotations_to_upload(self) -> list[dict]:
         """Records of lots whose quotation file is on this machine only, not yet copied to Drive (DEC-091)."""
@@ -410,6 +434,7 @@ class Store:
         """DEC-125: something that happened to a group, kept for the group setup."""
         self.db.execute("INSERT INTO group_events (group_id, type, at, details) VALUES (?, ?, ?, ?)",
                         (group_id, type_, at or _now(), json.dumps(details)))
+        capture.record("group_event", ids={"group_id": group_id}, payload={"type": type_, "at": at, "details": details})
 
     def group_events(self, unhandled: bool = False) -> list[dict]:
         sql = "SELECT id, group_id, type, at, details, handled_at FROM group_events"
@@ -418,12 +443,15 @@ class Store:
 
     def update_group_event(self, event_id: int, details: dict) -> None:
         self.db.execute("UPDATE group_events SET details = ? WHERE id = ?", (json.dumps(details), event_id))
+        capture.record("group_event", ids={"group_event_id": event_id}, payload={"details": details, "updated": True})
 
     def group_event_done(self, event_id: int) -> None:
         self.db.execute("UPDATE group_events SET handled_at = ? WHERE id = ?", (_now(), event_id))
 
     def add_status(self, provider_message_id: str, status: str, at: str | None, error: str | None) -> None:
         self.db.execute("INSERT OR REPLACE INTO statuses VALUES (?, ?, ?, ?)", (provider_message_id, status, at, error))
+        capture.record("status", ids={"provider_message_id": provider_message_id},
+                       payload={"status": status, "at": at, "error": error})
 
     def has_records(self, message_id: str) -> bool:
         return self.db.execute("SELECT 1 FROM records WHERE message_id = ? LIMIT 1", (message_id,)).fetchone() is not None
@@ -451,6 +479,8 @@ class Store:
             "synced_at = NULL",
             [(r["record_id"], r["message_id"], json.dumps(r, ensure_ascii=False, default=str), now)
              for r in records])
+        for r in records:  # every version of every record, never overwritten in the capture
+            capture.record("record_version", ids={"record_id": r["record_id"], "message_id": r["message_id"]}, payload=r)
 
     def unsynced_records(self) -> list[dict]:
         return [json.loads(r["body"]) for r in
@@ -471,12 +501,14 @@ class Store:
         self.db.execute("INSERT INTO chats (chat_id, takeover_until, updated_at) VALUES (?, ?, ?) ON CONFLICT "
                         "(chat_id) DO UPDATE SET takeover_until = excluded.takeover_until, updated_at = excluded.updated_at",
                         (chat_id, until, _now()))
+        capture.record("takeover", ids={"chat_id": chat_id}, payload={"until": until})
 
     def set_quiet(self, chat_id: str, seconds: int) -> None:
         """How long the trader must be quiet before the agent answers this chat, decided from their newest message."""
         self.db.execute("INSERT INTO chats (chat_id, quiet_seconds, updated_at) VALUES (?, ?, ?) ON CONFLICT (chat_id) "
                         "DO UPDATE SET quiet_seconds = excluded.quiet_seconds, updated_at = excluded.updated_at",
                         (chat_id, seconds, _now()))
+        capture.record("quiet_wait", ids={"chat_id": chat_id}, metrics={"seconds": seconds})
 
     def quiet_seconds(self, chat_id: str) -> int | None:
         row = self.db.execute("SELECT quiet_seconds FROM chats WHERE chat_id = ?", (chat_id,)).fetchone()
@@ -486,6 +518,7 @@ class Store:
         """A holding reply of this kind is due, quoting this message (a later one of the same kind replaces it)."""
         self.db.execute("INSERT INTO holds (chat_id, kind, message_id) VALUES (?, ?, ?) ON CONFLICT (chat_id, kind) "
                         "DO UPDATE SET message_id = excluded.message_id", (chat_id, kind, message_id))
+        capture.record("hold", ids={"chat_id": chat_id, "message_id": message_id}, payload={"kind": kind})
 
     def clear_holds(self, chat_id: str | None) -> None:
         """No holding reply due in this chat any more (None: in any chat)."""
@@ -529,6 +562,8 @@ class Store:
             "body = excluded.body, state = excluded.state, updated_at = excluded.updated_at",
             (offer_id, chat_id, thread_id, status, json.dumps(record, ensure_ascii=False, default=str),
              json.dumps(state), now, now))
+        capture.record("offer_version", ids={"offer_id": offer_id, "chat_id": chat_id, "thread_id": thread_id},
+                       payload={"status": status, "record": record, "state": state})
 
     def offers(self, chat_id: str | None = None, statuses: tuple[str, ...] = ("open",)) -> list[dict]:
         """Offers as {offer_id, chat_id, thread_id, status, record, state}, oldest first."""
@@ -548,6 +583,7 @@ class Store:
                         ":mode, :text, :status, :detail, :created_at, :label_numbers, :reply_to)",
                         {**row, "offer_ids": json.dumps(row["offer_ids"]), "label_numbers": json.dumps(row.get("label_numbers") or []),
                          "reply_to": row.get("reply_to")})
+        capture.record("reply_drafted", ids={"reply_id": row["reply_id"], "chat_id": row["chat_id"]}, payload=row)
 
     def outgoing(self, statuses: tuple[str, ...], chat_id: str | None = None) -> list[dict]:
         marks = ",".join("?" * len(statuses))
@@ -560,12 +596,15 @@ class Store:
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE outbox SET {sets}, synced_at = NULL WHERE reply_id = :reply_id",
                         {**fields, "reply_id": reply_id})
+        capture.record("reply_updated", ids={"reply_id": reply_id}, payload=fields)
 
     def claim(self, reply_id: str, statuses: tuple[str, ...]) -> bool:
         """Mark a reply as being sent, only if it is still in one of these states: one run sends it, once."""
         marks = ",".join("?" * len(statuses))
         cur = self.db.execute(f"UPDATE outbox SET status = 'sending', attempts = attempts + 1, synced_at = NULL "
                               f"WHERE reply_id = ? AND status IN ({marks})", (reply_id, *statuses))
+        if cur.rowcount == 1:
+            capture.record("reply_updated", ids={"reply_id": reply_id}, payload={"status": "sending"})
         return cur.rowcount == 1
 
     def outgoing_by_id(self, message_id: str) -> dict | None:
@@ -590,10 +629,12 @@ class Store:
                         ":summary, :more, :template, :category, :status, :created_at, :lines, :label_numbers, :cost_inr)",
                         {**row, "req_ids": json.dumps(row["req_ids"]), "lines": json.dumps(row.get("lines") or []),
                          "label_numbers": json.dumps(row.get("label_numbers") or []), "cost_inr": row.get("cost_inr")})
+        capture.record("push_planned", ids={"push_id": row["push_id"], "chat_id": row["chat_id"]}, payload=row)
 
     def update_push(self, push_id: str, **fields) -> None:
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE pushes SET {sets}, synced_at = NULL WHERE push_id = :push_id", {**fields, "push_id": push_id})
+        capture.record("push_updated", ids={"push_id": push_id}, payload=fields)
 
     def claim_push(self, push_id: str, column: str, statuses: tuple[str | None, ...]) -> bool:
         """Mark a push (status) or its follow-up (follow_up) as being sent, only from these states."""
@@ -601,6 +642,8 @@ class Store:
         cond = " OR ".join([f"{column} IN ({','.join('?' * len(known))})"] * bool(known) + [f"{column} IS NULL"] * (None in statuses))
         cur = self.db.execute(f"UPDATE pushes SET {column} = 'sending', synced_at = NULL WHERE push_id = ? AND ({cond})",
                               (push_id, *known))
+        if cur.rowcount == 1:
+            capture.record("push_updated", ids={"push_id": push_id}, payload={column: "sending"})
         return cur.rowcount == 1
 
     def claim_push_run(self, slot: str, at: str) -> bool:
@@ -630,6 +673,7 @@ class Store:
 
     def add_opt_out(self, phone: str, at: str) -> bool:
         cur = self.db.execute("INSERT OR IGNORE INTO opt_outs (phone, at) VALUES (?, ?)", (phone, at))
+        capture.record("opt_out", ids={"chat_id": phone}, payload={"at": at, "new": cur.rowcount == 1})
         return cur.rowcount == 1
 
     def opted_out(self) -> dict[str, str]:
@@ -639,6 +683,8 @@ class Store:
     def add_trader_update(self, message_id: str, phone: str, at: str, fields: dict, note: str, prompt_version: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO trader_updates (message_id, phone, at, fields, note, prompt_version) "
                         "VALUES (?, ?, ?, ?, ?, ?)", (message_id, phone, at, json.dumps(fields), note, prompt_version))
+        capture.record("profile_change", ids={"message_id": message_id, "chat_id": phone},
+                       payload={"at": at, "fields": fields, "note": note, "prompt_version": prompt_version})
 
     def unsynced_trader_updates(self) -> list[dict]:
         rows = self.db.execute("SELECT * FROM trader_updates WHERE synced_at IS NULL ORDER BY at").fetchall()
