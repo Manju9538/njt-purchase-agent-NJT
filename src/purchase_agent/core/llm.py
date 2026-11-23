@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel
 
-from purchase_agent.core import telemetry
+from purchase_agent.core import capture, telemetry
 from purchase_agent.config import ROOT, LLMConfig
 
 T = TypeVar("T", bound=BaseModel)
@@ -97,15 +98,23 @@ class LLM:
     def parse(self, *, instructions: str, input: str, schema: type[T], prompt_version: str,
               files: list[tuple[str, bytes, str]] | None = None, model: str | None = None,
               max_output_tokens: int | None = None, web_search: dict | None = None,
-              cache_only: bool = False) -> LLMResult[T]:
+              cache_only: bool = False, purpose: str | None = None) -> LLMResult[T]:
         """files: (file name, content, MIME type), sent as file inputs; a PDF's page images at llm.pdf_detail; a
         picture (image/*) as an image input at llm.image_detail (DEC-121).
         model and max_output_tokens override the config's (document reading uses both). web_search: the call searches
         the web first (OpenAI's web_search tool, always used), with `allowed_domains` and `search_context_size` when
         given; a `sources` list in the answer keeps only links the search returned. cache_only: the answer only from
-        the local cache, never a call (LLMError when it isn't there)."""
+        the local cache, never a call (LLMError when it isn't there). purpose: what the call is for, in the data
+        capture (default: the prompt's name, e.g. extract)."""
         c = self.cfg
         model = model or c.model
+        seen = _seen_prompt(prompt_version, instructions, schema)
+        request = {"purpose": purpose or re.sub(r"_v\d+.*$", "", prompt_version), "model": model,
+                   "prompt_version": prompt_version, "instructions_sha256": seen, "input": input, "schema": schema.__name__,
+                   "files": [{"name": name, "mime": mime, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                             for name, data, mime in files or []],
+                   "web_search": web_search, "max_output_tokens": max_output_tokens or c.max_output_tokens,
+                   "reasoning_effort": c.reasoning_effort, "temperature": c.temperature, "store": c.store}
         parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
         if files:  # a text-only call keeps the key it always had (the cache)
             parts.append([[name, mime, hashlib.sha256(data).hexdigest(),
@@ -120,8 +129,11 @@ class LLM:
             result = LLMResult(schema.model_validate(data["parsed"]), data["model"], prompt_version,
                                Usage(**data["usage"]), True, 0.0, data.get("seconds"))
             self._log(result, "cache_hit", Usage(cost_usd=0.0))  # nothing spent this time
+            _capture_call(request, "cache_hit", response={"parsed": data["parsed"], "model": data["model"]},
+                          usage=Usage(cost_usd=0.0), seconds=0.0)
             return result
         if cache_only:
+            _capture_call(request, "not_cached")
             raise LLMError("not in the local cache")
 
         if self._client is None:
@@ -178,8 +190,14 @@ class LLM:
             usage.cost_usd = self._cost(usage, model) if cut else None
             self._log(LLMResult(None, model, prompt_version, usage, False, round(time.monotonic() - started, 2)),
                       "output_cap" if cut else "invalid_output")
+            _capture_call(request, "output_cap" if cut else "invalid_output", usage=usage,
+                          seconds=round(time.monotonic() - started, 2), sent=kwargs)
             raise LLMError(f"the answer was cut off at the output cap ({cap} tokens)" if cut
                            else "the answer didn't match the schema") from None
+        except Exception as e:  # an API or network failure: captured, then raised as before
+            _capture_call(request, "error", error=f"{type(e).__name__}: {e}", seconds=round(time.monotonic() - started, 2),
+                          sent=kwargs)
+            raise
 
         u = response.usage
         usage = Usage(
@@ -202,6 +220,8 @@ class LLM:
         if result.parsed is None:
             why = getattr(response.incomplete_details, "reason", None) if response.status == "incomplete" else None
             self._log(result, "output_cap" if why == "max_output_tokens" else "no_output")
+            _capture_call(request, "output_cap" if why == "max_output_tokens" else "no_output", response=_dumped(response),
+                          usage=usage, seconds=seconds, sent=kwargs)
             if why == "max_output_tokens":
                 raise LLMError(f"the answer was cut off at the output cap ({kwargs['max_output_tokens']} tokens)")
             raise LLMError(f"no structured output (status={response.status}, reason={why}, refusal={refusal!r})")
@@ -209,6 +229,7 @@ class LLM:
         path.write_text(json.dumps({"parsed": result.parsed.model_dump(mode="json"), "model": result.model,
                                     "usage": usage.__dict__, "seconds": seconds}), encoding="utf-8")
         self._log(result, "ok")
+        _capture_call(request, "ok", response=_dumped(response), usage=usage, seconds=seconds, sent=kwargs)
         return result
 
     def _log(self, r: LLMResult, status: str, usage: Usage | None = None) -> None:
@@ -219,6 +240,41 @@ class LLM:
         with _LOG_LOCK, USAGE_LOG.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
         telemetry.emit("llm_call", **{k: v for k, v in line.items() if k != "at"})  # DEC-100: model, tokens, cost, seconds
+
+
+_PROMPTS_SEEN: set[str] = set()
+
+
+def _seen_prompt(prompt_version: str, instructions: str, schema) -> str:
+    """The instructions' fingerprint; their full text (and the answer's schema) recorded once per process and version."""
+    sha = hashlib.sha256(instructions.encode()).hexdigest()
+    if f"{prompt_version}:{sha}" not in _PROMPTS_SEEN:
+        _PROMPTS_SEEN.add(f"{prompt_version}:{sha}")
+        try:
+            capture.record("prompt_text", payload={"prompt_version": prompt_version, "instructions_sha256": sha,
+                                                   "instructions": instructions, "schema": schema.model_json_schema()})
+        except Exception:
+            pass
+    return sha
+
+
+def _dumped(response) -> dict | str:
+    """OpenAI's response as returned (id, status, every output item, usage), for the capture."""
+    try:
+        return response.model_dump(mode="json")
+    except Exception:
+        return str(response)
+
+
+def _capture_call(request: dict, status: str, *, response=None, usage: Usage | None = None, seconds: float | None = None,
+                  error: str | None = None, sent: dict | None = None) -> None:
+    """One AI call in the data capture: what was asked, what came back (or why nothing did), tokens, cost, time.
+    `sent`: the settings exactly as sent (tools, reasoning, cache options), without the instructions, the input and
+    the files, which the request holds already."""
+    extra = {k: v for k, v in (sent or {}).items() if k not in ("input", "text_format")}
+    capture.record("llm_call", payload={"status": status, "request": {**request, **({"sent": extra} if extra else {})},
+                                        "response": response, "error": error},
+                   metrics={**(usage.__dict__ if usage else {}), "seconds": seconds, "cache_hit": status == "cache_hit"})
 
 
 def _found(cited: list[str], response) -> list[str]:

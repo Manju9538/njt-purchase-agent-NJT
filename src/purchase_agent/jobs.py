@@ -279,7 +279,8 @@ class Jobs:
 
         def read(m: Message, context: list[Message], asked: str | None) -> list[Record] | Exception:
             try:
-                return pipe.process(m, context, asked)
+                with capture.context(chat_id=m.chat_id, message_id=m.message_id):  # in this thread: its AI calls are tied to it
+                    return pipe.process(m, context, asked)
             except Exception as e:  # the loop records it, as if read there
                 return e
 
@@ -492,7 +493,11 @@ class Jobs:
     def _inbound(self, m: Message) -> list[Record]:
         """A trader's message, read and answered; logged for the developers with what came of it (DEC-100)."""
         started = time.monotonic()
-        records = self._inbound_inner(m)
+        with capture.context(chat_id=m.chat_id, message_id=m.message_id):  # what follows is about this message
+            records = self._inbound_inner(m)
+        capture.record("message_handled", ids={"chat_id": m.chat_id, "message_id": m.message_id},
+                       payload={"records": [r.record_id for r in records]},
+                       metrics={"seconds": round(time.monotonic() - started, 2)})
         telemetry.emit(
             "message", chat=telemetry.chat_key(m.chat_id), trader=m.chat_name or m.sender, message_id=m.message_id,
             msg_type=m.msg_type, attachment_kind=m.attachment_kind, text=m.text, seconds=round(time.monotonic() - started, 2),
@@ -586,7 +591,8 @@ class Jobs:
             for r in self.store.records_for(m.message_id):
                 flags = ", ".join(f for f in (x.strip() for x in r["flags"].split(",")) if f and f != "media_download_failed")
                 updated.append(Record(**{**r, "media_ref": m.media_ref, "flags": flags}))
-            updated += self._late_list(m)  # after the relinked records: its file record replaces theirs
+            with capture.context(chat_id=m.chat_id, message_id=m.message_id):
+                updated += self._late_list(m)  # after the relinked records: its file record replaces theirs
         return self._save(updated)
 
     def _late_list(self, m: Message) -> list[Record]:
