@@ -1141,3 +1141,21 @@ def test_shipping_twice_uploads_once(tmp_path):
     assert len(bucket.puts) == 2 == len(set(bucket.puts)), bucket.puts
     assert "media/2026-11/list.pdf" in bucket.puts, bucket.puts
     assert all(o["ObjectLockMode"] == "GOVERNANCE" and o["ChecksumAlgorithm"] == "SHA256" for o in bucket.objects.values())
+
+
+# --- the daily tables (logging design 5.5) ---------------------------------------------------------------------------
+
+def _offer_record(brand, model, **fields):
+    """A record of an invented i5-11/8/256 Grade A offer, the model written as given."""
+    item = {**ITEM, "brand": brand, "model_raw": model, "cpu_tier": "i5", "cpu_gen": 11, "ram_gb": 8, "storage_gb": 256,
+            "condition_norm": "grade_a"}
+    return {"extracted": item, "condition": "grade_a", "flags": "", **fields}
+
+
+def test_one_model_one_key():
+    from purchase_agent.njt.shaping import comparable_price, config_key
+    keys = {config_key(_offer_record("Dell", "5420")), config_key(_offer_record(None, "Latitude 5420")),
+            config_key(_offer_record(None, "Dell 5420"))}
+    assert len(keys) == 1 and None not in keys, keys
+    plus_gst = _offer_record("Dell", "5420", their_price_inr=22000, gst_terms="plus_gst")
+    assert comparable_price(plus_gst) == 22000 / get_settings().pricing.gst_compare_divisors["plus_gst"]
