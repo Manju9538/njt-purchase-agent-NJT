@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core import documents, media, telemetry
+from purchase_agent.core import capture, documents, media, telemetry
 from purchase_agent.core.channel import fake_meta
 from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.channel.meta_cloud import GROUP, MetaCloud, MetaNumbers
@@ -1064,6 +1064,7 @@ def main() -> None:
         raise SystemExit("run with --once; purchase_agent.serve runs it every minute (DEC-057), or a timer repeats it")
     token = get_secrets().telemetry_token
     telemetry.start(get_settings(), token.get_secret_value() if token else None)  # DEC-100
+    capture.start(get_settings())  # the data capture (capture.enabled)
     line = run_once(get_settings(), args.no_sheet)
     telemetry.emit("printed", line=line)
     print(line)

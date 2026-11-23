@@ -999,3 +999,46 @@ def test_every_shared_tab_says_whether_a_row_came_from_a_group_or_a_dm(monkeypat
     for t in (*jobs.TABS, jobs.PENDING_REPLIES, jobs.NEEDS_REPLY, jobs.PUSHES):
         assert [*t.columns, *t.buyer_columns][-1] == "channel", t.name
     store.close()
+
+
+# --- the data capture (logging design, 23 Nov 2026) ---------------------------------------------------------------
+
+@pytest.fixture
+def captured(tmp_path):
+    """The capture writing to a test folder, stopped after the test."""
+    from purchase_agent.core import capture
+    assert capture.start(get_settings(), root=tmp_path / "capture")
+    yield capture, tmp_path / "capture"
+    capture.stop()
+
+
+def _records(root):
+    return [json.loads(line) for f in sorted(root.rglob("*.jsonl")) for line in f.read_text(encoding="utf-8").splitlines()]
+
+
+def test_capture_never_holds_a_secret(captured):
+    """No key, token or password reaches a record, whether as a field or inside a URL or a header. Invented values."""
+    capture, root = captured
+    capture.record("api_call", payload={"api_key": "sk-x", "headers": {"Authorization": "Bearer y"},
+                                        "url": "https://x?access_token=z&fields=id", "note": "kept"})
+    text = "\n".join(f.read_text(encoding="utf-8") for f in root.rglob("*.jsonl"))
+    assert "sk-x" not in text and "Bearer y" not in text and "=z" not in text, text
+    [r] = _records(root)
+    assert r["payload"]["note"] == "kept" and "fields=id" in r["payload"]["url"], r
+
+
+def test_capture_files_are_per_process(captured, monkeypatch):
+    """Two processes (the agent and a command run beside it, or a restart) never write to one file: each record goes to
+    the file of the process that wrote it, and every line is whole JSON with the record's fields."""
+    capture, root = captured
+    capture.record("pass", payload={"n": 1})
+    monkeypatch.setattr(capture.os, "getpid", lambda: 424242)
+    capture.record("pass", payload={"n": 2})
+    files = sorted(root.rglob("*.jsonl"))
+    assert len(files) == 2 and any(f.name.endswith("-424242.jsonl") for f in files), files
+    records = _records(root)
+    assert sorted(r["payload"]["n"] for r in records) == [1, 2]
+    for r in records:
+        assert {"event_id", "type", "at", "schema", "agent", "host", "pid", "seq", "pipeline_version", "config_hash",
+                "payload", "metrics"} <= set(r), r
+

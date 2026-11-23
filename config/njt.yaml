@@ -407,6 +407,17 @@ telemetry:                            # DEC-100: the developers' own log of what
   max_queue: 20000                    # events kept while Axiom can't be reached; the oldest go first
   include_text: true                  # NJT (7 Nov): message and reply text and trader names may be logged, phone numbers never (scrubbed from all text)
 
+capture:                              # the data capture (logging design, 23 Nov): an add-only record of everything the agent sees and does, kept for good
+  enabled: false                      # on: serve and jobs write the hourly files below
+  dir: data/capture                   # YYYY/MM/DD/HH-<host>-<pid>.jsonl, UTC; never deleted
+  retention_years: 10                 # governance-mode Object Lock on every raw and media object uploaded
+  destinations: []                    # [{name, bucket, region, prefix, enabled}]: the buckets the shipper uploads to
+  ship_every_seconds: 300
+  backlog_warn_hours: 3               # a warning when the oldest file not yet shipped is older
+  disk_warn_gb: 2                     # a warning when free disk drops below
+  shape_at: "02:00"                   # India time: the daily tables
+  reshape_days: 7                     # the tables are rebuilt this many days back, for late statuses and edits
+
 groups:                               # DEC-125: the agent in traders' WhatsApp groups, on Meta's Cloud API (the groups number)
   enabled: false                      # on only where the groups number runs; the Trader Groups tab is made and read only then
   phone_number_id: null               # DEC-129: the groups number's id on Meta (not secret); set, the agent runs it beside the DM number: groups are answered from it

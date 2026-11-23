@@ -34,7 +34,7 @@ import uvicorn
 
 from purchase_agent import jobs
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core import telemetry
+from purchase_agent.core import capture, telemetry
 from purchase_agent.webhook.app import ARRIVALS, app
 
 CLOUDFLARED = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"  # where winget installs it
@@ -183,6 +183,7 @@ def main() -> None:
         print(f"{_now()} logging to {args.log.resolve()}", flush=True)
     s = get_settings()
     token = get_secrets().telemetry_token
+    capture.start(s)  # the data capture (capture.enabled)
     if telemetry.start(s, token.get_secret_value() if token else None):  # DEC-100: what is printed goes there too
         sys.stdout = telemetry.Tee(sys.stdout)
         sys.stderr = sys.stdout if args.log else telemetry.Tee(sys.stderr)
