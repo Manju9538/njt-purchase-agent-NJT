@@ -355,11 +355,13 @@ class Store:
         cur = self.db.execute("INSERT OR IGNORE INTO alerts (alert_id, kind, recipient, template, text, created_at, status, "
                               "category, cost_inr) VALUES (:alert_id, :kind, :recipient, :template, :text, :created_at, "
                               ":status, :category, :cost_inr)", row)
+        capture.record("alert_planned", ids={"alert_id": row.get("alert_id")}, payload={**row, "new": cur.rowcount == 1})
         return cur.rowcount == 1
 
     def update_alert(self, alert_id: str, **fields) -> None:
         sets = ", ".join(f"{k} = :{k}" for k in fields)
         self.db.execute(f"UPDATE alerts SET {sets} WHERE alert_id = :id", {**fields, "id": alert_id})
+        capture.record("alert_updated", ids={"alert_id": alert_id}, payload=fields)
 
     def last_alert(self, kind: str) -> str | None:
         row = self.db.execute("SELECT MAX(created_at) FROM alerts WHERE kind = ?", (kind,)).fetchone()
