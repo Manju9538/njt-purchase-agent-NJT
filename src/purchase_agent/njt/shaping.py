@@ -384,7 +384,7 @@ class _Shaper:
             demand = Demand.load(files[0], get_settings().demand)
         except Exception:
             return []
-        return [{"date": day.isoformat(), "req_id": r.req_id, "type": r.type, "device": r.device, "group": r.group,
+        return [{"date": day.isoformat(), "req_id": r.req_id, "type": r.type, "device": r.device, "item_group": r.group,
                  "brands": sorted(r.brands), "models": sorted(r.models), "processors": [str(c) for c in r.processors],
                  "qty": r.qty, "price_band": r.price_band, "priority": r.priority, "created_at": r.created_at,
                  "version": p.get("version")} for r in demand.requirements]
@@ -437,8 +437,8 @@ class _Shaper:
             chat = (reply or {}).get("chat_id") or self.chat_of_offer.get(p.get("row"))
             kind = {"approve": "approval", "edited_text": "edit"}.get(p.get("column"), "note" if p.get("column") == "notes"
                                                                        else "status" if p.get("column") else "row")
-            out.append({"at": r.get("at"), "kind": kind, "tab": p.get("tab"), "row": p.get("row"),
-                        "column": p.get("column"), "chat_id": chat,
+            out.append({"at": r.get("at"), "kind": kind, "tab": p.get("tab"), "row_key": p.get("row"),
+                        "column_name": p.get("column"), "chat_id": chat,
                         "who": p.get("new") if p.get("column") in ("buyer", "assigned_buyer") else None,
                         "seconds_after_draft": _seconds(reply.get("drafted_at"), r.get("at")) if reply else None})
         for r in self.by_type.get("takeover", []):
@@ -557,12 +557,92 @@ def write_shaped(tables: dict[str, list[dict]], day: date, out: Path) -> list[Pa
     for name, rows in tables.items():
         path = out / "shaped" / "v1" / name / f"date={day.isoformat()}" / "part-0.jsonl.gz"
         path.parent.mkdir(parents=True, exist_ok=True)
-        body = "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows).encode("utf-8")
+        body = "".join(json.dumps({k: v for k, v in r.items() if k != "date"}, ensure_ascii=False, default=str) + "\n"
+                       for r in rows).encode("utf-8")  # the date is the partition's
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(gzip.compress(body, mtime=0))
         tmp.replace(path)
         paths.append(path)
     return paths
+
+
+# Every table's columns and types, for Athena (Hive types) and DuckDB: one list, both definitions printed from it
+_S, _D, _I, _B = "string", "double", "int", "boolean"
+SCHEMA = {
+    "messages": {"message_id": _S, "chat_id": _S, "type": _S, "direction": _S, "sender_role": _S, "msg_type": _S,
+                 "format": _S, "language": _S, "length": _I, "words": _I, "sent_at": _S, "hour": _I, "weekday": _S,
+                 "forwarded": _B, "reply_to": _S, "delivered_at": _S, "read_at": _S, "failed": _B,
+                 "agent_reply_seconds": _D},
+    "offers": {"offer_id": _S, "thread_id": _S, "chat_id": _S, "at": _S, "record_id": _S, "message_id": _S, "status": _S,
+               "outcome": _S, "tab": _S, "key": _S, "brand": _S, "family": _S, "family_written": _B, "model": _S,
+               "cpu_tier": _S, "cpu_gen": _I, "ram_gb": _D, "storage_gb": _D, "condition": _S,
+               "sources": "map<string,string>", "their_price_inr": _D, "comparable_price_inr": _D, "qty": _I,
+               "gst_terms": _S, "location": _S, "target_inr": _D, "ratio": _D, "counters": _I, "last_counter_inr": _D,
+               "price_first": _B, "requirement_ids": _S, "lot": _B, "attachment_kind": _S, "received_at": _S, "flags": _S},
+    "price_observations": {"key": _S, "comparable_price_inr": _D, "their_price_inr": _D, "gst_terms": _S, "condition": _S,
+                           "qty": _I, "trader": _S, "at": _S, "source_kind": _S, "our_counter_inr": _D, "target_inr": _D,
+                           "record_id": _S, "thread_id": _S},
+    "negotiations": {"thread_id": _S, "chat_id": _S, "key": _S, "first_price_inr": _D, "final_price_inr": _D,
+                     "trader_prices": _I, "our_counters_inr": "array<double>", "counters": _I, "asks": _I,
+                     "best_price_requests": _I, "price_first": _B, "target_inr": _D, "started_at": _S, "ended_at": _S,
+                     "hours": _D, "status": _S, "outcome": _S, "lost_reason": _S, "versions": _I},
+    "requirements": {"req_id": _S, "type": _S, "device": _S, "item_group": _S, "brands": "array<string>",
+                     "models": "array<string>", "processors": "array<string>", "qty": _D, "price_band": _S,
+                     "priority": _B, "created_at": _S, "version": _S},
+    "requirement_fill": {"req_id": _S, "offers": _I, "units": _I, "best_ratio": _D, "best_price_inr": _D,
+                         "first_offer_at": _S, "winning_units": _I},
+    "pushes": {"push_id": _S, "chat_id": _S, "template": _S, "category": _S, "lines": _I, "status": _S, "sent_at": _S,
+               "delivered_at": _S, "read_at": _S, "replied_at": _S, "offers_within_24h": _I, "cost_inr": _D},
+    "traders_daily": {"chat_id": _S, "messages_in": _I, "messages_out": _I, "buyer_messages": _I,
+                      "median_reply_seconds": _D, "offers": _I, "units": _I, "outcomes": "map<string,int>",
+                      "person_touches": _I},
+    "conversations": {"chat_id": _S, "agent_only": _B, "question_rounds": _I, "re_asks": _I, "escalations": _I,
+                      "takeovers": _I, "drafts_for_a_buyer": _I},
+    "human_actions": {"at": _S, "kind": _S, "tab": _S, "row_key": _S, "column_name": _S, "chat_id": _S, "who": _S,
+                      "seconds_after_draft": _D},
+    "llm_usage": {"at": _S, "chat_id": _S, "message_id": _S, "purpose": _S, "model": _S, "prompt_version": _S,
+                  "status": _S, "input_tokens": _I, "cached_input_tokens": _I, "cache_write_tokens": _I,
+                  "output_tokens": _I, "reasoning_tokens": _I, "cost_usd": _D, "seconds": _D, "cache_hit": _B,
+                  "backfilled": _B},
+    "agent_timings": {"message_id": _S, "chat_id": _S, "at": _S, "handled_seconds": _D, "llm_seconds": _D,
+                      "first_reply_seconds": _D},
+    "daily_metrics": {"messages_in": _I, "messages_out": _I, "traders_active": _I, "coverage": _D, "offers_new": _I,
+                      "offer_versions": _I, "offers_priced": _I, "winning": _I, "lost": _I, "escalated": _I,
+                      "price_observations": _I, "agent_only_share": _D, "approvals": _I, "edits": _I, "takeovers": _I,
+                      "llm_calls": _I, "llm_cost_usd": _D, "pushes_sent": _I, "median_first_reply_seconds": _D},
+}
+_DUCK = {"string": "VARCHAR", "double": "DOUBLE", "int": "BIGINT", "boolean": "BOOLEAN", "array<string>": "VARCHAR[]",
+         "array<double>": "DOUBLE[]", "map<string,string>": "MAP(VARCHAR, VARCHAR)", "map<string,int>": "MAP(VARCHAR, BIGINT)"}
+
+
+def athena_sql(bucket: str = "BUCKET", start: str = "2026-11-12") -> str:
+    """CREATE EXTERNAL TABLE for each table: JSON lines, partitioned by date, partition projection (no crawler)."""
+    out = ["-- The daily tables in Athena (generated: python -m purchase_agent.njt.shaping --sql athena).",
+           "-- Replace BUCKET with the capture bucket's name. Partition projection: no crawler, no MSCK REPAIR.", ""]
+    for name, cols in SCHEMA.items():
+        where = f"s3://{bucket}/shaped/v1/{name}/"
+        out += [f"CREATE EXTERNAL TABLE IF NOT EXISTS {name} (",
+                ",\n".join(f"  `{c}` {t}" for c, t in cols.items()),
+                ")", "PARTITIONED BY (`date` string)", "ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'",
+                f"LOCATION '{where}'", "TBLPROPERTIES (", "  'projection.enabled' = 'true',",
+                "  'projection.date.type' = 'date',", "  'projection.date.format' = 'yyyy-MM-dd',",
+                f"  'projection.date.range' = '{start},NOW',", "  'projection.date.interval' = '1',",
+                "  'projection.date.interval.unit' = 'DAYS',",
+                f"  'storage.location.template' = '{where}date=${{date}}/'", ");", ""]
+    return "\n".join(out)
+
+
+def duckdb_sql(folder: str = "shaped/v1") -> str:
+    """The same tables as DuckDB views over the files (a downloaded copy of shaped/), with Athena's function names."""
+    out = ["-- The daily tables in DuckDB (generated: python -m purchase_agent.njt.shaping --sql duckdb).",
+           "-- Run from the folder that holds shaped/ (a copy of the bucket's shaped/, or the capture folder).", "",
+           "CREATE OR REPLACE MACRO approx_percentile(x, p) AS approx_quantile(x, p);  -- Athena's name", ""]
+    for name, cols in SCHEMA.items():
+        spec = ", ".join(f"'{c}': '{_DUCK[t]}'" for c, t in cols.items())
+        out += [f"CREATE OR REPLACE VIEW {name} AS SELECT * FROM read_json('{folder}/{name}/*/*.jsonl.gz',",
+                "  format = 'newline_delimited', hive_partitioning = true, hive_types = {'date': 'VARCHAR'},",
+                f"  columns = {{{spec}}});", ""]
+    return "\n".join(out)
 
 
 def capture_files(root: Path, since: date) -> list[Path]:
@@ -668,9 +748,15 @@ def _language(text: str) -> str | None:
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="Shape the data capture into the daily tables for a day (India time).")
-    p.add_argument("--date", required=True, help="YYYY-MM-DD: the last day to shape")
+    p.add_argument("--date", help="YYYY-MM-DD: the last day to shape")
     p.add_argument("--days", type=int, default=1, help="how many days, ending at --date")
+    p.add_argument("--sql", choices=("athena", "duckdb"), help="print the tables' definitions instead")
     args = p.parse_args()
+    if args.sql:
+        print(athena_sql() if args.sql == "athena" else duckdb_sql())
+        return
+    if not args.date:
+        p.error("--date is required")
     s = get_settings()
     root = ROOT / str((s.capture or {}).get("dir") or "data/capture")
     last = date.fromisoformat(args.date)
