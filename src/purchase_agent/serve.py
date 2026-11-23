@@ -221,9 +221,12 @@ def main() -> None:
     stop = threading.Event()
     worker = threading.Thread(target=_jobs, args=(s, args.no_sheet, stop), name="jobs", daemon=True)
     worker.start()
-    if capture.active() and (s.capture.get("destinations") or []):  # the capture's uploads, beside the jobs
-        threading.Thread(target=capture_ship.run_forever, args=(s, stop), name="capture-ship", daemon=True).start()
-        print(f"{_now()} data capture: shipping to {', '.join(d['name'] for d in s.capture['destinations'])} every "
+    if capture.active():  # the capture's nightly tables and uploads, beside the jobs
+        from purchase_agent.njt import shaping
+        threading.Thread(target=capture_ship.run_forever, args=(s, stop), kwargs={"before": lambda now: shaping.nightly(s, now)},
+                         name="capture-ship", daemon=True).start()
+        to = ", ".join(d["name"] for d in s.capture.get("destinations") or []) or "no bucket yet (capture.destinations)"
+        print(f"{_now()} data capture: tables at {s.capture.get('shape_at', '02:00')} India time; shipping to {to} every "
               f"{s.capture.get('ship_every_seconds', 300)} s", flush=True)
     try:
         uvicorn.run(app, host=c.get("host", "127.0.0.1"), port=c.get("port", 8000), log_level="warning")

@@ -3,7 +3,7 @@ with an outcome and a tab, whatever fails, from exports and from the live webhoo
 sheet and no network: all stubs here."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1159,3 +1159,48 @@ def test_one_model_one_key():
     assert len(keys) == 1 and None not in keys, keys
     plus_gst = _offer_record("Dell", "5420", their_price_inr=22000, gst_terms="plus_gst")
     assert comparable_price(plus_gst) == 22000 / get_settings().pricing.gst_compare_divisors["plus_gst"]
+
+
+def _cap(kind, at, payload, **ids):
+    """One record as the capture writes it."""
+    import uuid
+    return {"event_id": uuid.uuid4().hex, "type": kind, "at": at, "schema": "v1", "agent": "dm", "host": "h", "pid": 1,
+            "seq": 0, "pipeline_version": "test", "config_hash": "test", **ids, "payload": payload, "metrics": {}}
+
+
+def _cap_file(path, rows):
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def test_assumed_prices_stay_out_of_the_price_guide(tmp_path):
+    from purchase_agent.njt.shaping import shape_day
+    chat = "919800000001"
+
+    def offer(n, state, **fields):
+        rec = _offer_record("Dell", "5420", record_id=f"r{n}", message_id=f"m{n}", chat_id=chat, item_index=1, qty=10,
+                            their_price_inr=18000, gst_terms="cash", sent_at="2026-11-20T11:00:00+05:30", **fields)
+        return _cap("offer_version", "2026-11-20T06:00:00.000Z", {"status": "open", "record": rec, "state": state},
+                    offer_id=f"r{n}", chat_id=chat, thread_id=f"r{n}")
+
+    rows = [offer(1, {"price_first": True, "offered": [18000]}),  # NJT named the price; the trader took it
+            offer(2, {}, flags="condition_assumed_as_is"),  # the grade was assumed after two asks
+            offer(3, {})]  # stated
+    tables = shape_day(date(2026, 11, 20), [_cap_file(tmp_path / "day.jsonl", rows)])
+    assert [o["record_id"] for o in tables["price_observations"]] == ["r3"], tables["price_observations"]
+    assert len(tables["offers"]) == 3
+
+
+def test_a_late_status_lands_on_reshape(tmp_path):
+    from purchase_agent.njt.shaping import shape_day
+    chat = "919800000001"
+    sent = {"message_id": "wamid.out1", "chat_id": chat, "direction": "outbound", "sent_at": "2026-11-20T11:30:00+05:30",
+            "text": "Grade A or As Is?", "msg_type": "text", "sender_role": "agent", "new": True}
+    day20 = _cap_file(tmp_path / "20.jsonl", [_cap("message_out", "2026-11-20T06:00:00.000Z", sent,
+                                                   message_id="wamid.out1", chat_id=chat)])
+    day22 = _cap_file(tmp_path / "22.jsonl", [_cap("status", "2026-11-22T06:00:00.000Z",
+                                                   {"status": "read", "at": "2026-11-22T06:00:00+00:00", "error": None},
+                                                   provider_message_id="wamid.out1")])
+    rows = shape_day(date(2026, 11, 20), [day20, day22])["messages"]
+    row = next(r for r in rows if r["message_id"] == "wamid.out1")
+    assert (row["read_at"] or "").startswith("2026-11-22"), row

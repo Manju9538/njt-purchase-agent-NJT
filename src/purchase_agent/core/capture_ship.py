@@ -4,6 +4,8 @@ Each run (every `capture.ship_every_seconds`, from serve) uploads to every enabl
 `capture.destinations`:
 - each closed hourly file, gzipped, to `raw/v1/date=YYYY-MM-DD/hour=HH/<host>-<pid>-<sha256[:16]>.jsonl.gz`, and each
   finished backfill run's files to `raw/v1/backfill/<run>/<type>-<sha256[:16]>.jsonl.gz`;
+- the daily tables (`<capture.dir>/shaped/v1/...`) to the same path: derived and rewritten by each re-shaping, so
+  sent again when rewritten and never under retention;
 - each stored attachment (`media.local_dir`) to `media/<path>`, and each kept file version (`<capture.dir>/files`)
   to `media/files/<path>`.
 
@@ -58,6 +60,7 @@ class _Item:
     key: str  # the object key without the destination's prefix; {sha} is the content's sha256[:16]
     since: datetime  # when it could first be shipped
     size: int
+    ident: str = ""  # what makes it "already shipped": its size; a daily table's size and time (it is rewritten)
 
 
 class ShipError(RuntimeError):
@@ -92,14 +95,14 @@ class Shipper:
         done = self._shipped()
         for dest in self.dests:
             name = dest["name"]
-            todo = [i for i in items if (name, i.rel, i.size) not in done]
+            todo = [i for i in items if (name, i.rel, i.ident) not in done]
             if not todo or (name in self._next_try and now < self._next_try[name]):
                 continue
             try:
                 client = self._client(dest)
                 for item in todo:
                     self._put(client, dest, item, now)
-                    done.add((name, item.rel, item.size))
+                    done.add((name, item.rel, item.ident))
                     report.shipped += 1
             except Exception as e:
                 self._failed(dest, e, now, report)
@@ -110,7 +113,7 @@ class Shipper:
                     self._closed.discard(name)
                     print(f"capture: {name} takes uploads again", flush=True)
         report.closed = sorted(self._closed)
-        waiting = [i for i in items if any((d["name"], i.rel, i.size) not in done
+        waiting = [i for i in items if any((d["name"], i.rel, i.ident) not in done
                                            for d in self.dests if d["name"] not in self._closed)]
         report.pending = len(waiting)
         if waiting:
@@ -135,28 +138,33 @@ class Shipper:
                     continue  # this hour's file is still being written
                 items.append(_Item(f, _rel(f, self.data), "raw",
                                    f"raw/v1/date={y}-{mo}-{d}/hour={m.group(1)}/{m.group(2)}-{{sha}}.jsonl.gz",
-                                   start + timedelta(hours=1), f.stat().st_size))
+                                   start + timedelta(hours=1), f.stat().st_size, str(f.stat().st_size)))
             for f in sorted(self.root.glob("backfill/[0-9]*/*.jsonl")):  # a finished backfill run (a hidden folder isn't)
                 st = f.stat()
                 items.append(_Item(f, _rel(f, self.data), "raw", f"raw/v1/backfill/{f.parent.name}/{f.stem}-{{sha}}.jsonl.gz",
-                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size))
+                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size, str(st.st_size)))
+            for f in sorted(self.root.glob("shaped/v1/*/date=*/part-0.jsonl.gz")):  # the daily tables
+                st = f.stat()
+                items.append(_Item(f, _rel(f, self.data), "shaped", f.relative_to(self.root).as_posix(),
+                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size,
+                                   f"{st.st_size}:{st.st_mtime_ns}"))
         for base, under in ((self.media_dir, ""), (self.root / "files", "files/")):  # media: by date; files: by kind
             if not base.exists():
                 continue
             for f in sorted(p for p in base.rglob("*") if p.is_file()):
                 st = f.stat()
                 items.append(_Item(f, _rel(f, self.data), "media", f"media/{under}{f.relative_to(base).as_posix()}",
-                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size))
+                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size, str(st.st_size)))
         return items
 
-    def _shipped(self) -> set[tuple[str, str, int]]:
-        """(destination, file, its size) for every line of the manifest."""
+    def _shipped(self) -> set[tuple[str, str, str]]:
+        """(destination, file, what identified it when shipped) for every line of the manifest."""
         done = set()
         if self.manifest.exists():
             for line in self.manifest.read_text(encoding="utf-8").splitlines():
                 try:
                     row = json.loads(line)
-                    done.add((row["destination"], row["file"], int(row["local_size"])))
+                    done.add((row["destination"], row["file"], str(row.get("ident") or row["local_size"])))
                 except (ValueError, KeyError, TypeError):
                     continue  # a line cut short by a crash: that file is checked again
         return done
@@ -171,14 +179,16 @@ class Shipper:
         sha = hashlib.sha256(data).hexdigest()
         body = gzip.compress(data, mtime=0) if item.kind == "raw" else data
         key = (dest.get("prefix") or "") + item.key.replace("{sha}", sha[:16])
-        put = client.put_object(Bucket=dest["bucket"], Key=key, Body=body, ChecksumAlgorithm="SHA256",
-                                ObjectLockMode="GOVERNANCE", ObjectLockRetainUntilDate=_years_after(now, self.years),
-                                ContentType="application/gzip" if item.kind == "raw" else _mime(item.path))
+        kept = {} if item.kind == "shaped" else {  # the daily tables are derived: rewritten, never retained
+            "ObjectLockMode": "GOVERNANCE", "ObjectLockRetainUntilDate": _years_after(now, self.years)}
+        put = client.put_object(Bucket=dest["bucket"], Key=key, Body=body, ChecksumAlgorithm="SHA256", **kept,
+                                ContentType="application/gzip" if item.kind in ("raw", "shaped") else _mime(item.path))
         head = client.head_object(Bucket=dest["bucket"], Key=key)
         if int(head.get("ContentLength", -1)) != len(body):
             raise ShipError(f"{key}: the bucket holds {head.get('ContentLength')} bytes, {len(body)} were sent")
         line = {"file": item.rel, "destination": dest["name"], "key": key, "sha256": sha, "size": len(body),
-                "local_size": item.size, "etag": (put or {}).get("ETag"), "at": now.isoformat(timespec="seconds")}
+                "local_size": item.size, "ident": item.ident, "etag": (put or {}).get("ETag"),
+                "at": now.isoformat(timespec="seconds")}
         self.manifest.parent.mkdir(parents=True, exist_ok=True)
         with self.manifest.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
@@ -226,11 +236,20 @@ def s3_client(dest: dict):
     return boto3.client("s3", region_name=dest.get("region") or "ap-south-1", **creds)
 
 
-def run_forever(settings, stop: threading.Event) -> None:
-    """serve's background thread: a run every capture.ship_every_seconds until stopped."""
+def run_forever(settings, stop: threading.Event, before: Callable[[datetime], object] | None = None) -> None:
+    """serve's background thread: every capture.ship_every_seconds until stopped, `before` (the nightly shaping),
+    then a shipping run when a destination is set."""
     shipper = Shipper(settings)
     every = float((settings.capture or {}).get("ship_every_seconds") or 300)
     while not stop.is_set():
+        if before:
+            try:
+                before(datetime.now(timezone.utc))
+            except Exception as e:  # never stops the shipping
+                print(f"capture: the step before shipping failed ({type(e).__name__})", flush=True)
+        if not shipper.dests:
+            stop.wait(every)
+            continue
         report = shipper.ship_once()
         if report.shipped or report.failed or report.warning:
             print(f"capture: shipped {report.shipped}, waiting {report.pending}"
