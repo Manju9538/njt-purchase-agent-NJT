@@ -2,7 +2,8 @@
 
 Each run (every `capture.ship_every_seconds`, from serve) uploads to every enabled destination in
 `capture.destinations`:
-- each closed hourly file, gzipped, to `raw/v1/date=YYYY-MM-DD/hour=HH/<host>-<pid>-<sha256[:16]>.jsonl.gz`;
+- each closed hourly file, gzipped, to `raw/v1/date=YYYY-MM-DD/hour=HH/<host>-<pid>-<sha256[:16]>.jsonl.gz`, and each
+  finished backfill run's files to `raw/v1/backfill/<run>/<type>-<sha256[:16]>.jsonl.gz`;
 - each stored attachment (`media.local_dir`) to `media/<path>`, and each kept file version (`<capture.dir>/files`)
   to `media/files/<path>`.
 
@@ -135,6 +136,10 @@ class Shipper:
                 items.append(_Item(f, _rel(f, self.data), "raw",
                                    f"raw/v1/date={y}-{mo}-{d}/hour={m.group(1)}/{m.group(2)}-{{sha}}.jsonl.gz",
                                    start + timedelta(hours=1), f.stat().st_size))
+            for f in sorted(self.root.glob("backfill/[0-9]*/*.jsonl")):  # a finished backfill run (a hidden folder isn't)
+                st = f.stat()
+                items.append(_Item(f, _rel(f, self.data), "raw", f"raw/v1/backfill/{f.parent.name}/{f.stem}-{{sha}}.jsonl.gz",
+                                   datetime.fromtimestamp(st.st_mtime, timezone.utc), st.st_size))
         for base, under in ((self.media_dir, ""), (self.root / "files", "files/")):  # media: by date; files: by kind
             if not base.exists():
                 continue
