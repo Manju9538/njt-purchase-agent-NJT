@@ -139,20 +139,42 @@ GREETING_REPLY = {"en": ["Hello sir, please share your stock and rates."],
                   "hi": ["Namaste ji, apna stock aur rate bhej dijiye."]}
 HELLO = {"en": ["Hello sir!"], "hi": ["Hello ji!"]}  # DEC-068: a trader's hello mid-conversation
 # DEC-133: "who is this?" and its kin, anywhere in the message: NJT's fixed answer, sent on its own (no LLM, no approval).
-# DEC-144: more ways of asking; "which company" alone is left out, since traders ask it of a laptop's brand
+# DEC-144: more ways of asking. "Which company" counts only as the whole message (DEC-161): with more words, traders ask
+# it of a laptop's brand
 WHO_IS = re.compile(
     r"\b(who\s*(is|r|are|s)\s*(this|u|you|there|it)|who'?s\s*(this|there|it)|whose\s*(number|no|this)|may\s*i\s*know\s*who"
     r"|(aap|ap|tum|kaun|kon)\s*(kaun|kon)\s*(hai|ho|bol)|(kaun|kon)\s*(hai|ho|bol\s*rahe)|(ur|your)\s*good\s*name"
-    r"|(how|where)\s*(did|do)\s*(you|u)\s*get\s*my\s*(number|no)|(mera\s*)?number\s*(kahan|kaha|kidhar)\s*se"
+    r"|(how|where)\s*(did|do)\s*(you|u)\s*get\s*my\s*(number|no)|(mera|my)\s*number\s*(kahan|kaha|kidhar)\s*se|number\s*(kahan|kaha|kidhar)\s*se\s*(mila|liya)"
     r"|(from|of)\s*which\s*company|which\s*company\s*(is\s*this|are\s*you|r\s*u|se)|kis\s*company\s*se"
     r"|(your|ur|aapki|apki|aap\s*ki)\s*company|introduce\s*(yourself|urself)|(your|ur)\s*name|(apna|aapka|apka)\s*naam"
     r"|is\s*this\s*new\s*jaisa)\b"
-    r"|^\W*(who|kaun|kon|who\s*u|u\s*r|aap\s*kaun)\W*$", re.IGNORECASE)
+    r"|^\W*(who|kaun|kon|who\s*u|u\s*r|aap\s*kaun)\W*$"
+    r"|^\W*(which|kaun\s*si|kon\s*si|konsi)\s*company(\s*(hai|ho|se|sir|ji|is\s*this|are\s*you|r\s*u))*\W*$", re.IGNORECASE)
 # DEC-144: the reading's own English summary of a question that asks who we are, whatever words the trader used
 WHO_ASKED = re.compile(r"\bwho\s+(is|are|the\s+sender|this|we|they)\b|\bidentity\b|\bintroduc|\bcompany\s+name\b"
                        r"|\bwhose\s+number\b|\bgot\s+(their|his|her|my)\s+(number|contact)", re.IGNORECASE)
-WHO_REPLY = {"en": ["This is NewJaisa's new number for requirements and dealings."],
-             "hi": ["Ye NewJaisa ka naya number hai, requirements aur dealings ke liye."]}
+WHO_REPLY = {"en": ["This is NewJaisa Technologies, Bangalore. We buy used laptops and desktops in bulk, and this is our "
+                    "purchase number for requirements and dealings."],  # DEC-161: who NJT is, and where
+             "hi": ["Ye NewJaisa Technologies, Bangalore ka purchase number hai. Hum used laptops aur desktops bulk mein "
+                    "khareedte hain; requirements aur dealings isi number pe."]}
+# DEC-161: how did we get their number (in English or Hinglish, or the reading's summary of it): who we are and where
+# the number came from. The wording waits for NJT's review before it goes live
+NUMBER_ASKED = re.compile(
+    r"\b((how|where|from\s*where)\s*(did|do|have)?\s*(you|u)\s*(get|got|found|find|have)\s*(my|this|mera)\s*(number|no|num|contact)"
+    r"|who\s*(gave|shared|give|share|provided|sent)\s*(you|u)?\s*(my|this|mera)\s*(number|no|num|contact)"
+    r"|(kisne|kis\s*ne)\s*(diya|di|share\s*kiya|bheja)\s*(aapko\s*)?(mera|ye|yeh)?\s*(number|no)"
+    r"|(number|no)\s*(aapko\s*)?(kisne|kis\s*ne)\s*(diya|di|share\s*kiya|bheja)"
+    r"|(mera|my)\s*(number|no)\s*(kahan|kaha|kidhar)\s*se|(number|no)\s*(kahan|kaha|kidhar)\s*se\s*(mila|liya)"
+    r"|(kahan|kaha|kidhar)\s*se\s*(mila|liya)\s*(mera|my)?\s*(number|no))\b", re.IGNORECASE)
+NUMBER_SUMMARY = re.compile(r"\bwho\s+(shared|gave|provided|passed)\b.*\b(number|contact)|\b(how|where)\b.*\b(got|get|found|obtained)\b"
+                            r".*\b(number|contact)|\bsource\s+of\s+(their|his|her|my|the)\s+(phone\s+)?(number|contact)",
+                            re.IGNORECASE)
+NUMBER_REPLY = {"en": ["This is NewJaisa Technologies, Bangalore. We buy used laptops and desktops in bulk. Your number is "
+                       "from NewJaisa's supplier contacts, and this is our purchase number for requirements and dealings. "
+                       "If you'd rather not get our messages, just reply STOP."],
+                "hi": ["Ye NewJaisa Technologies, Bangalore hai. Hum used laptops aur desktops bulk mein khareedte hain. "
+                       "Aapka number NewJaisa ke supplier contacts se hai, aur ye hamara purchase number hai requirements "
+                       "aur dealings ke liye. Messages nahi chahiye to STOP likh dijiye."]}
 # DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
 # "Stock nahi hai" never matches: it gets nothing, as before
 STOCK = re.compile(
@@ -475,9 +497,10 @@ PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock h
                 "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
 NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
 FOLLOW_UP_PREVIEW = "Hi {name}, any stock for this? {summary}. If yes, send your rate and qty."
-# DEC-142: the requirement list one numbered line each: the njt_requirement_list_<n> templates' words (templates.py),
-# and the same as plain text to a trader who wrote in the last 24 hours
-LIST_PUSH = ("Hi {name} ji, {greeting}! Hamari requirements ye hain:\n\n{lines}\n\nAapke paas stock ho to model, config, "
+# DEC-142: the requirement list one numbered line each: the list templates' words (templates.py), and the same as plain
+# text to a trader who wrote in the last 24 hours. DEC-162: it introduces NewJaisa (njt_requirement_intro_<n>)
+LIST_PUSH = ("Hi {name} ji, {greeting}! NewJaisa Technologies, Bangalore se: hum used laptops aur desktops bulk mein "
+             "khareedte hain. Hamari requirements ye hain:\n\n{lines}\n\nAapke paas stock ho to model, config, "
              "condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.")
 
 

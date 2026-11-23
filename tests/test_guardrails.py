@@ -2181,7 +2181,7 @@ def test_requirement_messages_go_to_a_traders_group_as_a_group(tmp_path, monkeyp
     assert sent[open_][0] == "text" and "Dell" in sent[open_][1]  # the window is open: plain text, no template
     assert sent[by_buyer][0] == "text"  # opened by the buyer's message
     assert sent[closed] == ("template", "njt_group_list_1")  # a group: its text-only list (DEC-146)
-    assert sent[f"+{c.chat}"] == ("template", "njt_requirement_list_1")  # a DM trader: one numbered line each (DEC-142)
+    assert sent[f"+{c.chat}"] == ("template", "njt_requirement_intro_1")  # a DM trader: one numbered line each (DEC-142, DEC-162)
     assert unticked not in sent and not any(to.startswith("+group") for to in sent)
 
 
@@ -2216,6 +2216,8 @@ def _not_an_offer() -> list[dict]:
 @pytest.mark.parametrize("text, action", [
     ("who is this?", "who_reply"), ("Aap kaun ho", "who_reply"), ("Kaun?", "who_reply"), ("aap kis company se ho", "who_reply"),
     ("how did you get my number", "who_reply"), ("which company laptop chahiye", None), ("Stock hai", "stock_reply"),
+    ("who gave you my number", "who_reply"), ("mera number kisne diya", "who_reply"), ("Which company?", "who_reply"),
+    ("kaun si company hai", "who_reply"),
     ("Lot available sir", "stock_reply"), ("Stock nahi hai", None), ("ok", None),
 ])
 def test_who_is_this_and_stock_hai_get_their_fixed_answers(tmp_path, text, action):
@@ -2397,7 +2399,8 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     channel = Channel()
     Pushes(c.s, c.store, channel, c.talk).push(demand, NOW, dry_run=False)
     [(kind, template, placeholders)] = channel.sent
-    assert (kind, template, len(placeholders)) == ("template", "njt_requirement_list_3", 5), channel.sent
+    assert (kind, template, len(placeholders)) == ("template", "njt_requirement_intro_3", 5), channel.sent
+    assert "NewJaisa Technologies" in next(x for x in templates.TEMPLATES[template][1] if x["type"] == "BODY")["text"]
     body = next(x for x in templates.TEMPLATES[template][1] if x["type"] == "BODY")["text"]
     filled = _re.sub(r"\{\{(\d+)\}\}", lambda m: placeholders[int(m[1]) - 1], body)
     assert filled == replies.list_push(*placeholders[:2], placeholders[2:]), filled  # the same words both ways
@@ -2444,6 +2447,28 @@ def test_a_large_lot_goes_to_a_buyer_at_once_with_one_message_for_its_facts(tmp_
     assert [f for f in LOT_FACTS if LOT_FACTS[f]["en"] in hold["text"]] == asked, hold["text"]
     assert not any(q in hold["text"] for q in ("Screen size", "touch", "graphics")), hold["text"]
     assert not problems(msg(hold["text"], "offer_hold", walk=None), ctx())
+
+
+@pytest.mark.parametrize("text, asks, words", [
+    ("how did you get my number", None, "number"), ("who gave this no to u", None, "number"),
+    ("from where you got my number", None, "number"), ("bhai mera number kisne diya", None, "number"),
+    ("pehle ye batao", [{"kind": "other", "summary": "asks who shared their phone number"}], "number"),
+    ("who is this?", None, "who"),
+])
+def test_how_did_you_get_my_number_hears_where_it_came_from(tmp_path, text, asks, words):
+    """DEC-161 (23 Nov: "who gave this number to you?" went to a person and nobody answered; NJT asked for NewJaisa
+    Technologies, Bangalore to be named): asked how we got their number, in English, Hinglish or words only the
+    reading's summary knows, the trader hears who we are and where the number came from; asked who we are, who we
+    are. Fixed words, sent on their own, passing the guardrails; nothing left for a person. Invented phrasings."""
+    c = Chat(tmp_path)
+    c.says("m", 0, text, [{**_not_an_offer()[0], "asks": asks}] if asks else _not_an_offer(), asks=() if asks else ("other",))
+    out = [r for r in c.step(2) if r["action"] != "greeting"]
+    assert [r["action"] for r in out] == ["who_reply"], out
+    expected = replies.NUMBER_REPLY if words == "number" else replies.WHO_REPLY
+    assert out[0]["text"] in (expected["en"][0], expected["hi"][0]), out[0]["text"]
+    assert "NewJaisa Technologies, Bangalore" in out[0]["text"]
+    assert not problems(msg(out[0]["text"], "who_reply", walk=None), ctx()), out[0]["text"]
+    assert not c.store.asks(c.chat, ("open", "needs_reply"))
 
 
 def test_every_who_is_this_is_answered(tmp_path):

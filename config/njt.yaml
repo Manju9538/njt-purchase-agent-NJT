@@ -270,8 +270,8 @@ pushes:                               # requirement pushes
   summary_max_chars: 700             # DEC-102: the list in one message; with the template's own text the message stays under Meta's 1,024 characters for a body. Was 300
   stop_words: ["stop", "stop messages", "unsubscribe", "band karo", "mat bhejo"]  # a message that is one of these (any case) opts the trader out; "stop messages" is the push's button
   list_words: ["list"]                # a message that is one of these gets the full requirement list (within the window)
-  list_template: njt_requirement_list # DEC-142 (18 Nov): the requirement message one numbered line each: njt_requirement_list_<n>, n the lines shown (approved by Meta 18 Nov, marketing); null: the one-line templates below
-  list_template_lines: 7              # the longest of them (njt_requirement_list_7)
+  list_template: njt_requirement_intro # DEC-162 (24 Nov): the requirement message introducing NewJaisa, one numbered line each: njt_requirement_intro_<n>, n the lines shown; submit them to Meta and wait for approval before pushes.enabled goes back on. Was njt_requirement_list (DEC-142, approved 18 Nov); null: the one-line templates below
+  list_template_lines: 7              # the longest of them (njt_requirement_intro_7)
   free_form_in_window: true           # DEC-142: a trader who wrote in the last 24 hours gets the same words as plain text (free); false: the template
   full_list_on_reply: false           # DEC-127 (Vishal, 17 Nov): the full list only when the trader asks (LIST, or a question about what NJT is buying); true: also after their first reply to a list cut short (DEC-042)
   templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
@@ -289,6 +289,13 @@ pushes:                               # requirement pushes
     njt_requirement_list_5: marketing  # DEC-142: approved 18 Nov
     njt_requirement_list_6: marketing  # DEC-142: approved 18 Nov
     njt_requirement_list_7: marketing  # DEC-142: approved 18 Nov
+    njt_requirement_intro_1: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_2: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_3: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_4: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_5: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_6: marketing  # DEC-162: to submit after NJT's review (24 Nov)
+    njt_requirement_intro_7: marketing  # DEC-162: to submit after NJT's review (24 Nov)
     njt_group_list_1: marketing        # DEC-146: asked as marketing
     njt_group_list_2: marketing        # DEC-146: asked as marketing
     njt_group_list_3: marketing        # DEC-146: asked as marketing
@@ -417,4 +424,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.85.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.86.0"               # on every record, with the model, prompt version and config hash

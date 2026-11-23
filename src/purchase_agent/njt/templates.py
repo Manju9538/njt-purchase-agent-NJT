@@ -46,6 +46,15 @@ def _list(n: int) -> dict:
                  "Ramesh", "good morning", *LINES[:n])
 
 
+def _intro_list(n: int) -> dict:
+    """DEC-162: the same list, introducing NewJaisa first (NJT, 21 Nov): who is writing and what it buys."""
+    lines = "\n".join(f"{i}. {{{{{i + 2}}}}}" for i in range(1, n + 1))
+    return _body("Hi {{1}} ji, {{2}}! NewJaisa Technologies, Bangalore se: hum used laptops aur desktops bulk mein "
+                 "khareedte hain. Hamari requirements ye hain:\n\n" + lines + "\n\nAapke paas stock ho to model, "
+                 "config, condition (Grade A ya as-is), qty aur rate yahin bhejiye. Poori list ke liye LIST likhiye.",
+                 "Ramesh", "good morning", *LINES[:n])
+
+
 GROUP_STOP = {"type": "FOOTER", "text": "Reply STOP to stop requirement messages in this group"}
 
 
@@ -78,6 +87,7 @@ TEMPLATES = {  # name: (the category asked for, components); Meta approved all s
         "Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.",
         "18 Oct", "42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent", SHEET)]),
     **{f"njt_requirement_list_{n}": ("MARKETING", [HEADER, _list(n), STOP, BUTTONS]) for n in range(1, 8)},  # 18 Nov
+    **{f"njt_requirement_intro_{n}": ("MARKETING", [HEADER, _intro_list(n), STOP, BUTTONS]) for n in range(1, 8)},  # DEC-162
     **{f"njt_group_list_{n}": ("MARKETING", [HEADER, _group_list(n), GROUP_STOP]) for n in range(1, 8)},  # DEC-146
 }
 
