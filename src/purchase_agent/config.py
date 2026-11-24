@@ -174,6 +174,8 @@ class Secrets(BaseSettings):
     # shipper uses the machine's own role
     capture_aws_access_key_id: SecretStr | None = None
     capture_aws_secret_access_key: SecretStr | None = None
+    capture_ship_enabled: bool = False  # serve uploads the capture only where this is true (the agent's server):
+    # a laptop's or a test number's runs record locally and never reach the bucket
 
 
 @lru_cache(maxsize=1)

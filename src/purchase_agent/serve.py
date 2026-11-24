@@ -225,9 +225,13 @@ def main() -> None:
     worker.start()
     if capture.active():  # the capture's nightly tables and uploads, beside the jobs
         from purchase_agent.njt import shaping
-        threading.Thread(target=capture_ship.run_forever, args=(s, stop), kwargs={"before": lambda now: shaping.nightly(s, now)},
-                         name="capture-ship", daemon=True).start()
-        to = ", ".join(d["name"] for d in s.capture.get("destinations") or [] if d.get("enabled", True)) or "no bucket (capture.destinations)"
+        shipping = s if get_secrets().capture_ship_enabled else s.model_copy(  # only the agent's server uploads
+            update={"capture": {**s.capture, "destinations": []}})
+        threading.Thread(target=capture_ship.run_forever, args=(shipping, stop),
+                         kwargs={"before": lambda now: shaping.nightly(s, now)}, name="capture-ship", daemon=True).start()
+        to = (", ".join(d["name"] for d in s.capture.get("destinations") or [] if d.get("enabled", True))
+              if get_secrets().capture_ship_enabled else "nowhere (CAPTURE_SHIP_ENABLED is off: kept on this machine)")
+        to = to or "no bucket (capture.destinations)"
         print(f"{_now()} data capture: tables at {s.capture.get('shape_at', '02:00')} India time; shipping to {to} every "
               f"{s.capture.get('ship_every_seconds', 300)} s", flush=True)
     try:

@@ -26,6 +26,7 @@ For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed
 | Meta's WhatsApp Cloud API: the system user's permanent token (with `whatsapp_business_messaging` and `whatsapp_business_management` on NJT's WhatsApp account), the app's secret (App settings > Basic), and a verify token you make up | NJT's Meta business and its app "Newjaisa Technologies API" | `.env`: `META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`. Without the app secret, `/webhooks/meta` refuses everything; without the token nothing is sent |
 | A Google service account and its JSON key | Google Cloud console: create a project, a service account, then a key (JSON). Enable the Google Sheets API and the Google Drive API | the JSON file stays outside the code folder (on the server: `~/njt-secrets/`); its path goes in `.env`: `GOOGLE_SA_JSON` |
 | The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` (set on the server since 14 Nov) |
+| The data capture's upload key: a user that may only add files to Vero's bucket (no delete) | the developers (Vero) | `.env`: `CAPTURE_AWS_ACCESS_KEY_ID`, `CAPTURE_AWS_SECRET_ACCESS_KEY`, and `CAPTURE_SHIP_ENABLED=true` on the server only (anywhere else the records stay on that machine, so a laptop's or test run never reaches the bucket). Without the key the records still go to the server's disk and wait there; the bucket refuses the server's own role, so nothing is uploaded |
 | A GitHub login that may read NJT's repository (a personal access token, or a deploy key on the server) | GitHub | asked for by `git pull` when updating (section 7) |
 
 `.env` sits in the code folder. The sending switch is there too: `AGENT_SENDING_ENABLED=true` only when the agent should send. So are the test numbers that still get messages while `channel.live_sending` is off: `ALLOWED_TEST_RECIPIENTS`, with the country code, separated by commas (kept out of the code).
@@ -96,8 +97,11 @@ The settings file holds every rule and switch; each setting's comment says what 
 | Restart it | `sudo systemctl restart njt-purchase-agent` (a pass in progress finishes first) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Find a backup | `data/backups/`: a copy of the database every day, the last 14 kept |
+| See the data capture | the records under `data/capture/YYYY/MM/DD/` (one file per hour and process, never deleted or changed); what was uploaded, in `data/capture/manifest.jsonl`; the night's tables under `data/capture/shaped/`. A warning on the Control tab when files wait too long to upload, the disk runs low, or records can't be written |
+| Stop uploading to a bucket | `enabled: false` on that destination under `capture.destinations` in `config/njt.yaml`, then restart: the records stay on the disk. The bucket's owner can also close it from their side: the agent says so once in its log, keeps the files and tries again every 6 hours |
+| Stop the data capture | `capture.enabled: false`, then restart |
 
-The log never contains message text or phone numbers.
+The log never contains message text or phone numbers. The data capture is a separate record, kept with NJT's permission for the developers' analysis: it holds message text, phone numbers and the agent's AI calls; keys and tokens are removed before anything is written.
 
 ## 7. Updating
 
@@ -106,7 +110,7 @@ The server runs NJT's repository exactly as it is: changes are made in the code 
 On the server, in `~/njt-purchase-agent-NJT`:
 
 1. `sudo systemctl stop njt-purchase-agent`
-2. Back up: `tar czf ~/backup-$(date +%Y%m%d-%H%M).tgz .env data config src tests`
+2. Back up: `tar czf ~/backup-$(date +%Y%m%d-%H%M).tgz --exclude=data/capture .env data config src tests` (the data capture is left out: it only grows, and it is already in the bucket)
 3. `git pull --ff-only` (GitHub asks for the login from section 2)
 4. `uv sync`, then `uv run pytest`: every test should pass
 5. `sudo systemctl start njt-purchase-agent`, then check the log's start lines (section 5) and the Control tab's `pipeline_version`
