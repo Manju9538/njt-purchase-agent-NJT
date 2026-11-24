@@ -1364,3 +1364,88 @@ def test_a_refused_check_still_counts_the_upload(tmp_path):
     first = ship.ship_once(SHIP_AT)
     ship.ship_once(SHIP_AT + timedelta(hours=7))
     assert first.shipped == 1 and len(bucket.puts) == 1, (first, bucket.puts)  # never re-sent as a new locked version
+
+
+# --- per-trader memory (design 24 Nov 2026) ---------------------------------------------------------------------------
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _change(**kw):
+    from purchase_agent.njt.extract import MemoryChange
+    base = dict(action="add", kind="terms", subject="gst_terms", value="plus_gst", scope="all_stock", due=None,
+                source_message_id="m1", quote="sab rate +gst")
+    return MemoryChange(**{**base, **kw})
+
+
+def test_memory_keeps_only_what_the_trader_said(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    at = datetime(2026, 11, 20, 11, 0, tzinfo=IST_TZ)
+    said = _msg("m1", "inbound", "bhai sab rate +gst hota hai, Mac nahi rakhte", at)
+    ours = _msg("m2", "outbound", "Noted sir, all prices +gst", at + timedelta(minutes=1))
+    changes = [_change(),
+               _change(kind="deals", subject="mac", value="not_in", scope=None, quote="Mac nahi rakhte"),
+               _change(source_message_id="m2", quote="all prices +gst"),  # NJT's own message
+               _change(source_message_id="m9"),  # a message it wasn't given
+               _change(quote="all my stock is grade a"),  # words the trader didn't write
+               _change(kind="promise", subject="pay 17.5k advance", value=None, scope=None, quote="Mac nahi"),  # money
+               _change(value="sometimes")]  # a value the kind doesn't take
+    counts = memory.apply_changes(store, key, key, changes, [said, ours], at + timedelta(minutes=20), {})
+    kept = store.memory_facts(key, (at + timedelta(minutes=20)).isoformat())
+    assert sorted((f["kind"], f["subject"], f["value"]) for f in kept) == [("deals", "mac", "not_in"),
+                                                                           ("terms", "gst_terms", "plus_gst")], kept
+    assert counts["memory: added"] == 2 and sum(v for k, v in counts.items() if "dropped" in k) == 5, counts
+    store.close()
+
+
+def test_memory_facts_expire_and_are_replaced(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    d0 = datetime(2026, 11, 10, 11, 0, tzinfo=IST_TZ)
+    m1 = _msg("m1", "inbound", "7th gen ka stock nahi hai abhi, rate cash only", d0)
+    m2 = _msg("m2", "inbound", "ab se gst bill ke saath dunga", d0 + timedelta(days=3))
+    memory.apply_changes(store, key, key, [
+        _change(kind="stock", subject="7th gen", value="none", scope=None, quote="7th gen ka stock nahi"),
+        _change(value="cash", quote="cash only")], [m1], d0, {"stock_days": 7})
+    memory.apply_changes(store, key, key, [_change(action="replace", source_message_id="m2", quote="gst bill ke saath")],
+                         [m2], d0 + timedelta(days=3), {})
+    week_on = {(f["kind"], f["subject"]): f["value"] for f in store.memory_facts(key, (d0 + timedelta(days=8)).isoformat())}
+    assert week_on == {("terms", "gst_terms"): "plus_gst"}, week_on  # stock forgotten after 7 days; cash replaced
+    day_six = {(f["kind"], f["subject"]) for f in store.memory_facts(key, (d0 + timedelta(days=6)).isoformat())}
+    assert ("stock", "7th gen") in day_six, day_six
+    store.close()
+
+
+def test_memory_is_written_after_a_quiet_chat(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+    from purchase_agent.njt.extract import MemoryUpdate
+    jobs.ROOT = tmp_path
+    s = get_settings()
+    s = s.model_copy(update={"memory": {**s.memory, "enabled": True, "quiet_minutes": 10}})
+    store = Store(tmp_path / "live.db")
+    store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("bhai Mac nahi rakhte hum")))
+    seen = []
+
+    def fake_read(llm, text, model=None):
+        seen.append(text)
+        mid = text.split("NEW MESSAGES (oldest first):\n")[1].split("]")[0].lstrip("[")
+        return NS(parsed=MemoryUpdate(changes=[_change(kind="deals", subject="mac", value="not_in", scope=None,
+                                                       source_message_id=mid, quote="Mac nahi rakhte")]))
+
+    monkeypatch.setattr(jobs, "read_memory", fake_read)
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="other", items=[], asks=[]), from_cache=True, model="stub",
+        prompt_version="stub", usage=None))  # not an offer: what a trader says about their business
+    pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=object())
+    start = datetime.now(IST_TZ)
+    jobs.Jobs(s, store, meta(), pipe).run(now=start)
+    assert seen == []  # the trader may still be typing
+    jobs.Jobs(s, store, meta(), pipe).run(now=start + timedelta(minutes=15))
+    jobs.Jobs(s, store, meta(), pipe).run(now=start + timedelta(minutes=30))
+    assert len(seen) == 1, seen  # once: its messages are read
+    chat = next(iter(store.last_inbound_by_chat()))
+    facts = store.memory_facts(chat, (start + timedelta(minutes=30)).isoformat())
+    assert [(f["kind"], f["subject"], f["value"]) for f in facts] == [("deals", "mac", "not_in")], facts
+    store.close()

@@ -419,6 +419,21 @@ capture:                              # the data capture (logging design, 23 Nov
   shape_at: "02:00"                   # India time: the daily tables
   reshape_days: 7                     # the tables are rebuilt this many days back, for late statuses and edits
 
+memory:                               # per-trader memory (design 24 Nov 2026): what a trader told us that matters later, dated, from the message it came from
+  enabled: false                      # on: updated after each quiet chat, read by the reader and the drafted replies
+  model: null                         # the writer's model; null: llm.model (gpt-6-luna once the test chats show it reads well enough)
+  quiet_minutes: 10                   # a chat is updated once the trader has been quiet this long, after the agent's replies
+  per_pass: 6                         # at most this many chats updated in one pass (their AI calls in parallel)
+  max_input_messages: 40              # the writer reads at most this many new messages of a chat
+  stock_days: 7                       # "no 7th gen", "5420s coming": forgotten after this
+  promise_grace_days: 2               # a promise is forgotten this long after it fell due
+  card_max_chars: 1600                # the card the reader sees (about 400 tokens)
+  context_hours: 48                   # phase 2: the reader sees this much of the chat
+  context_max: 30
+  context_min: 6
+  standing_terms: true                # phase 3: GST terms or grade said for all their stock answer later offers (said back, flagged)
+  reminders: true                     # phase 3: one reminder when a trader's promise falls due
+
 groups:                               # DEC-125: the agent in traders' WhatsApp groups, on Meta's Cloud API (the groups number)
   enabled: false                      # on only where the groups number runs; the Trader Groups tab is made and read only then
   phone_number_id: null               # DEC-129: the groups number's id on Meta (not secret); set, the agent runs it beside the DM number: groups are answered from it

@@ -52,7 +52,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import guardrails, plain, po_tracking, profiles, replies, sources
+from purchase_agent.njt import guardrails, memory, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
@@ -60,7 +60,7 @@ from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, WINNING, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
                                        PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
-from purchase_agent.njt.extract import draft_reply, interpret, read_profile
+from purchase_agent.njt.extract import draft_reply, interpret, read_memory, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.pushes import Pushes
@@ -193,6 +193,7 @@ class Jobs:
             self.pushes.scheduled(self.pipe.demand, now)  # pushes.schedule: 10:00 only since DEC-148 (DEC-096)
         records += self._save([Record(**r) for r in self.talk.changed.values()])
         self.talk.changed.clear()
+        self._memory(now)  # after the replies: memory never holds a reply up
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
             self.alerts.tick(now, self.talk.sending_enabled)
         for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts):
@@ -561,6 +562,60 @@ class Jobs:
             trader.update(fields)  # an agent turned off doesn't answer this message either
         self.counts["trader profile updated"] += 1
         return [r.model_copy(update={"flags": _with_flag(r.flags, "trader_profile_updated")}) for r in records]
+
+    def _memory(self, now: datetime) -> None:
+        """Memory (design 24 Nov 2026): each chat whose trader has been quiet memory.quiet_minutes, with messages
+        memory hasn't read, gets one update after this pass's replies (at most memory.per_pass chats; their AI calls in
+        parallel, the store only from here). A group waits for the Trader Groups tab (its trader). A failed update is
+        tried again 30 minutes later; after 3 failures its messages are left."""
+        c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
+        if not c.get("enabled"):
+            return
+        llm = self.pipe.llm
+        if llm is None:
+            return
+        mark, runs, due = time.monotonic(), self.store.memory_runs(), []
+        for chat, last in self.store.last_inbound_by_chat().items():
+            at = memory._dt(last)
+            run = runs.get(chat) or {}
+            covered = memory._dt(run.get("covered_until"))
+            if (now - at < timedelta(minutes=c.get("quiet_minutes", 10)) or (covered and covered >= at)
+                    or (run.get("failures") and now - memory._dt(run["updated_at"]) < timedelta(minutes=30))
+                    or (chat.startswith(guardrails.GROUP) and not self.talk.sheet_read)):
+                continue
+            due.append((at, chat, run))
+        work = []
+        for _, chat, run in sorted(due)[: int(c.get("per_pass", 6))]:
+            key = memory.trader_key(chat, self.talk.group_rows, self.store)
+            new, text = memory.prepare(self.store, chat, key, now, c)
+            if text is None:  # nothing of the trader's to read: moved past
+                self.store.set_memory_run(chat, new[-1].sent_at.isoformat() if new else last, now.isoformat())
+                continue
+            work.append((chat, key, run, new, text))
+
+        def read(item):
+            chat, _, _, _, text = item
+            try:
+                with capture.context(chat_id=chat):  # in this thread: the AI call tied to its chat
+                    return read_memory(llm, text, c.get("model"))
+            except Exception as e:
+                return e
+
+        with ThreadPoolExecutor(max(1, len(work))) as pool:
+            results = list(pool.map(read, work))
+        for (chat, key, run, new, _), result in zip(work, results):
+            if isinstance(result, Exception):
+                failures = (run.get("failures") or 0) + 1
+                gave_up = failures >= 3
+                self.store.set_memory_run(chat, new[-1].sent_at.isoformat() if gave_up else run.get("covered_until"),
+                                          now.isoformat(), 0 if gave_up else failures)
+                self.counts[f"memory update failed: {type(result).__name__}"] += 1
+                continue
+            self.counts.update(memory.apply_changes(self.store, key, chat, result.parsed.changes, new, now, c))
+            self.store.set_memory_run(chat, new[-1].sent_at.isoformat(), now.isoformat())
+            self.counts["memory updated"] += 1
+        if work:
+            self.took["memory"] = time.monotonic() - mark
 
     def _fetch(self, m: Message) -> tuple[Message, bool]:
         """Download and store the message's file. (message, False) when it is still only at the provider."""

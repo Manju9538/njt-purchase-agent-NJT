@@ -184,7 +184,33 @@ CREATE TABLE IF NOT EXISTS group_events (
     details TEXT NOT NULL,             -- the event as Meta sent it (JSON)
     handled_at TEXT                    -- set once the group setup has acted on it
 );
+CREATE TABLE IF NOT EXISTS memory_facts (
+    fact_id TEXT PRIMARY KEY,          -- memory (design 24 Nov 2026): one fact a trader told us
+    trader_key TEXT NOT NULL,          -- who: the trader's number (their group and other numbers share it)
+    kind TEXT NOT NULL,                -- profile / terms / deals / stock / promise / buyer_note
+    subject TEXT NOT NULL,
+    value TEXT,
+    scope TEXT,                        -- all_stock / some
+    said_at TEXT NOT NULL,             -- when the message it rests on was sent
+    source_message_id TEXT,
+    quote TEXT,                        -- the words it rests on
+    origin TEXT NOT NULL,              -- trader / buyer_note
+    due_at TEXT,                       -- a promise's time, an arrival's date
+    expires_at TEXT,                   -- stock and promises go stale
+    ended_at TEXT,
+    ended_by TEXT,                     -- what ended it (replace:<message>, expire:<message>, done:<message>, buyer)
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_by_trader ON memory_facts (trader_key, ended_at);
+CREATE TABLE IF NOT EXISTS memory_runs (
+    chat_id TEXT PRIMARY KEY,          -- how far memory has read each chat
+    covered_until TEXT,                -- the newest message read
+    updated_at TEXT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0
+);
 """
+MEMORY_COLUMNS = ("fact_id", "trader_key", "kind", "subject", "value", "scope", "said_at", "source_message_id", "quote",
+                  "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at")
 
 
 @dataclass
@@ -681,6 +707,65 @@ class Store:
     def opted_out(self) -> dict[str, str]:
         """Who sent STOP, and when."""
         return {r[0]: r[1] for r in self.db.execute("SELECT phone, at FROM opt_outs")}
+
+    # --- memory (design 24 Nov 2026) -----------------------------------------------------------------------------
+
+    def memory_facts(self, trader_key: str, now: str) -> list[dict]:
+        """The trader's facts still valid at `now` (ISO): not ended, not expired; oldest first."""
+        rows = self.db.execute("SELECT * FROM memory_facts WHERE trader_key = ? AND ended_at IS NULL ORDER BY said_at",
+                               (trader_key,)).fetchall()
+        when = datetime.fromisoformat(now)
+        return [dict(r) for r in rows if not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when]
+
+    def memory_keys_for(self, kind: str, subject: str, value: str) -> list[str]:
+        """The traders holding a fact (which trader gave this number as theirs too)."""
+        rows = self.db.execute("SELECT DISTINCT trader_key FROM memory_facts WHERE kind = ? AND subject = ? AND value = ? "
+                               "AND ended_at IS NULL ORDER BY trader_key", (kind, subject, value)).fetchall()
+        return [r["trader_key"] for r in rows]
+
+    def add_memory_fact(self, row: dict, chat_id: str | None = None) -> None:
+        self.db.execute(f"INSERT OR IGNORE INTO memory_facts ({', '.join(MEMORY_COLUMNS)}) "
+                        f"VALUES ({', '.join(':' + c for c in MEMORY_COLUMNS)})", {c: row.get(c) for c in MEMORY_COLUMNS})
+        capture.record("memory_changed", ids={"chat_id": chat_id, "message_id": row.get("source_message_id")},
+                       payload={"change": "add", **{c: row.get(c) for c in MEMORY_COLUMNS}})
+
+    def end_memory_fact(self, fact_id: str, at: str, by: str, chat_id: str | None = None) -> None:
+        self.db.execute("UPDATE memory_facts SET ended_at = ?, ended_by = ? WHERE fact_id = ? AND ended_at IS NULL",
+                        (at, by, fact_id))
+        capture.record("memory_changed", ids={"chat_id": chat_id}, payload={"change": "end", "fact_id": fact_id,
+                                                                            "at": at, "by": by})
+
+    def memory_runs(self) -> dict[str, dict]:
+        return {r["chat_id"]: dict(r) for r in self.db.execute("SELECT * FROM memory_runs").fetchall()}
+
+    def memory_run(self, chat_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM memory_runs WHERE chat_id = ?", (chat_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_memory_run(self, chat_id: str, covered_until: str | None, at: str, failures: int = 0) -> None:
+        self.db.execute("INSERT INTO memory_runs (chat_id, covered_until, updated_at, failures) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT (chat_id) DO UPDATE SET covered_until = excluded.covered_until, "
+                        "updated_at = excluded.updated_at, failures = excluded.failures",
+                        (chat_id, covered_until, at, failures))
+
+    def last_inbound_by_chat(self) -> dict[str, str]:
+        """Each chat's newest inbound message time (ISO, as stored)."""
+        rows = self.db.execute("SELECT chat_id, MAX(sent_at) AS last FROM messages WHERE direction = 'inbound' "
+                               "GROUP BY chat_id").fetchall()
+        return {r["chat_id"]: r["last"] for r in rows}
+
+    def offer_activity(self, chat_id: str, since: str) -> tuple[str | None, int]:
+        """A chat's newest offer time and how many offer threads began since `since` (ISO)."""
+        row = self.db.execute("SELECT MAX(created_at) AS last FROM offers WHERE chat_id = ?", (chat_id,)).fetchone()
+        recent = self.db.execute("SELECT COUNT(DISTINCT thread_id) AS n FROM offers WHERE chat_id = ? AND created_at >= ?",
+                                 (chat_id, since)).fetchone()
+        return (row["last"] if row else None), (recent["n"] if recent else 0)
+
+    def waiting_on_us(self, chat_id: str) -> list[dict]:
+        """The chat's questions waiting on a person (our "team will get back"): the Trader Questions rows still open."""
+        rows = self.db.execute("SELECT kind, summary, created_at FROM asks WHERE chat_id = ? AND status = 'needs_reply' "
+                               "ORDER BY created_at", (chat_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def add_trader_update(self, message_id: str, phone: str, at: str, fields: dict, note: str, prompt_version: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO trader_updates (message_id, phone, at, fields, note, prompt_version) "

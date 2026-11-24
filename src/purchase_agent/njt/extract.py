@@ -292,6 +292,32 @@ def read_profile(llm: LLM, message: Message, context: list[Message], pushed: str
                      schema=TraderProfile, prompt_version=PROFILE_PROMPT_VERSION)
 
 
+MEMORY_PROMPT_VERSION = "memory_v1"  # memory (design 24 Nov 2026): what a trader said that will matter later
+MEMORY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{MEMORY_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class MemoryChange(BaseModel):
+    action: Literal["add", "replace", "expire", "done"]
+    kind: Literal["profile", "terms", "deals", "stock", "promise"]
+    subject: str
+    value: str | None
+    scope: Literal["all_stock", "some"] | None  # terms only
+    due: str | None  # YYYY-MM-DD or YYYY-MM-DDTHH:MM (India time): a promise's time, an arrival's date
+    source_message_id: str
+    quote: str  # the trader's exact words it rests on
+
+
+class MemoryUpdate(BaseModel):
+    changes: list[MemoryChange]  # empty when the messages say nothing lasting
+
+
+def read_memory(llm: LLM, text: str, model: str | None = None) -> LLMResult[MemoryUpdate]:
+    """Memory: one small call over a chat's new messages and the trader's known facts (njt/memory.py renders the
+    input and checks every change before it is kept)."""
+    return llm.parse(instructions=MEMORY_INSTRUCTIONS, input=text, schema=MemoryUpdate,
+                     prompt_version=MEMORY_PROMPT_VERSION, model=model, purpose="memory")
+
+
 def draft_reply(llm: LLM, message: Message, context: list[Message]) -> LLMResult[DraftReply]:
     """A short reply to a trader's plain question (DEC-046): a draft, checked by njt/guardrails.py (no digits, no
     banned phrases) and approved by a buyer while autonomy.llm_reply is approve. Never a price."""
