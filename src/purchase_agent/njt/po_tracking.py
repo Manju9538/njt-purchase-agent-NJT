@@ -32,6 +32,7 @@ from purchase_agent.njt import sources
 from purchase_agent.njt.decide import Tab
 from purchase_agent.njt.demand import _grid_rows, _text
 from purchase_agent.njt.vocabulary import clean
+from purchase_agent.core import capture
 
 IDENTITY = ("Date Added", "Item_group", "Brand", "Model", "Processor", "Source", "Customer")  # what a row asks for
 SHOWN = ("Item_group", "Brand", "Model", "Processor", "qty", "Source")
@@ -170,6 +171,7 @@ def summary(rows: list[Tracked]) -> str:
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     s = get_settings()
+    capture.start(s)  # what this command does goes into the data capture too (capture.enabled)
     print(summary(tracked(s)))
 
 

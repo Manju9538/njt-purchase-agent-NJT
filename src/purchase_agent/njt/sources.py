@@ -340,6 +340,7 @@ def main() -> None:
     ap.add_argument("--retry", action="store_true", help="check again versions refused before")
     args = ap.parse_args()
     s = get_settings()
+    capture.start(s)  # what this command does goes into the data capture too (capture.enabled)
     for note in refresh(s, force=True, retry=args.retry):
         print(note)
     print(describe(s))

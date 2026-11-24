@@ -108,13 +108,16 @@ class LLM:
         capture (default: the prompt's name, e.g. extract)."""
         c = self.cfg
         model = model or c.model
-        seen = _seen_prompt(prompt_version, instructions, schema)
-        request = {"purpose": purpose or re.sub(r"_v\d+.*$", "", prompt_version), "model": model,
-                   "prompt_version": prompt_version, "instructions_sha256": seen, "input": input, "schema": schema.__name__,
-                   "files": [{"name": name, "mime": mime, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-                             for name, data, mime in files or []],
-                   "web_search": web_search, "max_output_tokens": max_output_tokens or c.max_output_tokens,
-                   "reasoning_effort": c.reasoning_effort, "temperature": c.temperature, "store": c.store}
+        request = None  # what the data capture records of the call; nothing is built while it is off
+        if capture.active():
+            seen = _seen_prompt(prompt_version, instructions, schema)
+            request = {"purpose": purpose or re.sub(r"_v\d+.*$", "", prompt_version), "model": model,
+                       "prompt_version": prompt_version, "instructions_sha256": seen, "input": input,
+                       "schema": schema.__name__,
+                       "files": [{"name": name, "mime": mime, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                                 for name, data, mime in files or []],
+                       "web_search": web_search, "max_output_tokens": max_output_tokens or c.max_output_tokens,
+                       "reasoning_effort": c.reasoning_effort, "temperature": c.temperature, "store": c.store}
         parts = [model, c.reasoning_effort, prompt_version, instructions, input, schema.model_json_schema()]
         if files:  # a text-only call keeps the key it always had (the cache)
             parts.append([[name, mime, hashlib.sha256(data).hexdigest(),
@@ -132,8 +135,8 @@ class LLM:
             _capture_call(request, "cache_hit", response={"parsed": data["parsed"], "model": data["model"]},
                           usage=Usage(cost_usd=0.0), seconds=0.0)
             return result
-        if cache_only:
-            _capture_call(request, "not_cached")
+        if cache_only:  # a look in the cache, not an AI call: its own record type
+            _capture_call(request, "not_cached", kind="llm_cache_probe")
             raise LLMError("not in the local cache")
 
         if self._client is None:
@@ -266,13 +269,16 @@ def _dumped(response) -> dict | str:
         return str(response)
 
 
-def _capture_call(request: dict, status: str, *, response=None, usage: Usage | None = None, seconds: float | None = None,
-                  error: str | None = None, sent: dict | None = None) -> None:
+def _capture_call(request: dict | None, status: str, *, response=None, usage: Usage | None = None,
+                  seconds: float | None = None, error: str | None = None, sent: dict | None = None,
+                  kind: str = "llm_call") -> None:
     """One AI call in the data capture: what was asked, what came back (or why nothing did), tokens, cost, time.
     `sent`: the settings exactly as sent (tools, reasoning, cache options), without the instructions, the input and
-    the files, which the request holds already."""
+    the files, which the request holds already. Nothing while the capture is off (request None)."""
+    if request is None:
+        return
     extra = {k: v for k, v in (sent or {}).items() if k not in ("input", "text_format")}
-    capture.record("llm_call", payload={"status": status, "request": {**request, **({"sent": extra} if extra else {})},
+    capture.record(kind, payload={"status": status, "request": {**request, **({"sent": extra} if extra else {})},
                                         "response": response, "error": error},
                    metrics={**(usage.__dict__ if usage else {}), "seconds": seconds, "cache_hit": status == "cache_hit"})
 

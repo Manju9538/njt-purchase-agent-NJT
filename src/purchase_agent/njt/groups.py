@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from purchase_agent.njt.decide import ESCALATIONS, TABS, TRADER_GROUPS_TAB
+from purchase_agent.core import capture
 
 IST = timezone(timedelta(hours=5, minutes=30))
 ASKED = "group asked of Meta"
@@ -146,6 +147,7 @@ def main() -> None:
     from purchase_agent.core.store import Store
 
     s = get_settings()
+    capture.start(s)  # what this command does goes into the data capture too (capture.enabled)
     if not (s.groups or {}).get("enabled"):
         raise SystemExit("groups.enabled is off in config/njt.yaml")
     ch, sheet = jobs.channel(s), jobs.output_sheet(s)

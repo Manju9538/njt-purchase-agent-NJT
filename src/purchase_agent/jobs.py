@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -778,7 +779,12 @@ def _capture_sheet_edits(tabs: dict[str, list[dict]]) -> None:
         return
     try:
         path = base / "sheet_seen.json"
-        seen = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        seen = None
+        if path.exists():
+            try:
+                seen = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as e:  # a write cut short: this read is the new baseline
+                capture.record("error", payload={"where": "sheet memory", "error": f"{type(e).__name__}: {e}"})
         now = {}
         for tab, rows in tabs.items():
             key = SHEET_WATCH.get(tab, ("",))[0]
@@ -805,9 +811,11 @@ def _capture_sheet_edits(tabs: dict[str, list[dict]]) -> None:
                                 capture.record("kill_switch", payload={"sending_enabled": value, "was": before[key].get(col)})
                 for key in (before.keys() - rows.keys()) if whole else ():
                     capture.record("buyer_edit", payload={"tab": tab, "row": key, "removed": before[key]})
-        path.write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
+        temp = path.with_name(f"sheet_seen.{os.getpid()}.tmp")  # whole or not at all, whichever process writes
+        temp.write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp, path)
+    except Exception as e:
+        capture.record("error", payload={"where": "buyers' edits", "error": f"{type(e).__name__}: {str(e)[:500]}"})
 
 
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:

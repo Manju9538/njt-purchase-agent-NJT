@@ -211,11 +211,12 @@ class Pipeline:
         d = decide(r.status, rules=self.rules, flags=_split(r.flags), missing=_split(r.missing), ratio=r.ratio,
                    qty=r.qty, unit_price_inr=r.their_price_inr, attachment_kind=r.attachment_kind,
                    usable_text=usable_text, demand_match=r.demand_match)
-        capture.record("decision", ids={"record_id": r.record_id, "message_id": r.message_id},
-                       payload={"outcome": d.outcome, "tab": d.tab, "inputs": {
-                           "status": r.status, "flags": r.flags, "missing": r.missing, "ratio": r.ratio, "qty": r.qty,
-                           "unit_price_inr": r.their_price_inr, "attachment_kind": r.attachment_kind,
-                           "usable_text": usable_text, "demand_match": r.demand_match}})
+        if capture.active():  # nothing built while the capture is off
+            capture.record("decision", ids={"record_id": r.record_id, "message_id": r.message_id},
+                           payload={"outcome": d.outcome, "tab": d.tab, "inputs": {
+                               "status": r.status, "flags": r.flags, "missing": r.missing, "ratio": r.ratio, "qty": r.qty,
+                               "unit_price_inr": r.their_price_inr, "attachment_kind": r.attachment_kind,
+                               "usable_text": usable_text, "demand_match": r.demand_match}})
         return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
 
     def _records(self, m: Message, context: list[Message], asked: str | None = None) -> list[Record]:
@@ -733,15 +734,16 @@ class Pipeline:
             flags=", ".join(dict.fromkeys(flags)), sheet_labels=_config(labels), labels=labels if listed else {},
             spec_check=spec,
         )
-        capture.record("price_computed", ids={"record_id": rec.record_id, "message_id": m.message_id, "chat_id": m.chat_id},
-                       payload={"query": q.model_dump(mode="json"), "listed": listed, "reference": reference,
-                                "normalised": {"unit_price_inr": n.unit_price_inr, "gst_terms": n.gst_terms, "qty": n.qty,
-                                               "condition": n.condition, "flags": n.flags},
-                                "result": priced.model_dump(mode="json"),
-                                "assumed_result": assumed.model_dump(mode="json") if assumed else None,
-                                "basis": basis, "target_inr": target, "quote_inr": quote, "ratio": ratio, "grades": grades,
-                                "gst_divisor": cfg.gst_compare_divisors.get(n.gst_terms, 1.0),
-                                "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
+        if capture.active():  # nothing built while the capture is off
+            capture.record("price_computed", ids={"record_id": rec.record_id, "message_id": m.message_id, "chat_id": m.chat_id},
+                           payload={"query": q.model_dump(mode="json"), "listed": listed, "reference": reference,
+                                    "normalised": {"unit_price_inr": n.unit_price_inr, "gst_terms": n.gst_terms, "qty": n.qty,
+                                                   "condition": n.condition, "flags": n.flags},
+                                    "result": priced.model_dump(mode="json"),
+                                    "assumed_result": assumed.model_dump(mode="json") if assumed else None,
+                                    "basis": basis, "target_inr": target, "quote_inr": quote, "ratio": ratio, "grades": grades,
+                                    "gst_divisor": cfg.gst_compare_divisors.get(n.gst_terms, 1.0),
+                                    "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
         return rec
 
 

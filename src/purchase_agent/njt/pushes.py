@@ -50,7 +50,7 @@ from pathlib import Path
 from purchase_agent.config import Settings
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
-from purchase_agent.core import telemetry
+from purchase_agent.core import capture, telemetry
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, replies
 from purchase_agent.njt.conversation import EVERY_SEND, LIST_ASKS, Conversation
@@ -494,6 +494,7 @@ def main() -> None:
     ap.add_argument("--demand", type=Path, help="requirements from this file instead of NJT's live To Purchase (testing)")
     args = ap.parse_args()
     s = get_settings()
+    capture.start(s)  # what this command does goes into the data capture too (capture.enabled)
     synthetic = ROOT / "eval" / "synthetic"
     if s.channel["provider"] == "fake" and not (args.demand and synthetic in args.demand.resolve().parents):
         raise SystemExit("on the fake, push invented requirements only: --demand eval/synthetic/to_purchase.csv (Hard rule 5)")

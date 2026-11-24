@@ -1204,3 +1204,55 @@ def test_a_late_status_lands_on_reshape(tmp_path):
     rows = shape_day(date(2026, 11, 20), [day20, day22])["messages"]
     row = next(r for r in rows if r["message_id"] == "wamid.out1")
     assert (row["read_at"] or "").startswith("2026-11-22"), row
+
+
+# --- the final review's findings (24 Nov) ----------------------------------------------------------------------------
+
+def test_capture_keeps_its_own_fields(captured):
+    capture, root = captured
+    capture.record("webhook_processed", ids={"event_id": 7, "seq": 3, "chat_id": "919800000001"})
+    r = _records(root)[-1]
+    assert len(r["event_id"]) == 32 and r["event_id"] != 7 and r["seq"] != 3, r
+    assert r["event_id_ref"] == 7 and r["seq_ref"] == 3 and r["chat_id"] == "919800000001", r
+
+
+def test_capture_keeps_token_counts_and_drops_secrets():
+    from purchase_agent.core.capture import scrub
+    out = scrub({"max_output_tokens": 4000, "usage": {"input_tokens": 120, "output_tokens": 9},
+                 "api_key": "k", "access_token": "t", "Authorization": "Bearer x", "app_secret": "s",
+                 "aws_secret_access_key": "a", "password": "p", "meta_verify_token": "v"})
+    assert out == {"max_output_tokens": 4000, "usage": {"input_tokens": 120, "output_tokens": 9}}, out
+
+
+def test_a_failed_capture_write_is_counted_and_said(tmp_path, capsys):
+    from purchase_agent.core import capture
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("x", encoding="utf-8")
+    assert capture.start(get_settings(), root=blocker)
+    try:
+        capture.record("message_in", payload={"text": "invented"})
+        capture.record("message_in", payload={"text": "invented"})
+        assert capture.failures() == 2
+        said = capsys.readouterr().out
+        assert said.count("capture: couldn't write") == 1, said  # once an hour, not per record
+    finally:
+        capture.stop()
+
+
+def test_command_line_tools_start_the_capture():
+    import inspect
+    from purchase_agent.njt import groups, po_tracking, pushes, sources
+    for module in (pushes, sources, groups, po_tracking):
+        assert "capture.start(" in inspect.getsource(module.main), module.__name__
+
+
+def test_a_broken_sheet_memory_recovers(captured):
+    capture, root = captured
+    (root / "sheet_seen.json").parent.mkdir(parents=True, exist_ok=True)
+    (root / "sheet_seen.json").write_text('{"Traders": {', encoding="utf-8")  # a write cut short
+    tabs = {"Control": [{"control": "agent", "sending_enabled": "TRUE"}]}
+    jobs._capture_sheet_edits(tabs)
+    jobs._capture_sheet_edits({"Control": [{"control": "agent", "sending_enabled": "FALSE"}]})
+    types = [r["type"] for r in _records(root)]
+    assert "sheet_snapshot" in types and "error" in types and "kill_switch" in types, types
+    json.loads((root / "sheet_seen.json").read_text(encoding="utf-8"))  # whole again

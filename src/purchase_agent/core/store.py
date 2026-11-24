@@ -258,7 +258,7 @@ class Store:
 
     def event_done(self, event_id: int, error: str | None = None) -> None:
         self.db.execute("UPDATE events SET processed_at = ?, error = ? WHERE id = ?", (_now(), error, event_id))
-        capture.record("webhook_processed", ids={"event_id": event_id}, payload={"error": error})
+        capture.record("webhook_processed", ids={"webhook_event_id": event_id}, payload={"error": error})
 
     # --- messages ---------------------------------------------------------------------------------
 
