@@ -201,7 +201,8 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     ended_by TEXT,                     -- what ended it (replace:<message>, expire:<message>, done:<message>, buyer)
     created_at TEXT NOT NULL,
     reminded_at TEXT,                  -- a promise's last reminder (or its Trader Questions row), when it went
-    reminders INTEGER NOT NULL DEFAULT 0  -- how many reminders a promise has had
+    reminders INTEGER NOT NULL DEFAULT 0,  -- how many reminders a promise has had (carried when it is postponed)
+    postponements INTEGER NOT NULL DEFAULT 0  -- how many times a promise was given a new time
 );
 CREATE INDEX IF NOT EXISTS memory_by_trader ON memory_facts (trader_key, ended_at);
 CREATE TABLE IF NOT EXISTS memory_cards (
@@ -217,7 +218,8 @@ CREATE TABLE IF NOT EXISTS memory_runs (
 );
 """
 MEMORY_COLUMNS = ("fact_id", "trader_key", "kind", "subject", "value", "scope", "said_at", "source_message_id", "quote",
-                  "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at")
+                  "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at", "reminders", "postponements")
+MEMORY_COUNTERS = ("reminders", "postponements")
 
 
 @dataclass
@@ -266,6 +268,8 @@ class Store:
             self.db.execute("ALTER TABLE memory_facts ADD COLUMN reminded_at TEXT")  # a store from memory's first phase
         if "reminders" not in {r["name"] for r in self.db.execute("PRAGMA table_info(memory_facts)")}:
             self.db.execute("ALTER TABLE memory_facts ADD COLUMN reminders INTEGER NOT NULL DEFAULT 0")
+        if "postponements" not in {r["name"] for r in self.db.execute("PRAGMA table_info(memory_facts)")}:
+            self.db.execute("ALTER TABLE memory_facts ADD COLUMN postponements INTEGER NOT NULL DEFAULT 0")
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(pushes)")}
         for column in ("lines", "label_numbers", "follow_up_category", "cost_inr REAL", "follow_up_cost_inr REAL", "delivery"):
             if column.split()[0] not in have:
@@ -745,7 +749,8 @@ class Store:
 
     def add_memory_fact(self, row: dict, chat_id: str | None = None) -> None:
         self.db.execute(f"INSERT OR IGNORE INTO memory_facts ({', '.join(MEMORY_COLUMNS)}) "
-                        f"VALUES ({', '.join(':' + c for c in MEMORY_COLUMNS)})", {c: row.get(c) for c in MEMORY_COLUMNS})
+                        f"VALUES ({', '.join(':' + c for c in MEMORY_COLUMNS)})",
+                        {c: row.get(c) or (0 if c in MEMORY_COUNTERS else None) for c in MEMORY_COLUMNS})
         capture.record("memory_changed", ids={"chat_id": chat_id, "message_id": row.get("source_message_id")},
                        payload={"change": "add", **{c: row.get(c) for c in MEMORY_COLUMNS}})
 

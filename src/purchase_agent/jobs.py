@@ -660,6 +660,7 @@ class Jobs:
                 self.counts[f"memory update failed: {type(result).__name__}"] += 1
                 continue
             self.counts.update(memory.apply_changes(self.store, key, chat, result.parsed.changes, new, now, c))
+            self.counts.update(memory.close_by_offers(self.store, key, chat, new, now))  # a backup to the writer
             self.store.set_memory_run(chat, new[-1].sent_at.isoformat(), now.isoformat())
             self.counts["memory updated"] += 1
         if work:

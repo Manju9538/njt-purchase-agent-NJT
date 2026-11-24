@@ -3,6 +3,7 @@ with an outcome and a tab, whatever fails, from exports and from the live webhoo
 sheet and no network: all stubs here."""
 
 import json
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1533,22 +1534,29 @@ def test_standing_terms_fill_an_offer_and_are_said_back(monkeypatch):
 def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     from purchase_agent.njt import memory
     store, key, quiet = Store(tmp_path / "m.db"), "919800000001", ["21:00", "08:00"]
-    cfg = {"reminder_after_days": 2, "reminders_max": 2}
+    cfg = {"reminder_after_days": 2, "reminders_max": 2, "reminder_hold_hours": 3}
     said = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)  # a Tuesday; "kal": due Wed 25 Nov 18:00
     m1 = _msg("m1", "inbound", "kal list bhejta hu", said)
     store.add_message(m1)
+    store.set_memory_run(key, said.isoformat(), said.isoformat())  # memory has read the chat
     memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
                                                    due="2026-11-25", quote="kal list bhejta hu")], [m1], said, cfg)
 
-    def due_at(day, hour):
-        return memory.reminders_due(store, datetime(2026, 11, day, hour, 0, tzinfo=IST_TZ), 24, quiet, cfg)
+    def due_at(day, hour, minute=0):
+        return memory.reminders_due(store, datetime(2026, 11, day, hour, minute, tzinfo=IST_TZ), 24, quiet, cfg)
 
     assert due_at(26, 10) == []  # the first reminder comes 2 days after its time (Fri 27 Nov 18:00)
     assert due_at(27, 22) == []  # due, but night
     first = due_at(28, 10)
     assert [d["number"] for d in first] == [1] and first[0]["inside"] is False, first  # their last message 4 days ago
-    store.add_message(_msg("m2", "inbound", "hello sir", datetime(2026, 11, 28, 9, 30, tzinfo=IST_TZ)))
+    store.add_message(_msg("m2", "inbound", "hello sir", datetime(2026, 11, 28, 6, 30, tzinfo=IST_TZ)))
+    assert due_at(28, 10) == []  # memory hasn't read their new message yet: it may be the delivery
+    store.set_memory_run(key, datetime(2026, 11, 28, 6, 30, tzinfo=IST_TZ).isoformat(), said.isoformat())
+    assert due_at(28, 9) == []  # they wrote under 3 hours ago: not in the middle of a conversation
     assert due_at(28, 10)[0]["inside"] is True  # they wrote today: plain text
+    store.add_ask("m2", key, "question", "Which models do you need?", "2026-11-28T06:30:00+05:30", status="needs_reply")
+    assert due_at(28, 10) == []  # NJT owes them an answer first
+    store.db.execute("UPDATE asks SET status = 'answered'")
     store.mark_reminded(first[0]["fact"]["fact_id"], datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ).isoformat(), "sent")
     assert due_at(28, 12) == []  # the second comes 2 days after the first's time (Sun 29 Nov 18:00)
     assert due_at(29, 19) == []  # due, but a Sunday: it waits for Monday
@@ -1561,6 +1569,68 @@ def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     assert not [f for f in store.memory_facts(key, gone.isoformat()) if f["kind"] == "promise"]  # dropped after the second
     assert [f for f in store.memory_facts(key, datetime(2026, 12, 1, 12, 0, tzinfo=IST_TZ).isoformat())
             if f["kind"] == "promise"]  # still remembered until then
+    store.close()
+
+
+def test_a_file_can_deliver_a_promise_and_it_is_postponed_twice_at_most(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    d0 = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)
+    said = _msg("m1", "inbound", "kal list bhejta hu", d0)
+    promise = _change(kind="promise", subject="stock list", value=None, scope=None, due="2026-11-25",
+                      quote="kal list bhejta hu")
+    memory.apply_changes(store, key, key, [promise], [said], d0, {})
+    sent = _msg("m2", "inbound", "", d0 + timedelta(days=1)).model_copy(update={"attachment_kind": "pdf", "msg_type": "document"})
+    counts = memory.apply_changes(store, key, key, [
+        _change(action="add", kind="stock", subject="5420", value="has", scope=None, source_message_id="m2", quote=""),
+        _change(action="done", kind="promise", subject="stock list", value=None, scope=None, source_message_id="m2",
+                quote="")], [sent], d0 + timedelta(days=1), {})
+    assert counts["memory: ended"] == 1 and counts["memory change dropped: quote not in the message"] == 1, counts
+    assert not [f for f in store.memory_facts(key, (d0 + timedelta(days=1)).isoformat()) if f["kind"] == "promise"]
+
+    def postpone(n, day):  # "Monday tak", "Wednesday tak", "Friday tak"
+        m = _msg(f"p{n}", "inbound", f"list {day} tak", d0 + timedelta(days=2 * n))
+        return memory.apply_changes(store, key, key, [_change(action="replace", kind="promise", subject="stock list",
+                                                              value=None, scope=None, due=f"2026-12-0{n + 1}",
+                                                              source_message_id=f"p{n}", quote=f"{day} tak")],
+                                    [m], d0 + timedelta(days=2 * n), {"postponements_max": 2})
+
+    memory.apply_changes(store, key, key, [promise.model_copy(update={"source_message_id": "q1"})],
+                         [said.model_copy(update={"message_id": "q1"})], d0, {})
+    store.mark_reminded(store.memory_facts(key, d0.isoformat())[0]["fact_id"], d0.isoformat(), "sent")
+    postpone(1, "Monday")
+    postpone(2, "Wednesday")
+    open_now = [f for f in store.memory_facts(key, (d0 + timedelta(days=4)).isoformat()) if f["kind"] == "promise"]
+    assert [(f["postponements"], f["reminders"]) for f in open_now] == [(2, 1)], open_now  # the reminder carried
+    counts = postpone(3, "Friday")
+    assert counts["memory: promise dropped, postponed too often"] == 1, counts
+    assert not [f for f in store.memory_facts(key, (d0 + timedelta(days=6)).isoformat()) if f["kind"] == "promise"]
+    store.close()
+
+
+def test_an_offer_of_the_promised_model_closes_it_and_the_writer_sees_what_was_sent(tmp_path):
+    from purchase_agent.njt import memory, replies
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    d0 = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)
+    said = _msg("m1", "inbound", "5420 aa jayega 2 din me, tab bhejta hu", d0)
+    memory.apply_changes(store, key, key, [_change(kind="promise", subject="5420 offer", value=None, scope=None,
+                                                   due="2026-11-26", quote="tab bhejta hu")], [said], d0, {})
+    other = _msg("m2", "inbound", "HP 840 G5 i5 8th 8/256 19k", d0 + timedelta(days=2))
+    offer = _msg("m3", "inbound", "dell 5420 i5 11th 8/256 22k", d0 + timedelta(days=3))
+    store.save_records([{"record_id": "m2-1", "message_id": "m2", "item_index": 1, "item": "HP 840 G5 i5-8 8/256"},
+                        {"record_id": "m3-1", "message_id": "m3", "item_index": 1, "item": "Dell 5420 i5-11 8/256"}])
+    text = memory.render_input([other, offer], store.memory_facts(key, d0.isoformat()), d0 + timedelta(days=3),
+                               lambda m: memory.describe(store, m))
+    assert "OPEN PROMISES:\n- [promise/5420 offer]" in text and "[read as: Dell 5420 i5-11 8/256]" in text, text
+    assert memory.close_by_offers(store, key, key, [other], d0 + timedelta(days=2)) == Counter()  # another model
+    closed = memory.close_by_offers(store, key, key, [other, offer], d0 + timedelta(days=3))
+    assert closed["memory: promise closed by an offer of its model"] == 1, closed
+    assert not store.memory_facts(key, (d0 + timedelta(days=3)).isoformat())
+    assert replies.promised(["stock list", "photos"]) == "stock list and photos"
+    assert replies.promised(["stock list", "photos", "5420 offer"], "hi") == "stock list, photos aur 5420 offer"
+    batches = memory.reminder_batches([{"chat_id": key, "inside": True, "number": 1, "fact": {"subject": "stock list"}},
+                                       {"chat_id": key, "inside": True, "number": 2, "fact": {"subject": "photos"}}])
+    assert len(batches) == 1 and len(batches[0]["facts"]) == 2 and batches[0]["number"] == 2, batches  # one message
     store.close()
 
 

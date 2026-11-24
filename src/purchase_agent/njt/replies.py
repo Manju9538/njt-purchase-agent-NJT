@@ -257,8 +257,15 @@ PROMISE_REMINDER = {"en": "Hello sir, any update on the {what} you mentioned?", 
                     "hi": "Sir, {what} ka kya update hai?"}
 
 
-def promise_reminder(what: str, lang: str = "en") -> str:
-    return PROMISE_REMINDER.get(lang, PROMISE_REMINDER["en"]).format(what=" ".join(str(what).split()))
+def promise_reminder(what: str | list[str], lang: str = "en") -> str:
+    """One reminder naming everything due in the chat ("the stock list and the photos")."""
+    return PROMISE_REMINDER.get(lang, PROMISE_REMINDER["en"]).format(what=promised(what, lang))
+
+
+def promised(what: str | list[str], lang: str = "en") -> str:
+    names = [" ".join(str(w).split()) for w in ([what] if isinstance(what, str) else what) if str(w).strip()]
+    joiner = " aur " if lang == "hi" else " and "
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + joiner + names[-1]
 
 
 def recap(records: list[dict], confirmation: str, lang: str = "en") -> str:

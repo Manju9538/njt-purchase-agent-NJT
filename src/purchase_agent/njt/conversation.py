@@ -1652,27 +1652,30 @@ class Conversation:
         c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
         if not (c.get("enabled") and c.get("reminders")):
             return
-        for due in memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
-                                        (self.s.alerts or {}).get("quiet_hours"), c):
-            f, chat = due["fact"], due["chat_id"]
+        due = memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
+                                   (self.s.alerts or {}).get("quiet_hours"), c)
+        for batch in memory.reminder_batches(due):  # one message names everything due in the chat
+            chat, facts = batch["chat_id"], batch["facts"]
             until = self.store.takeover_until(chat)
             if until and datetime.fromisoformat(until) > now:
                 continue  # a person has the chat: tried again after
-            what = f["subject"]
-            if due["inside"]:
-                made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(what, self.lang(chat, now)),
-                                 now, label_models=[what], reply_to=f["source_message_id"])
+            whats, lang = [f["subject"] for f in facts], self.lang(chat, now)
+            if batch["inside"]:
+                made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(whats, lang), now,
+                                 label_models=whats, reply_to=facts[0]["source_message_id"])
                 how = "sent" if made else "not drafted"
             elif c.get("reminder_template") and not chat.startswith(guardrails.GROUP):  # the DM number's templates
-                template = c["reminder_template"] + ("_hi" if self.lang(chat, now) == "hi" else "")  # their language
-                how = self._remind_by_template(chat, what, template, now)
+                template = c["reminder_template"] + ("_hi" if lang == "hi" else "")  # their language
+                how = self._remind_by_template(chat, replies.promised(whats, lang), template, now)
             else:
-                self.store.add_ask(f["source_message_id"], chat, "promise_due" if due["number"] == 1 else "promise_due_2",
-                                   f"Said they would send or do: {what}; the time has passed, no word yet. Outside "
-                                   f"WhatsApp's 24 hours: a person follows up", now.isoformat(), status="needs_reply",
-                                   action="the agent can't write outside the 24 hours")
+                self.store.add_ask(facts[0]["source_message_id"], chat,
+                                   "promise_due" if batch["number"] == 1 else "promise_due_2",
+                                   f"Said they would send or do: {replies.promised(whats)}; the time has passed, no word "
+                                   f"yet. Outside WhatsApp's 24 hours: a person follows up", now.isoformat(),
+                                   status="needs_reply", action="the agent can't write outside the 24 hours")
                 how = "for a person"
-            self.store.mark_reminded(f["fact_id"], now.isoformat(), how)
+            for f in facts:
+                self.store.mark_reminded(f["fact_id"], now.isoformat(), how)
             self._count(f"promise reminder: {how}")
 
     def _remind_by_template(self, chat: str, what: str, template: str, now: datetime) -> str:

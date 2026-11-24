@@ -313,7 +313,7 @@ def read_profile(llm: LLM, message: Message, context: list[Message], pushed: str
                      schema=TraderProfile, prompt_version=PROFILE_PROMPT_VERSION)
 
 
-MEMORY_PROMPT_VERSION = "memory_v1"  # memory (design 24 Nov 2026): what a trader said that will matter later
+MEMORY_PROMPT_VERSION = "memory_v2"  # v2: open promises judged against what was sent  # memory (design 24 Nov 2026): what a trader said that will matter later
 MEMORY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{MEMORY_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 

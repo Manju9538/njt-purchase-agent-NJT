@@ -428,7 +428,9 @@ memory:                               # per-trader memory (design 24 Nov 2026): 
   max_input_messages: 40              # the writer reads at most this many new messages of a chat
   stock_days: 7                       # "no 7th gen", "5420s coming": forgotten after this
   reminder_after_days: 2              # a promise's first reminder this long after its time (or after it was said, when it had none); the second as long after (Vishal, 24 Nov)
-  reminders_max: 2                    # reminders per promise; as long after the last with nothing, the promise is dropped
+  reminders_max: 2                    # reminders per promise, postponements included; as long after the last with nothing, the promise is dropped
+  postponements_max: 2                # a promise given a new time twice at most; the third time it is dropped (Vishal, 24 Nov)
+  reminder_hold_hours: 3              # no reminder within this long of the trader's last message (they are writing)
   reminder_template: null             # outside the trader's 24 hours: this template once Meta approves it (njt_promise_followup); null: a Trader Questions row
   card_max_chars: 1600                # the card the reader sees (about 400 tokens)
   context_hours: 48                   # phase 2: the reader sees this much of the chat
