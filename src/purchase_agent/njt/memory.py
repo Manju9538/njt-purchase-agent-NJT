@@ -175,22 +175,38 @@ def standing_terms(store, key: str, now: datetime) -> dict:
             if f["kind"] == "terms" and f["scope"] == "all_stock" and f["subject"] in ("gst_terms", "grade") and f["value"]}
 
 
-def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None) -> list[dict]:
-    """The promises whose time has come and whose one reminder hasn't gone: {fact, chat_id, inside} (inside: the
-    trader's 24 hours are open, so plain text can go; else a person follows up). Nothing in quiet hours (India
-    time) or on a Sunday: they wait for the morning."""
+def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None,
+                  cfg: dict | None = None) -> list[dict]:
+    """The promises whose next reminder has come (Vishal, 24 Nov): the first memory.reminder_after_days after the
+    promised time (or after it was said, when it had none), the next as long after, at most memory.reminders_max;
+    as long after the last, the promise expires (dropped). Each: {fact, chat_id, inside, number} (inside: the
+    trader's 24 hours are open, so plain text can go). Nothing in quiet hours (India time) or on a Sunday."""
+    cfg = cfg or {}
     local = now.astimezone(IST)
     if local.weekday() == 6 or _in_quiet(local, quiet_hours):
         return []
+    gap, most = _reminder_gap(cfg), int(cfg.get("reminders_max", 2))
     out = []
-    for f in store.due_promises(now.isoformat()):
+    for f in store.open_promises(now.isoformat()):
+        done = f.get("reminders") or 0
+        if done >= most or now < _promise_base(f) + gap * (done + 1):
+            continue
         m = store.get_message(f["source_message_id"]) if f["source_message_id"] else None
         if m is None:
             continue
         last = store.last_inbound_at(m.chat_id)
         inside = bool(last) and now - _aware(datetime.fromisoformat(last)) < timedelta(hours=window_hours)
-        out.append({"fact": f, "chat_id": m.chat_id, "inside": inside})
+        out.append({"fact": f, "chat_id": m.chat_id, "inside": inside, "number": done + 1})
     return out
+
+
+def _reminder_gap(cfg: dict) -> timedelta:
+    return timedelta(days=float(cfg.get("reminder_after_days", 2)))
+
+
+def _promise_base(f: dict) -> datetime:
+    """When a promise's reminders count from: its time, or when it was said."""
+    return _dt(f.get("due_at")) or _dt(f["said_at"])
 
 
 def _in_quiet(local: datetime, quiet_hours: list[str] | None) -> bool:
@@ -273,8 +289,8 @@ def _fact_line(f: dict) -> str:
 def _expires(kind: str, said: datetime, due: datetime | None, cfg: dict) -> str | None:
     if kind == "stock":
         return (max(said, due or said) + timedelta(days=int(cfg.get("stock_days", 7)))).isoformat()
-    if kind == "promise":
-        return ((due or said) + timedelta(days=int(cfg.get("promise_grace_days", 2)))).isoformat()
+    if kind == "promise":  # its reminders, then as long again: dropped (Vishal, 24 Nov)
+        return ((due or said) + _reminder_gap(cfg) * (int(cfg.get("reminders_max", 2)) + 1)).isoformat()
     return None
 
 

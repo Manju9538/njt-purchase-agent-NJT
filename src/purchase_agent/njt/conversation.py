@@ -1645,14 +1645,15 @@ class Conversation:
         return replies.language([m.text or "" for m in self.store.chat_messages(chat, now, 10) if m.direction == "inbound"])
 
     def remind_promises(self, now: datetime) -> None:
-        """Memory (design 24 Nov 2026): a trader's promise whose time has come gets one reminder: plain text inside
-        their 24 hours; outside, a Trader Questions row for a person (no template yet). Not in quiet hours, not on a
-        Sunday, not while a person has the chat."""
+        """Memory (design 24 Nov 2026): a trader's promise gets up to memory.reminders_max reminders, 2 days apart
+        (memory.reminders_due): plain text inside their 24 hours; outside, memory.reminder_template once Meta has
+        approved it, else a Trader Questions row for a person. Not in quiet hours, not on a Sunday, not while a person
+        has the chat."""
         c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
         if not (c.get("enabled") and c.get("reminders")):
             return
         for due in memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
-                                        (self.s.alerts or {}).get("quiet_hours")):
+                                        (self.s.alerts or {}).get("quiet_hours"), c):
             f, chat = due["fact"], due["chat_id"]
             until = self.store.takeover_until(chat)
             if until and datetime.fromisoformat(until) > now:
@@ -1662,14 +1663,44 @@ class Conversation:
                 made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(what, self.lang(chat, now)),
                                  now, label_models=[what], reply_to=f["source_message_id"])
                 how = "sent" if made else "not drafted"
+            elif c.get("reminder_template"):
+                how = self._remind_by_template(chat, what, c["reminder_template"], now)
             else:
-                self.store.add_ask(f["source_message_id"], chat, "promise_due",
+                self.store.add_ask(f["source_message_id"], chat, "promise_due" if due["number"] == 1 else "promise_due_2",
                                    f"Said they would send or do: {what}; the time has passed, no word yet. Outside "
                                    f"WhatsApp's 24 hours: a person follows up", now.isoformat(), status="needs_reply",
                                    action="the agent can't write outside the 24 hours")
                 how = "for a person"
             self.store.mark_reminded(f["fact_id"], now.isoformat(), how)
             self._count(f"promise reminder: {how}")
+
+    def _remind_by_template(self, chat: str, what: str, template: str, now: datetime) -> str:
+        """A promise's reminder outside the trader's 24 hours: the approved template, through the guardrails (only to
+        a trader opted in, Hard rule 1), recorded like every send."""
+        to = guardrails.address(chat)
+        greet = self.s.pushes.get("greet_as") or "Sir"
+        context = self._context(chat, now)
+        context.label_numbers = guardrails.label_numbers([what])
+        preview = f"Hi {greet} ji, following up on the {what} you mentioned."
+        if problems := guardrails.problems(guardrails.Outgoing(to, preview, "promise_reminder", template=True), context):
+            self._count(f"promise reminder blocked: {problems[0]}")
+            return f"blocked: {problems[0]}"
+        row = {"reply_id": f"{chat}-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}", "chat_id": chat, "phone": to,
+               "offer_ids": [], "action": "promise_reminder", "mode": "auto", "text": preview, "status": "sending",
+               "detail": f"template {template}", "created_at": now.isoformat(),
+               "label_numbers": sorted(context.label_numbers), "reply_to": None}
+        self.store.add_outgoing(row)
+        try:
+            provider_id = self.ch.send_template(to, template, self.s.pushes.get("language", "en"), [greet, what],
+                                                client_id=row["reply_id"])
+        except Exception as e:
+            self.store.update_outgoing(row["reply_id"], status="failed", detail=f"{type(e).__name__}: {e}"[:300])
+            return "template failed"
+        self.store.update_outgoing(row["reply_id"], status="sent", provider_message_id=provider_id, sent_at=now.isoformat())
+        self.store.add_message(Message(message_id=provider_id, source="live", chat_id=chat, chat_name=to,
+                                       sender="NJT agent", sender_role="agent", direction="outbound", sent_at=now,
+                                       text=preview, msg_type="text"))
+        return "template sent"
 
     def _seed(self, chat: str) -> int:
         """Which phrasing comes next: the chat's messages so far, so two in a row differ."""

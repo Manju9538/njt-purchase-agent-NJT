@@ -1530,24 +1530,37 @@ def test_standing_terms_fill_an_offer_and_are_said_back(monkeypatch):
     assert line.count("(as you mentioned)") == 2, line
 
 
-def test_a_promise_is_reminded_once_never_at_night(tmp_path):
+def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     from purchase_agent.njt import memory
     store, key, quiet = Store(tmp_path / "m.db"), "919800000001", ["21:00", "08:00"]
-    said = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)  # a Monday
+    cfg = {"reminder_after_days": 2, "reminders_max": 2}
+    said = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)  # a Tuesday; "kal": due Wed 25 Nov 18:00
     m1 = _msg("m1", "inbound", "kal list bhejta hu", said)
     store.add_message(m1)
     memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
-                                                   due="2026-11-25", quote="kal list bhejta hu")], [m1], said, {})
-    assert memory.reminders_due(store, said + timedelta(hours=2), 24, quiet) == []  # not due yet
-    assert memory.reminders_due(store, datetime(2026, 11, 25, 22, 0, tzinfo=IST_TZ), 24, quiet) == []  # due, but night
-    morning = datetime(2026, 11, 26, 10, 0, tzinfo=IST_TZ)
-    due = memory.reminders_due(store, morning, 24, quiet)
-    assert len(due) == 1 and due[0]["inside"] is False, due  # their last message 2 days ago: a person follows up
-    store.add_message(_msg("m2", "inbound", "hello sir", morning - timedelta(minutes=30)))
-    due = memory.reminders_due(store, morning, 24, quiet)
-    assert due[0]["inside"] is True and due[0]["chat_id"] == "919800000001", due  # they wrote today: plain text
-    store.mark_reminded(due[0]["fact"]["fact_id"], morning.isoformat(), "sent")
-    assert memory.reminders_due(store, morning + timedelta(hours=1), 24, quiet) == []  # once
+                                                   due="2026-11-25", quote="kal list bhejta hu")], [m1], said, cfg)
+
+    def due_at(day, hour):
+        return memory.reminders_due(store, datetime(2026, 11, day, hour, 0, tzinfo=IST_TZ), 24, quiet, cfg)
+
+    assert due_at(26, 10) == []  # the first reminder comes 2 days after its time (Fri 27 Nov 18:00)
+    assert due_at(27, 22) == []  # due, but night
+    first = due_at(28, 10)
+    assert [d["number"] for d in first] == [1] and first[0]["inside"] is False, first  # their last message 4 days ago
+    store.add_message(_msg("m2", "inbound", "hello sir", datetime(2026, 11, 28, 9, 30, tzinfo=IST_TZ)))
+    assert due_at(28, 10)[0]["inside"] is True  # they wrote today: plain text
+    store.mark_reminded(first[0]["fact"]["fact_id"], datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ).isoformat(), "sent")
+    assert due_at(28, 12) == []  # the second comes 2 days after the first's time (Sun 29 Nov 18:00)
+    assert due_at(29, 19) == []  # due, but a Sunday: it waits for Monday
+    second = due_at(30, 9)
+    assert [d["number"] for d in second] == [2], second
+    store.mark_reminded(second[0]["fact"]["fact_id"], datetime(2026, 11, 30, 9, 0, tzinfo=IST_TZ).isoformat(), "sent")
+    assert due_at(30, 16) == []  # no third
+    gone = datetime(2026, 12, 1, 19, 0, tzinfo=IST_TZ)
+    assert memory.reminders_due(store, gone, 24, quiet, cfg) == []
+    assert not [f for f in store.memory_facts(key, gone.isoformat()) if f["kind"] == "promise"]  # dropped after the second
+    assert [f for f in store.memory_facts(key, datetime(2026, 12, 1, 12, 0, tzinfo=IST_TZ).isoformat())
+            if f["kind"] == "promise"]  # still remembered until then
     store.close()
 
 

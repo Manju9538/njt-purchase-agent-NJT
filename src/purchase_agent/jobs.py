@@ -311,7 +311,7 @@ class Jobs:
         c = self._memory_cfg()
         if c.get("enabled"):
             return self.store.chat_context(m.chat_id, m.sent_at, float(c.get("context_hours", 48)),
-                                           int(c.get("context_max", 30)), int(c.get("context_min", 6)))
+                                           int(c.get("context_max", 50)), int(c.get("context_min", 6)))
         return self.store.chat_messages(m.chat_id, m.sent_at, self.window)
 
     def _background(self, m: Message) -> str | None:
@@ -997,7 +997,8 @@ ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT 
              "best_price": "NJT's best price", "payment_pickup_po": "Payment, pickup or PO",
              "photos_inspection": "Photos or inspection", "other": "General question",
              "call_request": "Asks for a call", "referral": "Another number to contact",
-             "promise_due": "Promised something, no word yet"}  # DEC-153
+             "promise_due": "Promised something, no word yet",
+             "promise_due_2": "Promised something, reminded once, no word yet"}  # DEC-153
 WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
                  "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
 SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")
