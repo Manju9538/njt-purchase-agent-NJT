@@ -411,8 +411,8 @@ capture:                              # the data capture (logging design, 23 Nov
   enabled: false                      # on: serve and jobs write the hourly files below
   dir: data/capture                   # YYYY/MM/DD/HH-<host>-<pid>.jsonl, UTC; never deleted
   retention_years: 10                 # governance-mode Object Lock on every raw and media object uploaded
-  destinations: []                    # [{name, bucket, region, prefix, enabled}]: the buckets the shipper uploads to,
-                                      # e.g. {name: vero, bucket: <name>, region: ap-south-1, prefix: "", enabled: true}
+  destinations:                       # the buckets the shipper uploads to; enabled: false stops one (its files stay local)
+    - {name: vero, bucket: vero-njt-capture, region: ap-south-1, prefix: "", enabled: true}  # Vero's (Vishal, 24 Nov)
   ship_every_seconds: 300
   backlog_warn_hours: 3               # a warning when the oldest file not yet shipped is older
   disk_warn_gb: 2                     # a warning when free disk drops below
