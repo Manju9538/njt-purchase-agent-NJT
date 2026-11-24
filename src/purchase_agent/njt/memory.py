@@ -201,6 +201,45 @@ def _in_quiet(local: datetime, quiet_hours: list[str] | None) -> bool:
     return now >= start or now < end if start > end else start <= now < end
 
 
+def summary(store, key: str, now: datetime, limit: int = 500) -> str:
+    """The Traders tab's memory cell: what the trader told us that still holds, newest first, one line each (buyers'
+    own notes are in their column)."""
+    text = ""
+    for f in sorted(store.memory_facts(key, now.isoformat()), key=lambda f: f["said_at"], reverse=True):
+        if f["kind"] == "buyer_note":
+            continue
+        line = _fact_line(f)
+        if len(text) + len(line) + 1 > limit:
+            break
+        text += line + "\n"
+    return text.rstrip()
+
+
+def sync_buyer_notes(store, rows: list[dict], now: datetime) -> Counter:
+    """The Traders tab's memory_notes column: a buyer's note is the trader's buyer_note fact; a changed cell replaces
+    it, an emptied one ends it. No AI."""
+    counts: Counter = Counter()
+    now_iso = now.isoformat()
+    for row in rows:
+        key = _phone(row.get("phone"))
+        if not key:
+            continue
+        note = " ".join(str(row.get("memory_notes") or "").split())[:1000]
+        current = [f for f in store.memory_facts(key, now_iso) if f["kind"] == "buyer_note"]
+        if [f["value"] for f in current] == ([note] if note else []):
+            continue
+        for f in current:
+            store.end_memory_fact(f["fact_id"], now_iso, "buyer")
+            counts["memory: buyer note ended"] += 1
+        if note:
+            store.add_memory_fact({"fact_id": hashlib.sha1(f"{key}|buyer_note|{note}|{now_iso}".encode()).hexdigest()[:20],
+                                   "trader_key": key, "kind": "buyer_note", "subject": "note", "value": note, "scope": None,
+                                   "said_at": now_iso, "source_message_id": None, "quote": None, "origin": "buyer_note",
+                                   "due_at": None, "expires_at": None, "created_at": now_iso})
+            counts["memory: buyer note"] += 1
+    return counts
+
+
 def open_offers(offers: list[dict]) -> str:
     """The chat's open offers as the reader sees them: the item as recorded, where it stands, what is still asked."""
     lines = []
@@ -227,7 +266,8 @@ def _fact_line(f: dict) -> str:
     scope = {"all_stock": " on all their stock", "some": " on some stock"}.get(f["scope"] or "", "")
     if f["kind"] == "deals" and subject != "left_business":
         return f"Deals, {subject}: {WORDS.get(value, value)} ({when})"
-    return f"{NAMES.get(subject, subject).capitalize()}: {WORDS.get(value, value) or 'yes'}{scope} ({when})"
+    name = NAMES.get(subject, subject)
+    return f"{name[:1].upper()}{name[1:]}: {WORDS.get(value, value) or 'yes'}{scope} ({when})"
 
 
 def _expires(kind: str, said: datetime, due: datetime | None, cfg: dict) -> str | None:

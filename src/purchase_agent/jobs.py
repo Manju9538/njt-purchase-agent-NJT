@@ -845,7 +845,7 @@ def _groups_on() -> bool:
 def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     """The tabs a pass needs from the buyers. Nothing else is touched, so run_once reads them while the messages
     are read (DEC-070). The Trader Groups tab only with groups.enabled (DEC-125)."""
-    sheet.ensure("Traders", TRADERS)
+    sheet.ensure("Traders", _traders_header())
     groups = [TRADER_GROUPS_TAB] if _groups_on() else []
     if groups:
         sheet.ensure(TRADER_GROUPS_TAB, TRADER_GROUPS)
@@ -921,9 +921,24 @@ def _capture_sheet_edits(tabs: dict[str, list[dict]]) -> None:
         capture.record("error", payload={"where": "buyers' edits", "error": f"{type(e).__name__}: {str(e)[:500]}"})
 
 
+MEMORY_TRADER_COLUMNS = ("memory", "memory_notes")  # memory: the agent's summary; a buyer's notes, which feed memory
+
+
+def _memory_on() -> bool:
+    c = getattr(get_settings(), "memory", None)
+    return isinstance(c, dict) and bool(c.get("enabled"))
+
+
+def _traders_header() -> tuple[str, ...]:
+    """The Traders tab's columns: with memory on, its two columns at the end (added to NJT's tab only then)."""
+    return (*TRADERS, *MEMORY_TRADER_COLUMNS) if _memory_on() else TRADERS
+
+
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
     _capture_sheet_edits(tabs)
+    if _memory_on():  # a buyer's notes on the Traders tab feed memory
+        talk.counts.update(memory.sync_buyer_notes(talk.store, tabs.get("Traders") or [], datetime.now(IST)))
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
     talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
@@ -1102,6 +1117,14 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
             sheet.append("Traders", {"phone": f"+{o['phone']}", "opted_in": False, "notes": note})  # so NJT sees it
         print(f"sheet tab Traders: …{o['phone'][-4:]} opted out")
         store.mark_opt_outs_synced([o["phone"]])
+    if _memory_on():  # memory: each trader's summary on their row, when it changed
+        stamp = datetime.now(IST)
+        for key in store.memory_trader_keys():
+            text = memory.summary(store, key, stamp)
+            if text == (store.memory_card_written(key) or ""):
+                continue
+            if key.startswith(GROUP) or _set_trader(sheet, key, {"memory": text}):
+                store.set_memory_card(key, text, stamp.isoformat())  # a number with no Traders row: never a new row
     for u in store.unsynced_trader_updates():  # DEC-098: what traders said about their business, with a dated note
         note = u["note"]
         if not _set_trader(sheet, u["phone"], {**u["fields"], "notes": lambda old, note=note: f"{old}; {note}" if old else note}):

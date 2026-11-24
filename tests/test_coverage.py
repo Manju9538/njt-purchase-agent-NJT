@@ -1549,3 +1549,23 @@ def test_a_promise_is_reminded_once_never_at_night(tmp_path):
     store.mark_reminded(due[0]["fact"]["fact_id"], morning.isoformat(), "sent")
     assert memory.reminders_due(store, morning + timedelta(hours=1), 24, quiet) == []  # once
     store.close()
+
+
+def test_buyer_notes_feed_memory_and_the_summary_keeps_them_apart(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    m1 = _msg("m1", "inbound", "sab rate +gst hota hai", now - timedelta(days=1))
+    memory.apply_changes(store, key, key, [_change()], [m1], now - timedelta(days=1), {})
+    row = {"phone": "+91 98000 00001", "memory_notes": "Prefers a call after 12. Spoke on 22 Nov."}
+    memory.sync_buyer_notes(store, [row], now)
+    card = memory.card(store, key, key, now, {})
+    assert "Buyer's note: Prefers a call after 12" in card and "GST terms" in card, card
+    assert "Buyer's note" not in memory.summary(store, key, now) and "GST terms" in memory.summary(store, key, now)
+    memory.sync_buyer_notes(store, [row], now + timedelta(minutes=1))  # unchanged: nothing new
+    memory.sync_buyer_notes(store, [{**row, "memory_notes": "Moved to Pune."}], now + timedelta(minutes=2))
+    notes = [f["value"] for f in store.memory_facts(key, (now + timedelta(minutes=3)).isoformat()) if f["kind"] == "buyer_note"]
+    assert notes == ["Moved to Pune."], notes  # a changed note replaces the old one
+    memory.sync_buyer_notes(store, [{**row, "memory_notes": ""}], now + timedelta(minutes=4))
+    assert not [f for f in store.memory_facts(key, (now + timedelta(minutes=5)).isoformat()) if f["kind"] == "buyer_note"]
+    store.close()

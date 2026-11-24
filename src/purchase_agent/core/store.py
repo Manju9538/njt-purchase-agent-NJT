@@ -203,6 +203,11 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     reminded_at TEXT                   -- a promise's one reminder (or its Trader Questions row), when it went
 );
 CREATE INDEX IF NOT EXISTS memory_by_trader ON memory_facts (trader_key, ended_at);
+CREATE TABLE IF NOT EXISTS memory_cards (
+    trader_key TEXT PRIMARY KEY,       -- the summary last written to the trader's row on the Traders tab
+    text TEXT NOT NULL,
+    written_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memory_runs (
     chat_id TEXT PRIMARY KEY,          -- how far memory has read each chat
     covered_until TEXT,                -- the newest message read
@@ -758,6 +763,17 @@ class Store:
     def mark_reminded(self, fact_id: str, at: str, how: str) -> None:
         self.db.execute("UPDATE memory_facts SET reminded_at = ? WHERE fact_id = ?", (at, fact_id))
         capture.record("memory_changed", ids={"fact_id": fact_id}, payload={"change": "reminded", "at": at, "how": how})
+
+    def memory_trader_keys(self) -> list[str]:
+        return [r["trader_key"] for r in self.db.execute("SELECT DISTINCT trader_key FROM memory_facts ORDER BY trader_key")]
+
+    def memory_card_written(self, trader_key: str) -> str | None:
+        row = self.db.execute("SELECT text FROM memory_cards WHERE trader_key = ?", (trader_key,)).fetchone()
+        return row["text"] if row else None
+
+    def set_memory_card(self, trader_key: str, text: str, at: str) -> None:
+        self.db.execute("INSERT INTO memory_cards (trader_key, text, written_at) VALUES (?, ?, ?) ON CONFLICT (trader_key) "
+                        "DO UPDATE SET text = excluded.text, written_at = excluded.written_at", (trader_key, text, at))
 
     def memory_runs(self) -> dict[str, dict]:
         return {r["chat_id"]: dict(r) for r in self.db.execute("SELECT * FROM memory_runs").fetchall()}
