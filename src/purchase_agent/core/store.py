@@ -199,7 +199,8 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     expires_at TEXT,                   -- stock and promises go stale
     ended_at TEXT,
     ended_by TEXT,                     -- what ended it (replace:<message>, expire:<message>, done:<message>, buyer)
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    reminded_at TEXT                   -- a promise's one reminder (or its Trader Questions row), when it went
 );
 CREATE INDEX IF NOT EXISTS memory_by_trader ON memory_facts (trader_key, ended_at);
 CREATE TABLE IF NOT EXISTS memory_runs (
@@ -255,6 +256,8 @@ class Store:
             self.db.execute("ALTER TABLE chats ADD COLUMN quiet_seconds INTEGER")  # a store from before 26 Oct
         if "about" not in {r["name"] for r in self.db.execute("PRAGMA table_info(asks)")}:
             self.db.execute("ALTER TABLE asks ADD COLUMN about TEXT")  # a store from before 26 Oct
+        if "reminded_at" not in {r["name"] for r in self.db.execute("PRAGMA table_info(memory_facts)")}:
+            self.db.execute("ALTER TABLE memory_facts ADD COLUMN reminded_at TEXT")  # a store from memory's first phase
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(pushes)")}
         for column in ("lines", "label_numbers", "follow_up_category", "cost_inr REAL", "follow_up_cost_inr REAL", "delivery"):
             if column.split()[0] not in have:
@@ -743,6 +746,18 @@ class Store:
                         (at, by, fact_id))
         capture.record("memory_changed", ids={"chat_id": chat_id}, payload={"change": "end", "fact_id": fact_id,
                                                                             "at": at, "by": by})
+
+    def due_promises(self, now: str) -> list[dict]:
+        """Promises with a time that has come, not reminded yet, not ended or expired."""
+        when = datetime.fromisoformat(now)
+        rows = self.db.execute("SELECT * FROM memory_facts WHERE kind = 'promise' AND ended_at IS NULL "
+                               "AND reminded_at IS NULL AND due_at IS NOT NULL ORDER BY due_at").fetchall()
+        return [dict(r) for r in rows if datetime.fromisoformat(r["due_at"]) <= when
+                and (not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when)]
+
+    def mark_reminded(self, fact_id: str, at: str, how: str) -> None:
+        self.db.execute("UPDATE memory_facts SET reminded_at = ? WHERE fact_id = ?", (at, fact_id))
+        capture.record("memory_changed", ids={"fact_id": fact_id}, payload={"change": "reminded", "at": at, "how": how})
 
     def memory_runs(self) -> dict[str, dict]:
         return {r["chat_id"]: dict(r) for r in self.db.execute("SELECT * FROM memory_runs").fetchall()}

@@ -114,6 +114,12 @@ def channel(s: Settings) -> Channel:
     return _CHANNELS[key]
 
 
+def _memory_args(background: str | None, standing: dict | None) -> dict:
+    """What memory adds to a reading (nothing while it is off: the reader reads as before)."""
+    return {**({"background": background} if background is not None else {}),
+            **({"standing": standing} if standing else {})}
+
+
 def _digits(number: str | None) -> str:
     return "".join(c for c in number or "" if c.isdigit())
 
@@ -140,7 +146,8 @@ class Jobs:
         self.drive = drive  # media.store gdrive: stored files are copied to the media folder, and the sheet links those (S9)
         self.quotations = quotation_folder(s)  # DEC-091: each lot's quotation copied to NJ Quotations, when set
         self.talk = Conversation(s, store, ch)
-        self.talk.drafter = lambda m, context: draft_reply(self.pipe.llm, m, context)  # plain questions (DEC-046)
+        self.talk.drafter = lambda m, context: draft_reply(  # plain questions (DEC-046); with memory on, the card too
+            self.pipe.llm, m, context, **({"background": bg} if (bg := self._background(m)) is not None else {}))
         self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
         self.talk.newer = lambda chat: chat in self._busy(count=False)  # right before each send (DEC-132)
         self.pushes = Pushes(s, store, ch, self.talk)
@@ -188,6 +195,8 @@ class Jobs:
         self.talk.busy = self._busy()
         self.talk.drafts(self._sheet(), now)
         self.talk.step(now)
+        if self.talk.sheet_read and self.talk.sending_enabled:  # memory: a trader's promise fallen due (once)
+            self.talk.remind_promises(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
             self.pushes.scheduled(self.pipe.demand, now)  # pushes.schedule: 10:00 only since DEC-148 (DEC-096)
@@ -274,15 +283,16 @@ class Jobs:
                     continue
                 m, fetched = self._prepare(self.store.get_message(m.message_id) or m)
                 if fetched:  # a file still only at the provider: the loop tries again, then reads it
-                    todo.append((m, self._context(m), self._asked(m.chat_id), self._background(m)))
+                    todo.append((m, self._context(m), self._asked(m.chat_id), self._background(m), self._standing(m)))
         if not todo:
             return
         pipe = self.pipe  # built here, once, not in the threads
 
-        def read(m: Message, context: list[Message], asked: str | None, background: str | None) -> list[Record] | Exception:
+        def read(m: Message, context: list[Message], asked: str | None, background: str | None,
+                 standing: dict | None) -> list[Record] | Exception:
             try:
                 with capture.context(chat_id=m.chat_id, message_id=m.message_id):  # in this thread: its AI calls are tied to it
-                    return pipe.process(m, context, asked, **({"background": background} if background is not None else {}))
+                    return pipe.process(m, context, asked, **_memory_args(background, standing))
             except Exception as e:  # the loop records it, as if read there
                 return e
 
@@ -318,6 +328,17 @@ class Jobs:
             self.counts[f"memory card failed: {type(e).__name__}"] += 1
             return None
         return f"TRADER MEMORY:\n{card or '(nothing yet)'}\n\nOPEN OFFERS:\n{offers or '(none)'}"
+
+    def _standing(self, m: Message) -> dict | None:
+        """With memory on and memory.standing_terms: the GST terms and grade the trader said for all their stock."""
+        c = self._memory_cfg()
+        if not (c.get("enabled") and c.get("standing_terms")):
+            return None
+        try:
+            return memory.standing_terms(self.store, memory.trader_key(m.chat_id, self.talk.group_rows, self.store),
+                                         memory._aware(m.sent_at)) or None
+        except Exception:
+            return None
 
     def _asked(self, chat: str) -> str | None:
         """DEC-076: the question the trader may be answering: the agent's sent message an offer still waits on. With
@@ -543,9 +564,8 @@ class Jobs:
         try:
             if isinstance(read, Exception):
                 raise read
-            background = None if read is not None else self._background(m)
             records = read if read is not None else self.pipe.process(
-                m, self._context(m), self._asked(m.chat_id), **({"background": background} if background is not None else {}))
+                m, self._context(m), self._asked(m.chat_id), **_memory_args(self._background(m), self._standing(m)))
         except Exception as e:  # last-resort guard, as in pipeline.py: the message still gets a record
             records = [self.pipe.decided(self.pipe._failed(m, "", "processing", e))]
         if not fetched:  # never link the provider's copy: it needs the API key, and expires (spec §11)
@@ -961,7 +981,8 @@ def sync_po_tracking(s: Settings, sheet: GoogleSheet) -> None:
 ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT needs", "our_price": "NJT's price",
              "best_price": "NJT's best price", "payment_pickup_po": "Payment, pickup or PO",
              "photos_inspection": "Photos or inspection", "other": "General question",
-             "call_request": "Asks for a call", "referral": "Another number to contact"}  # DEC-153
+             "call_request": "Asks for a call", "referral": "Another number to contact",
+             "promise_due": "Promised something, no word yet"}  # DEC-153
 WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
                  "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
 SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")

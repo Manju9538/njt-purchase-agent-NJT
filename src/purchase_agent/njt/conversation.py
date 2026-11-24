@@ -64,7 +64,7 @@ from purchase_agent.core.message import Message
 from purchase_agent.core import capture
 from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
-from purchase_agent.njt import guardrails, lots, plain, replies
+from purchase_agent.njt import guardrails, lots, memory, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.vocabulary import MODEL_FAMILIES, CpuTier
 from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
@@ -1637,7 +1637,39 @@ class Conversation:
             str(self.s.conversation.get("reply_language") or "auto").lower())
         if fixed:
             return fixed
+        if (self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}).get("enabled"):
+            key = memory.trader_key(chat, self.group_rows, self.store)  # what the trader said about language
+            said = {f["subject"]: f["value"] for f in self.store.memory_facts(key, now.isoformat()) if f["kind"] == "profile"}
+            if spoken := LANGUAGES.get({"hindi": "hinglish"}.get(said.get("language"), said.get("language") or "")):
+                return spoken
         return replies.language([m.text or "" for m in self.store.chat_messages(chat, now, 10) if m.direction == "inbound"])
+
+    def remind_promises(self, now: datetime) -> None:
+        """Memory (design 24 Nov 2026): a trader's promise whose time has come gets one reminder: plain text inside
+        their 24 hours; outside, a Trader Questions row for a person (no template yet). Not in quiet hours, not on a
+        Sunday, not while a person has the chat."""
+        c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
+        if not (c.get("enabled") and c.get("reminders")):
+            return
+        for due in memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
+                                        (self.s.alerts or {}).get("quiet_hours")):
+            f, chat = due["fact"], due["chat_id"]
+            until = self.store.takeover_until(chat)
+            if until and datetime.fromisoformat(until) > now:
+                continue  # a person has the chat: tried again after
+            what = f["subject"]
+            if due["inside"]:
+                made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(what, self.lang(chat, now)),
+                                 now, label_models=[what], reply_to=f["source_message_id"])
+                how = "sent" if made else "not drafted"
+            else:
+                self.store.add_ask(f["source_message_id"], chat, "promise_due",
+                                   f"Said they would send or do: {what}; the time has passed, no word yet. Outside "
+                                   f"WhatsApp's 24 hours: a person follows up", now.isoformat(), status="needs_reply",
+                                   action="the agent can't write outside the 24 hours")
+                how = "for a person"
+            self.store.mark_reminded(f["fact_id"], now.isoformat(), how)
+            self._count(f"promise reminder: {how}")
 
     def _seed(self, chat: str) -> int:
         """Which phrasing comes next: the chat's messages so far, so two in a row differ."""

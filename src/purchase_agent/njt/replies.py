@@ -244,9 +244,21 @@ def recap_line(r: dict, price: bool = True) -> str:
             parts.append(f"{name}: {meaning}")
     if r.get("qty"):
         parts.append(f"{r['qty']} pcs")
+    flags = str(r.get("flags") or "")
+    if "condition_from_memory" in flags and r.get("condition") in ("grade_a", "as_is"):  # memory: said back
+        parts.append(f"{'Grade A' if r['condition'] == 'grade_a' else 'As Is'} (as you mentioned)")
     if price and r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
-        parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}")
+        said = " (as you mentioned)" if "gst_terms_from_memory" in flags else ""
+        parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}{said}")
     return ", ".join(parts)
+
+
+PROMISE_REMINDER = {"en": "Hello sir, any update on the {what} you mentioned?",  # memory: once, when it falls due
+                    "hi": "Sir, {what} ka kya update hai?"}
+
+
+def promise_reminder(what: str, lang: str = "en") -> str:
+    return PROMISE_REMINDER.get(lang, PROMISE_REMINDER["en"]).format(what=" ".join(str(what).split()))
 
 
 def recap(records: list[dict], confirmation: str, lang: str = "en") -> str:

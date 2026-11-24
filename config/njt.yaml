@@ -169,6 +169,7 @@ autonomy:                             # off | suggest | approve | auto
   declined_reply: auto                # DEC-056: the trader declines: "No problem sir, do share if anything else comes up"
   winning_reply: auto                 # DEC-072: an offer that reaches Winning on the trader's own price (revised or new, after its Grade A checks): the accepted reply's words (commits nothing)
   ask_best_price: auto                # DEC-046: "thoda badhao" after our counter: "please share your best price for ...", once per counter
+  promise_reminder: auto              # memory: one reminder when a trader's promise falls due (inside their 24 hours)
   llm_reply: approve                  # DEC-046: a plain question the LLM can answer from the facts in prompt reply_v1: a draft a buyer approves (pilot week 1); auto once buyers approve them unchanged
   document_items: suggest             # PDF/Excel items never get automatic counters
   requirement_list: auto              # the full list, after a reply to a push that showed "+N more", or "LIST"

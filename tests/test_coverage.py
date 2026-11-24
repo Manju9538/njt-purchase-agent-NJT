@@ -16,6 +16,7 @@ from purchase_agent.core.store import Store
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import DocumentExtraction, DocumentItem, ExtractedItem, MessageExtraction
+from purchase_agent.njt.pricing import PriceResult
 
 from purchase_agent.config import get_settings as _config_settings
 
@@ -1503,6 +1504,48 @@ def test_an_item_from_the_chats_history_goes_to_a_person(monkeypatch):
     monkeypatch.setattr(pipeline, "extract", reading(False))
     lifted = pipe.process(message, [], None, background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)")
     assert lifted[0].outcome == "needs_human" and "item_not_in_message" in lifted[0].flags, lifted[0]
+    assert lifted[0].reason.startswith("an item not in this message"), lifted[0].reason  # the guard, not a failure
     monkeypatch.setattr(pipeline, "extract", reading(True))
     answer = pipe.process(message, [], None, background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n- Dell 5490 (open)")
     assert "item_not_in_message" not in answer[0].flags, answer[0]  # pointing back to its offer is fine
+
+
+def test_standing_terms_fill_an_offer_and_are_said_back(monkeypatch):
+    from purchase_agent.njt import replies
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    unstated = {**ITEM, "gst_terms": "unknown", "condition_norm": "unknown"}
+    stated = {**ITEM, "item_index": 2, "gst_terms": "cash", "condition_norm": "unknown"}
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**unstated), ExtractedItem(**stated)], asks=[]),
+        from_cache=True, model="stub", prompt_version="extract_v17", usage=None))
+    pipe = pipeline.Pipeline(get_settings(), SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+    first, second = pipe.process(_msg("m1", "inbound", "5490 i5 8th 8/256 17.5", now), [], None,
+                                 background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)",
+                                 standing={"gst_terms": "plus_gst", "grade": "grade_a"})
+    assert first.gst_terms == "plus_gst" and first.condition == "grade_a", first
+    assert "gst_terms_from_memory" in first.flags and "condition_from_memory" in first.flags, first.flags
+    assert second.gst_terms == "cash" and "gst_terms_from_memory" not in second.flags  # what the offer says wins
+    line = replies.recap_line({**first.model_dump(), "their_price_inr": 17500})
+    assert line.count("(as you mentioned)") == 2, line
+
+
+def test_a_promise_is_reminded_once_never_at_night(tmp_path):
+    from purchase_agent.njt import memory
+    store, key, quiet = Store(tmp_path / "m.db"), "919800000001", ["21:00", "08:00"]
+    said = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)  # a Monday
+    m1 = _msg("m1", "inbound", "kal list bhejta hu", said)
+    store.add_message(m1)
+    memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
+                                                   due="2026-11-25", quote="kal list bhejta hu")], [m1], said, {})
+    assert memory.reminders_due(store, said + timedelta(hours=2), 24, quiet) == []  # not due yet
+    assert memory.reminders_due(store, datetime(2026, 11, 25, 22, 0, tzinfo=IST_TZ), 24, quiet) == []  # due, but night
+    morning = datetime(2026, 11, 26, 10, 0, tzinfo=IST_TZ)
+    due = memory.reminders_due(store, morning, 24, quiet)
+    assert len(due) == 1 and due[0]["inside"] is False, due  # their last message 2 days ago: a person follows up
+    store.add_message(_msg("m2", "inbound", "hello sir", morning - timedelta(minutes=30)))
+    due = memory.reminders_due(store, morning, 24, quiet)
+    assert due[0]["inside"] is True and due[0]["chat_id"] == "919800000001", due  # they wrote today: plain text
+    store.mark_reminded(due[0]["fact"]["fact_id"], morning.isoformat(), "sent")
+    assert memory.reminders_due(store, morning + timedelta(hours=1), 24, quiet) == []  # once
+    store.close()

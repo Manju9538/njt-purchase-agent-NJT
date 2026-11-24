@@ -202,11 +202,11 @@ class Pipeline:
                          "status": "needs_human", "reason": f"{what} failed: {type(e).__name__}: {e}"[:300], **extra})
 
     def process(self, m: Message, context: list[Message], asked: str | None = None,
-                background: str | None = None) -> list[Record]:
+                background: str | None = None, standing: dict | None = None) -> list[Record]:
         """At least one record per inbound message, whatever fails (coverage invariant), each with
         its outcome and tab. asked: the question an offer in this chat waits on (DEC-076). background: with memory
         on, the trader's memory and the chat's open offers, for the reader."""
-        records = self._records(m, context, asked, background)
+        records = self._records(m, context, asked, background, standing)
         usable_text = any(r.item_index is not None for r in records)  # the text (or caption) held an offer
         return [self.decided(r, usable_text) for r in records]
 
@@ -223,7 +223,7 @@ class Pipeline:
         return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
 
     def _records(self, m: Message, context: list[Message], asked: str | None = None,
-                 background: str | None = None) -> list[Record]:
+                 background: str | None = None, standing: dict | None = None) -> list[Record]:
         if m.deleted:
             return [Record(**self._base(m), status="deleted")]
         records, listed = [], None
@@ -260,7 +260,10 @@ class Pipeline:
         batch = not list_items and any(normalise(it, self.s.pricing).lot_price_inr is not None for it in ex.items)
         if text_list or batch:  # a lot pasted as text, or priced as a whole: quoted on the Lots tab (DEC-061, DEC-094)
             return records + self._text_lot(m, ex.items, versions, text_list)
-        caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
+        items, from_memory = _with_standing(ex.items, standing)
+        caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(items, start=1)]
+        caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, *from_memory[i]]))}) if from_memory[i] else r
+                   for i, r in enumerate(caption)]
         if background is not None:  # memory on: a "new" item whose words aren't in the message goes to a person
             caption = [_not_in_message(r, it, m) for r, it in zip(caption, ex.items)]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
@@ -752,6 +755,21 @@ class Pipeline:
                                     "gst_divisor": cfg.gst_compare_divisors.get(n.gst_terms, 1.0),
                                     "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
         return rec
+
+
+def _with_standing(items: list, standing: dict | None) -> tuple[list, list[list[str]]]:
+    """Memory (design 24 Nov 2026): GST terms or grade the trader said for all their stock fill what an offer leaves
+    out, flagged (the recap says them back); what the offer itself says wins."""
+    out, flags = [], []
+    for it in items:
+        update, why = {}, []
+        if standing and standing.get("gst_terms") and it.gst_terms in (None, "unknown"):
+            update["gst_terms"], why = standing["gst_terms"], [*why, "gst_terms_from_memory"]
+        if standing and standing.get("grade") and it.condition_norm in (None, "unknown"):
+            update["condition_norm"], why = standing["grade"], [*why, "condition_from_memory"]
+        out.append(it.model_copy(update=update) if update else it)
+        flags.append(why)
+    return out, flags
 
 
 def _not_in_message(r: Record, it, m: Message) -> Record:

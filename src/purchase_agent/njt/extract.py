@@ -339,8 +339,8 @@ def read_memory(llm: LLM, text: str, model: str | None = None) -> LLMResult[Memo
                      prompt_version=MEMORY_PROMPT_VERSION, model=model, purpose="memory")
 
 
-def draft_reply(llm: LLM, message: Message, context: list[Message]) -> LLMResult[DraftReply]:
+def draft_reply(llm: LLM, message: Message, context: list[Message], background: str | None = None) -> LLMResult[DraftReply]:
     """A short reply to a trader's plain question (DEC-046): a draft, checked by njt/guardrails.py (no digits, no
     banned phrases) and approved by a buyer while autonomy.llm_reply is approve. Never a price."""
-    return llm.parse(instructions=REPLY_INSTRUCTIONS, input=render(message, context), schema=DraftReply,
+    return llm.parse(instructions=REPLY_INSTRUCTIONS, input=render(message, context, None, background), schema=DraftReply,
                      prompt_version=REPLY_PROMPT_VERSION)

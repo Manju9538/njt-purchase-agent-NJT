@@ -169,6 +169,38 @@ def card(store, key: str, chat_id: str, now: datetime, cfg: dict) -> str:
     return text.rstrip()
 
 
+def standing_terms(store, key: str, now: datetime) -> dict:
+    """The trader's terms said for all their stock (GST terms, grade): {"gst_terms": ..., "grade": ...}."""
+    return {f["subject"]: f["value"] for f in store.memory_facts(key, now.isoformat())
+            if f["kind"] == "terms" and f["scope"] == "all_stock" and f["subject"] in ("gst_terms", "grade") and f["value"]}
+
+
+def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None) -> list[dict]:
+    """The promises whose time has come and whose one reminder hasn't gone: {fact, chat_id, inside} (inside: the
+    trader's 24 hours are open, so plain text can go; else a person follows up). Nothing in quiet hours (India
+    time) or on a Sunday: they wait for the morning."""
+    local = now.astimezone(IST)
+    if local.weekday() == 6 or _in_quiet(local, quiet_hours):
+        return []
+    out = []
+    for f in store.due_promises(now.isoformat()):
+        m = store.get_message(f["source_message_id"]) if f["source_message_id"] else None
+        if m is None:
+            continue
+        last = store.last_inbound_at(m.chat_id)
+        inside = bool(last) and now - _aware(datetime.fromisoformat(last)) < timedelta(hours=window_hours)
+        out.append({"fact": f, "chat_id": m.chat_id, "inside": inside})
+    return out
+
+
+def _in_quiet(local: datetime, quiet_hours: list[str] | None) -> bool:
+    if not quiet_hours or len(quiet_hours) != 2:
+        return False
+    start, end = (time.fromisoformat(t) for t in quiet_hours)
+    now = local.time()
+    return now >= start or now < end if start > end else start <= now < end
+
+
 def open_offers(offers: list[dict]) -> str:
     """The chat's open offers as the reader sees them: the item as recorded, where it stands, what is still asked."""
     lines = []
