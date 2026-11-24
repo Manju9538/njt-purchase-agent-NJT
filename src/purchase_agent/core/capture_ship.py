@@ -50,6 +50,7 @@ class ShipReport:
     closed: list[str] = field(default_factory=list)  # destinations refusing the key: their owner closed them
     free_disk_gb: float | None = None
     warning: str = ""  # the backlog too old or the disk too full, for the Control tab
+    at: datetime | None = None  # when the run ended
 
 
 @dataclass
@@ -85,6 +86,9 @@ class Shipper:
         self._next_try: dict[str, datetime] = {}
         self._failures: dict[str, int] = {}
         self._closed: set[str] = set()
+        self._done: set[tuple[str, str, str]] | None = None  # the manifest, read once, then kept up to date here
+        global _WARN_HOURS
+        _WARN_HOURS = float(self.cfg.get("backlog_warn_hours") or 3)
 
     def ship_once(self, now: datetime | None = None) -> ShipReport:
         """One run: whatever is not yet in each open destination, uploaded and checked. Never raises."""
@@ -92,7 +96,9 @@ class Shipper:
         now = now or datetime.now(timezone.utc)
         report = ShipReport()
         items = self._items(now)
-        done = self._shipped()
+        if self._done is None:
+            self._done = self._shipped()
+        done = self._done
         for dest in self.dests:
             name = dest["name"]
             todo = [i for i in items if (name, i.rel, i.ident) not in done]
@@ -120,6 +126,7 @@ class Shipper:
             report.oldest_pending_hours = round(max((now - i.since).total_seconds() for i in waiting) / 3600, 2)
         report.free_disk_gb = _free_gb(self.root)
         report.warning = self._warning(report)
+        report.at = now
         LAST = report
         _telemetry(report)
         return report
@@ -183,11 +190,17 @@ class Shipper:
             "ObjectLockMode": "GOVERNANCE", "ObjectLockRetainUntilDate": _years_after(now, self.years)}
         put = client.put_object(Bucket=dest["bucket"], Key=key, Body=body, ChecksumAlgorithm="SHA256", **kept,
                                 ContentType="application/gzip" if item.kind in ("raw", "shaped") else _mime(item.path))
-        head = client.head_object(Bucket=dest["bucket"], Key=key)
-        if int(head.get("ContentLength", -1)) != len(body):
+        verified = True
+        try:
+            head = client.head_object(Bucket=dest["bucket"], Key=key)
+        except Exception as e:  # the key can't read back (a 403): S3 took the upload, so it isn't sent again
+            if _code(e) not in CLOSED_CODES | {"403", "Forbidden"}:
+                raise
+            verified, head = False, None
+        if head is not None and int(head.get("ContentLength", -1)) != len(body):
             raise ShipError(f"{key}: the bucket holds {head.get('ContentLength')} bytes, {len(body)} were sent")
         line = {"file": item.rel, "destination": dest["name"], "key": key, "sha256": sha, "size": len(body),
-                "local_size": item.size, "ident": item.ident, "etag": (put or {}).get("ETag"),
+                "local_size": item.size, "ident": item.ident, "etag": (put or {}).get("ETag"), "verified": verified,
                 "at": now.isoformat(timespec="seconds")}
         self.manifest.parent.mkdir(parents=True, exist_ok=True)
         with self.manifest.open("a", encoding="utf-8") as f:
@@ -219,9 +232,19 @@ class Shipper:
         return "; ".join(notes)
 
 
+_WARN_HOURS = 3.0
+
+
 def warning() -> str:
-    """The latest run's warning (backlog or disk), for the Control tab; empty when all is well or nothing ran."""
-    return LAST.warning if LAST else ""
+    """For the Control tab, empty when all is well: the latest run's warning (backlog or disk), no shipping run for
+    capture.backlog_warn_hours (the shipper stalled), records this process couldn't write."""
+    from purchase_agent.core import capture
+    notes = [LAST.warning] if LAST and LAST.warning else []
+    if LAST and LAST.at and datetime.now(timezone.utc) - LAST.at > timedelta(hours=_WARN_HOURS):
+        notes.append(f"data capture: no shipping run for {(datetime.now(timezone.utc) - LAST.at).total_seconds() / 3600:.0f} h")
+    if capture.failures():
+        notes.append(f"data capture: {capture.failures()} records couldn't be written")
+    return "; ".join(notes)
 
 
 def s3_client(dest: dict):
@@ -250,7 +273,12 @@ def run_forever(settings, stop: threading.Event, before: Callable[[datetime], ob
         if not shipper.dests:
             stop.wait(every)
             continue
-        report = shipper.ship_once()
+        try:
+            report = shipper.ship_once()
+        except Exception as e:  # never ends the thread: the next run tries again
+            print(f"capture: the shipping run failed ({type(e).__name__}: {str(e)[:200]})", flush=True)
+            stop.wait(every)
+            continue
         if report.shipped or report.failed or report.warning:
             print(f"capture: shipped {report.shipped}, waiting {report.pending}"
                   + (f", oldest {report.oldest_pending_hours} h" if report.pending else "")

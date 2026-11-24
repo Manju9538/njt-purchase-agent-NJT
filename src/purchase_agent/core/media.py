@@ -7,9 +7,12 @@ core/google_files.py's DriveFolder.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 from pathlib import Path
+
+from purchase_agent.core import capture
 
 EXTENSIONS = {
     "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf",
@@ -27,4 +30,7 @@ def store(folder: Path, message_id: str, sent_at: datetime, content: bytes, cont
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         path.write_bytes(content)
+        capture.record("media_saved", ids={"message_id": message_id},
+                       payload={"path": path.as_posix(), "content_type": content_type, "bytes": len(content),
+                                "sha256": hashlib.sha256(content).hexdigest() if capture.active() else None})
     return path

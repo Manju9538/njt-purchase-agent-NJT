@@ -1189,6 +1189,9 @@ def test_assumed_prices_stay_out_of_the_price_guide(tmp_path):
     tables = shape_day(date(2026, 11, 20), [_cap_file(tmp_path / "day.jsonl", rows)])
     assert [o["record_id"] for o in tables["price_observations"]] == ["r3"], tables["price_observations"]
     assert len(tables["offers"]) == 3
+    deals = {n["thread_id"]: n for n in tables["negotiations"]}  # the same rule for every price statistic
+    assert deals["r1"]["first_price_inr"] is None and deals["r1"]["agreed_price_inr"] == 18000, deals["r1"]
+    assert deals["r2"]["first_price_inr"] is None and deals["r3"]["first_price_inr"] == 18000, deals
 
 
 def test_a_late_status_lands_on_reshape(tmp_path):
@@ -1256,3 +1259,108 @@ def test_a_broken_sheet_memory_recovers(captured):
     types = [r["type"] for r in _records(root)]
     assert "sheet_snapshot" in types and "error" in types and "kill_switch" in types, types
     json.loads((root / "sheet_seen.json").read_text(encoding="utf-8"))  # whole again
+
+
+def _msg(mid, direction, text, at, chat="919800000001"):
+    from purchase_agent.core.whatsapp_export import Message
+    return Message(message_id=mid, source="live", chat_id=chat, chat_name=chat, sender="invented",
+                   sender_role="trader" if direction == "inbound" else "agent", direction=direction, sent_at=at, text=text,
+                   msg_type="text")
+
+
+def test_tables_from_real_records(tmp_path, captured):
+    """Through the real store: a receipt filed under our reply id reaches the message Meta knows by its own id; rows
+    from before the capture, backfilled, keep their text."""
+    from purchase_agent import capture_backfill
+    from purchase_agent.njt.shaping import IST, shape_day
+    capture, root = captured
+    at = datetime(2026, 11, 20, 11, 0, tzinfo=IST)
+    capture.stop()  # before the capture began: only the database holds these
+    before = Store(tmp_path / "before.db")
+    before.add_message(_msg("wamid.in0", "inbound", "Dell 5420 i5 11th 8/256 22k +gst", at - timedelta(hours=1)))
+    before.close()
+    capture.start(get_settings(), root=root)
+    store = Store(tmp_path / "live.db")
+    store.add_message(_msg("wamid.in1", "inbound", "HP 840 G5 i5 8th 8/256 19k", at))
+    store.add_outgoing({"reply_id": "r-1", "chat_id": "919800000001", "phone": "919800000001", "offer_ids": [],
+                        "action": "ask_missing", "mode": "auto", "text": "Grade A or As Is?", "status": "waiting",
+                        "detail": None, "created_at": at.isoformat()})
+    store.update_outgoing("r-1", status="sent", provider_message_id="wamid.out1", sent_at=at.isoformat())
+    store.add_message(_msg("wamid.out1", "outbound", "Grade A or As Is?", at + timedelta(seconds=40)))
+    store.add_status("r-1", "read", (at + timedelta(minutes=5)).isoformat(), None)  # Meta files it under our reply id
+    store.close()
+    capture_backfill.backfill(tmp_path / "before.db", root, datetime.now(timezone.utc) + timedelta(days=1))
+    files = sorted(root.rglob("*.jsonl"))
+    rows = {r["message_id"]: r for r in shape_day(at.date(), files, root)["messages"]}
+    assert rows["wamid.out1"]["read_at"], rows["wamid.out1"]
+    assert rows["wamid.in0"]["length"] > 0 and rows["wamid.in0"]["sender_role"] == "trader", rows["wamid.in0"]
+    assert rows["wamid.in1"]["agent_reply_seconds"] == 40, rows["wamid.in1"]
+
+
+def test_a_long_thread_is_one_negotiation_and_bought_reaches_it(tmp_path):
+    from purchase_agent.njt.shaping import shape
+    root, chat = tmp_path / "capture", "919800000001"
+
+    def hour_file(day, rows):
+        f = root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}" / "05-h-1.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        return _cap_file(f, rows)
+
+    def version(day, n):
+        rec = _offer_record("Dell", "5420", record_id=f"r{n}", message_id=f"m{n}", chat_id=chat, item_index=1, qty=10,
+                            their_price_inr=18000, gst_terms="cash", thread_id="r1",
+                            sent_at=f"{day.isoformat()}T10:00:00+05:30", tab="Winning")
+        return _cap("offer_version", f"{day.isoformat()}T05:00:00.000Z", {"status": "winning_pending_confirmation",
+                                                                           "record": rec, "state": {}},
+                    offer_id=f"r{n}", chat_id=chat, thread_id="r1")
+
+    first, later = date(2026, 11, 10), date(2026, 11, 18)
+    hour_file(first, [version(first, 1)])
+    hour_file(later, [version(later, 2), _cap("buyer_edit", f"{later.isoformat()}T05:30:00.000Z",
+                                              {"tab": "Winning", "row": "r2", "column": "status", "old": "", "new": "bought"})])
+    shape([first], root)  # the thread's first night
+    shape([later], root)  # eight days on: only that week's files are read
+    import gzip as gz
+
+    def table(name, day):
+        path = root / "shaped" / "v1" / name / f"date={day.isoformat()}" / "part-0.jsonl.gz"
+        return [json.loads(line) for line in gz.decompress(path.read_bytes()).decode().splitlines()]
+
+    assert len(table("negotiations", first)) == 1 and table("negotiations", later) == []
+    assert len(table("price_observations", first)) == 1 and table("price_observations", later) == []
+    shape([first], root)  # re-shaped: the buyer's "bought" reaches the thread's row
+    assert table("negotiations", first)[0]["buyer_status"] == "bought", table("negotiations", first)
+    assert table("daily_metrics", later)[0]["bought"] == 1
+
+
+def test_nightly_shaping_runs_apart_once_a_day(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+    from purchase_agent.njt import shaping
+    runs = []
+    outcome = {"code": 0}
+    monkeypatch.setattr(shaping.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or NS(returncode=outcome["code"]))
+    s = get_settings()
+    night = datetime(2026, 11, 24, 2, 5, tzinfo=shaping.IST)
+    shaping.nightly(s, night, tmp_path)
+    shaping.nightly(s, night + timedelta(minutes=30), tmp_path)
+    assert len(runs) == 1 and "purchase_agent.njt.shaping" in runs[0] and "--nightly" in runs[0], runs
+    outcome["code"] = 1  # the next night it fails: tried again an hour later, at most three times
+    for minutes in (0, 30, 65, 130, 200, 300):
+        shaping.nightly(s, night + timedelta(days=1, minutes=minutes), tmp_path)
+    assert len(runs) == 4, runs
+
+
+def test_a_refused_check_still_counts_the_upload(tmp_path):
+    class Forbidden(Exception):
+        response = {"Error": {"Code": "403"}}
+
+    class NoGet(_Bucket):
+        def head_object(self, Bucket, Key):
+            raise Forbidden("An error occurred (403) when calling the HeadObject operation: Forbidden")
+
+    _closed_hour(tmp_path)
+    bucket = NoGet()
+    ship = _shipper(tmp_path, bucket)
+    first = ship.ship_once(SHIP_AT)
+    ship.ship_once(SHIP_AT + timedelta(hours=7))
+    assert first.shipped == 1 and len(bucket.puts) == 1, (first, bucket.puts)  # never re-sent as a new locked version

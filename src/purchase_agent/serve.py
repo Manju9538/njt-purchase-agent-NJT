@@ -204,7 +204,9 @@ def main() -> None:
     token = get_secrets().telemetry_token
     if capture.start(s):  # the data capture (capture.enabled): which code and settings are running from now
         capture.record("deploy", payload={"pipeline_version": s.pipeline_version, "config_hash": s.config_hash,
-                                          "git_commit": _git_commit()})
+                                          "git_commit": _git_commit(),
+                                          "env_sending_enabled": bool(get_secrets().agent_sending_enabled),
+                                          "live_sending": (s.channel or {}).get("live_sending")})
     if telemetry.start(s, token.get_secret_value() if token else None):  # DEC-100: what is printed goes there too
         sys.stdout = telemetry.Tee(sys.stdout)
         sys.stderr = sys.stdout if args.log else telemetry.Tee(sys.stderr)
@@ -225,7 +227,7 @@ def main() -> None:
         from purchase_agent.njt import shaping
         threading.Thread(target=capture_ship.run_forever, args=(s, stop), kwargs={"before": lambda now: shaping.nightly(s, now)},
                          name="capture-ship", daemon=True).start()
-        to = ", ".join(d["name"] for d in s.capture.get("destinations") or []) or "no bucket yet (capture.destinations)"
+        to = ", ".join(d["name"] for d in s.capture.get("destinations") or [] if d.get("enabled", True)) or "no bucket (capture.destinations)"
         print(f"{_now()} data capture: tables at {s.capture.get('shape_at', '02:00')} India time; shipping to {to} every "
               f"{s.capture.get('ship_every_seconds', 300)} s", flush=True)
     try:

@@ -116,6 +116,8 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
 HOLD_ORDER = {"who": 0, "number": 0, "list": 1, "offer": 2, "question": 3}
+_RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
+_QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
 APPROVAL = "Needs your approval"  # how a counter's detail in Approve Replies starts when a buyer must approve it
@@ -1084,6 +1086,9 @@ class Conversation:
         until = self.store.takeover_until(chat)
         if until and datetime.fromisoformat(until) > now:
             return
+        if until and (chat, until) not in _RELEASED and now - datetime.fromisoformat(until) < timedelta(days=1):
+            _RELEASED.add((chat, until))  # the data capture: a buyer's pause ended, once per process
+            capture.record("release", ids={"chat_id": chat}, payload={"until": until})
         if not self._quiet(chat, now):
             return
         if chat in holds:  # an offer or photo went to a person ("noted"), a list came ("got the list")
@@ -1991,7 +1996,14 @@ class Conversation:
             return False
         last = self.store.last_inbound_at(chat)
         wait = self.store.quiet_seconds(chat) or self.s.conversation["quiet_window_seconds"]
-        return not last or now - datetime.fromisoformat(last) >= timedelta(seconds=wait)
+        quiet = not last or now - datetime.fromisoformat(last) >= timedelta(seconds=wait)
+        if quiet and last and (chat, last) not in _QUIET_OVER:
+            waited = (now - datetime.fromisoformat(last)).total_seconds()
+            if waited < wait + 600:  # the window just ended (not a chat quiet for days, after a restart)
+                _QUIET_OVER.add((chat, last))
+                capture.record("quiet_over", ids={"chat_id": chat}, payload={"last_inbound_at": last, "wait_seconds": wait},
+                               metrics={"waited_seconds": round(waited, 1)})
+        return quiet
 
     def send(self, row: dict, text: str, now: datetime) -> bool:
         """Through the guardrails, then the channel, under our own message id (the reply id). A refused or

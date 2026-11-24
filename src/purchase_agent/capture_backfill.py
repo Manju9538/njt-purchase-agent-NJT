@@ -9,7 +9,7 @@ version, not its history. Also: the AI usage log (one llm_call per line: model, 
 logged), the response cache (one llm_cache per kept answer, by its cache key) and NJT's file versions
 (source_version; the files are copied under <capture.dir>/files, so the shipper sends them with the media).
 
-Rows from --until on are left out: the live capture holds them (default: the hour of the first live capture file).
+Rows from --until on are left out: the live capture holds them (default: the first live capture record).
 Idempotent: a record's event_id comes from its source, and a run writes only what no earlier run wrote. A run's
 records go to <capture.dir>/backfill/<run>/<type>.jsonl, written under a hidden folder name and renamed when the run
 ends, so the shipper never takes a half-written file. The database is opened read-only.
@@ -196,13 +196,22 @@ def _parsed(value):
         return value
 
 
-def first_live_hour(root: Path) -> datetime | None:
-    """The hour of the earliest live capture file: where the live records begin."""
-    first = next(iter(sorted(root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/*.jsonl"))), None)
-    if first is None:
+def first_live_record(root: Path) -> datetime | None:
+    """When the live capture's first record was made: where the live records begin (the earliest hour's files)."""
+    hourly = sorted(root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/*.jsonl"))
+    if not hourly:
         return None
-    y, m, d = first.parent.parent.parent.name, first.parent.parent.name, first.parent.name
-    return datetime(int(y), int(m), int(d), int(first.name[:2]), tzinfo=timezone.utc)
+    first_hour = [f for f in hourly if f.parent == hourly[0].parent and f.name[:2] == hourly[0].name[:2]]
+    times = []
+    for f in first_hour:
+        with f.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    times.append(datetime.fromisoformat(json.loads(line)["at"].replace("Z", "+00:00")))
+                    break
+                except (ValueError, KeyError):
+                    continue
+    return min(times) if times else None
 
 
 def main() -> None:
@@ -216,7 +225,7 @@ def main() -> None:
     from purchase_agent.njt import sources
     s = get_settings()
     root = ROOT / str((s.capture or {}).get("dir") or "data/capture")
-    until = datetime.fromisoformat(args.until.replace("Z", "+00:00")) if args.until else first_live_hour(root)
+    until = datetime.fromisoformat(args.until.replace("Z", "+00:00")) if args.until else first_live_record(root)
     if until is None:
         raise SystemExit("no live capture files yet: start the capture first (capture.enabled), or give --until")
     if until.tzinfo is None:
