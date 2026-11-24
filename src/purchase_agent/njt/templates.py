@@ -77,8 +77,11 @@ TEMPLATES = {  # name: (the category asked for, components); Meta approved all s
     "njt_daily_summary": ("UTILITY", [_body(
         "Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.",
         "18 Oct", "42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent", SHEET)]),
-    "njt_promise_followup": ("UTILITY", [_body(  # memory: a trader's promise, outside their 24 hours (24 Nov; Vishal reviews)
+    "njt_promise_followup": ("UTILITY", [_body(  # memory: a trader's promise, outside their 24 hours (Vishal, 24 Nov)
         "Hi {{1}} ji, following up on the {{2}} you mentioned. Please share an update here when it's ready.",
+        "Ramesh", "stock list")]),
+    "njt_promise_followup_hi": ("UTILITY", [_body(  # the same, for a trader the agent writes to in Hinglish
+        "Namaste {{1}} ji, aapne {{2}} ke baare mein bola tha. Koi update ho to yahin bhej dijiye.",
         "Ramesh", "stock list")]),
     **{f"njt_requirement_list_{n}": ("MARKETING", [HEADER, _list(n), STOP, BUTTONS]) for n in range(1, 8)},  # 18 Nov
     **{f"njt_group_list_{n}": ("MARKETING", [HEADER, _group_list(n), GROUP_STOP]) for n in range(1, 8)},  # DEC-146
@@ -90,6 +93,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="NJT's WhatsApp templates on Meta: status, or submit the missing ones.")
     ap.add_argument("--submit", action="store_true", help="submit the templates the account doesn't have yet")
     ap.add_argument("--status", action="store_true", help="each template's review status and category (the default)")
+    ap.add_argument("--only", nargs="+", metavar="NAME", help="with --submit: only these templates")
     args = ap.parse_args()
     s, token = get_settings(), get_secrets().meta_access_token
     m = s.channel["meta"]
@@ -107,7 +111,7 @@ def main() -> None:
         if t:
             moved = f" (asked {t['previous_category'].lower()})" if t.get("previous_category") else ""
             print(f"{name}: {t['status'].lower()}, {t['category'].lower()}{moved}")
-        elif args.submit:
+        elif args.submit and (not args.only or name in args.only):
             r = http.post(base, json={"name": name, "language": language, "category": category,
                                       "parameter_format": "positional", "components": components})
             answer = r.json()

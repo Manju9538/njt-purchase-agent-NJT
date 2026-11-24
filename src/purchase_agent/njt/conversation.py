@@ -1663,8 +1663,9 @@ class Conversation:
                 made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(what, self.lang(chat, now)),
                                  now, label_models=[what], reply_to=f["source_message_id"])
                 how = "sent" if made else "not drafted"
-            elif c.get("reminder_template"):
-                how = self._remind_by_template(chat, what, c["reminder_template"], now)
+            elif c.get("reminder_template") and not chat.startswith(guardrails.GROUP):  # the DM number's templates
+                template = c["reminder_template"] + ("_hi" if self.lang(chat, now) == "hi" else "")  # their language
+                how = self._remind_by_template(chat, what, template, now)
             else:
                 self.store.add_ask(f["source_message_id"], chat, "promise_due" if due["number"] == 1 else "promise_due_2",
                                    f"Said they would send or do: {what}; the time has passed, no word yet. Outside "
@@ -1681,7 +1682,8 @@ class Conversation:
         greet = self.s.pushes.get("greet_as") or "Sir"
         context = self._context(chat, now)
         context.label_numbers = guardrails.label_numbers([what])
-        preview = f"Hi {greet} ji, following up on the {what} you mentioned."
+        preview = (f"Namaste {greet} ji, aapne {what} ke baare mein bola tha." if template.endswith("_hi")
+                   else f"Hi {greet} ji, following up on the {what} you mentioned.")
         if problems := guardrails.problems(guardrails.Outgoing(to, preview, "promise_reminder", template=True), context):
             self._count(f"promise reminder blocked: {problems[0]}")
             return f"blocked: {problems[0]}"
