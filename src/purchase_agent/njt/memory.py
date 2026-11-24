@@ -169,6 +169,18 @@ def card(store, key: str, chat_id: str, now: datetime, cfg: dict) -> str:
     return text.rstrip()
 
 
+def open_offers(offers: list[dict]) -> str:
+    """The chat's open offers as the reader sees them: the item as recorded, where it stands, what is still asked."""
+    lines = []
+    for o in offers:
+        r, st = o.get("record") or {}, o.get("state") or {}
+        asked = ", ".join(k for k in st.get("asked") or [] if k)
+        lines.append(f"- {_flat(r.get('item') or 'an item')} ({o.get('status')}"
+                     + (f", waiting on the trader's answer: {asked}" if asked and st.get("waiting") == "ask" else "")
+                     + (", NJT's counter sent" if st.get("counters") else "") + ")")
+    return "\n".join(lines)
+
+
 def _fact_line(f: dict) -> str:
     when = f"said {_day(f['said_at'])}" if f["origin"] == "trader" else f"noted {_day(f['said_at'])}"
     subject, value = f["subject"], f["value"] or ""

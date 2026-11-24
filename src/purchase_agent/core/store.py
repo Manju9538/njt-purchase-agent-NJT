@@ -14,7 +14,7 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from purchase_agent.core import capture
@@ -311,6 +311,15 @@ class Store:
         rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND sent_at < ? "
                                "ORDER BY sent_at DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
         return [Message.model_validate_json(r["body"]) for r in reversed(rows)]
+
+    def chat_context(self, chat_id: str, before: datetime, hours: float, most: int, least: int) -> list[Message]:
+        """The chat's messages of the last `hours` before a time (at most `most`; at least the last `least`, however
+        old), oldest first: the reader's context with memory on."""
+        recent = self.chat_messages(chat_id, before, most)
+        cut = before - timedelta(hours=hours)
+        within = [m for m in recent if (m.sent_at if m.sent_at.tzinfo or not cut.tzinfo
+                                        else m.sent_at.replace(tzinfo=cut.tzinfo)) >= cut]
+        return within if len(within) >= least else recent[-least:]
 
     def uncovered_inbound(self) -> list[Message]:
         """Inbound messages kept but without a record yet (coverage, Hard rule 7)."""

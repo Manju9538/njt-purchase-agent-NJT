@@ -274,15 +274,15 @@ class Jobs:
                     continue
                 m, fetched = self._prepare(self.store.get_message(m.message_id) or m)
                 if fetched:  # a file still only at the provider: the loop tries again, then reads it
-                    todo.append((m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), self._asked(m.chat_id)))
+                    todo.append((m, self._context(m), self._asked(m.chat_id), self._background(m)))
         if not todo:
             return
         pipe = self.pipe  # built here, once, not in the threads
 
-        def read(m: Message, context: list[Message], asked: str | None) -> list[Record] | Exception:
+        def read(m: Message, context: list[Message], asked: str | None, background: str | None) -> list[Record] | Exception:
             try:
                 with capture.context(chat_id=m.chat_id, message_id=m.message_id):  # in this thread: its AI calls are tied to it
-                    return pipe.process(m, context, asked)
+                    return pipe.process(m, context, asked, **({"background": background} if background is not None else {}))
             except Exception as e:  # the loop records it, as if read there
                 return e
 
@@ -291,6 +291,33 @@ class Jobs:
                 self._read[m.message_id] = out  # one message too: read while the sheet is read (DEC-070)
         if len(todo) > 1:
             self.counts["messages read in parallel"] += len(todo)
+
+    def _memory_cfg(self) -> dict:
+        return self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
+
+    def _context(self, m: Message) -> list[Message]:
+        """The earlier messages the reader sees: with memory on, the last memory.context_hours (at most context_max,
+        at least the last context_min); else the last extraction.previous_messages_context."""
+        c = self._memory_cfg()
+        if c.get("enabled"):
+            return self.store.chat_context(m.chat_id, m.sent_at, float(c.get("context_hours", 48)),
+                                           int(c.get("context_max", 30)), int(c.get("context_min", 6)))
+        return self.store.chat_messages(m.chat_id, m.sent_at, self.window)
+
+    def _background(self, m: Message) -> str | None:
+        """With memory on: the trader's memory card and the chat's open offers, for the reader; None while off (the
+        reader then reads exactly as before)."""
+        c = self._memory_cfg()
+        if not c.get("enabled"):
+            return None
+        try:
+            key = memory.trader_key(m.chat_id, self.talk.group_rows, self.store)
+            card = memory.card(self.store, key, m.chat_id, memory._aware(m.sent_at), c)
+            offers = memory.open_offers(self.store.offers(m.chat_id, ACTIVE))
+        except Exception as e:  # the reader still reads, as before
+            self.counts[f"memory card failed: {type(e).__name__}"] += 1
+            return None
+        return f"TRADER MEMORY:\n{card or '(nothing yet)'}\n\nOPEN OFFERS:\n{offers or '(none)'}"
 
     def _asked(self, chat: str) -> str | None:
         """DEC-076: the question the trader may be answering: the agent's sent message an offer still waits on. With
@@ -516,8 +543,9 @@ class Jobs:
         try:
             if isinstance(read, Exception):
                 raise read
+            background = None if read is not None else self._background(m)
             records = read if read is not None else self.pipe.process(
-                m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), self._asked(m.chat_id))
+                m, self._context(m), self._asked(m.chat_id), **({"background": background} if background is not None else {}))
         except Exception as e:  # last-resort guard, as in pipeline.py: the message still gets a record
             records = [self.pipe.decided(self.pipe._failed(m, "", "processing", e))]
         if not fetched:  # never link the provider's copy: it needs the API key, and expires (spec §11)

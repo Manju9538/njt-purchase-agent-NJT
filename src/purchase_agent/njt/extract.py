@@ -20,6 +20,8 @@ from purchase_agent.core.llm import LLM, LLMResult, Usage
 from purchase_agent.core.message import Message
 from purchase_agent.njt.vocabulary import CpuTier
 
+MEMORY_READER_VERSION = "extract_v17"  # memory (design 24 Nov 2026): v16 + the trader's memory, open offers, ages
+MEMORY_READER = (Path(__file__).parent / "prompts" / f"{MEMORY_READER_VERSION}.md").read_text(encoding="utf-8")
 PROMPT_VERSION = "extract_v16"  # v6: whole computers only, MRP, MOQ, "ok", LPDDR, no RAM/SSD, two drives; v7: options and codes, clean models, barebone, M.2, buy requests; v8: a buy request asks other (DEC-051); v9: offers sent in pieces (DEC-052); v10: a reply about working read against NJT's question (DEC-065); v11: turning down NJT's price is a push on price, not a decline (DEC-071); v12: a reference copies the item in full, the one NJT's latest message is about; the Grade A answers' meaning (DEC-073); v13: v12 without its copy-in-full rule (DEC-073); v14: meanings, not words: graphics in GB, "taxpaid", never infer only what wasn't said (DEC-076); v15: v14 with "A+"/"A++" not a stated grade again (DEC-027); v16: values under a name that fits two items stay null (DEC-081)
 INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
 DOCUMENT_PROMPT_VERSION = "document_v7"  # v7: pictures of lists, never an item read off a device (DEC-121); v2: desktop form factors (DEC-047); v3: what the file is (DEC-048); v4, v5: as extract_v6, v7 (DEC-051)
@@ -111,11 +113,28 @@ def _line(m: Message) -> str:
     return f"[{m.sent_at:%d/%m %H:%M}] {_ROLE.get(m.sender_role, 'UNKNOWN')}: {body}"
 
 
-def render(message: Message, context: list[Message], asked: str | None = None) -> str:
-    """The model's input: the chat so far, the question an offer still waits on (DEC-076), the message."""
-    ctx = "\n".join(_line(m) for m in context) or "(none)"
+def render(message: Message, context: list[Message], asked: str | None = None, background: str | None = None) -> str:
+    """The model's input: the chat so far, the question an offer still waits on (DEC-076), the message. With memory
+    on (`background`: the trader's memory and the chat's open offers), those first, and each earlier line's age."""
+    if background is None:
+        ctx = "\n".join(_line(m) for m in context) or "(none)"
+    else:
+        ctx = "\n".join(f"{_line(m)} ({_age(m, message)})" for m in context) or "(none)"
     question = f"OPEN QUESTION:\n{asked}\n\n" if asked else ""
-    return f"CONTEXT:\n{ctx}\n\n{question}MESSAGE:\n{_line(message)}"
+    return f"{background + chr(10) + chr(10) if background else ''}CONTEXT:\n{ctx}\n\n{question}MESSAGE:\n{_line(message)}"
+
+
+def _age(m: Message, now: Message) -> str:
+    """How long before the message being read an earlier one was sent, in words."""
+    try:
+        seconds = (now.sent_at - m.sent_at).total_seconds()
+    except TypeError:  # one with a time zone, one without
+        return "earlier"
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))} min earlier"
+    if seconds < 172800:  # within the two days the reader sees: hours
+        return f"{round(seconds / 3600)} h earlier"
+    return f"{round(seconds / 86400)} d earlier"
 
 
 # A line naming a processor: about one item each in a stock list. A message with more of them than
@@ -156,18 +175,20 @@ def _merged(results: list[LLMResult[MessageExtraction]]) -> LLMResult[MessageExt
 
 
 def extract(llm: LLM, message: Message, context: list[Message], item_lines_per_call: int,
-            asked: str | None = None) -> LLMResult[MessageExtraction]:
+            asked: str | None = None, background: str | None = None) -> LLMResult[MessageExtraction]:
+    """background: with memory on, the trader's memory and the chat's open offers (read with extract_v17)."""
+    instructions, version = (MEMORY_READER, MEMORY_READER_VERSION) if background is not None else (INSTRUCTIONS, PROMPT_VERSION)
     parts = _parts(message.text or "", item_lines_per_call)
     if len(parts) == 1:
-        return llm.parse(instructions=INSTRUCTIONS, input=render(message, context, asked),
-                         schema=MessageExtraction, prompt_version=PROMPT_VERSION)
+        return llm.parse(instructions=instructions, input=render(message, context, asked, background),
+                         schema=MessageExtraction, prompt_version=version)
     lines, n, results = message.text.splitlines(), len(parts), []
     for k, (start, end) in enumerate(parts, start=1):
         marked = [*lines[:start], f"<<< PART {k} OF {n} STARTS >>>", *lines[start:end],
                   f"<<< PART {k} OF {n} ENDS >>>", *lines[end:]]
         part = message.model_copy(update={"text": "\n".join(marked)})
-        results.append(llm.parse(instructions=INSTRUCTIONS, input=render(part, context, asked) + _PART_NOTE.format(k=k, n=n),
-                                 schema=MessageExtraction, prompt_version=PROMPT_VERSION))
+        results.append(llm.parse(instructions=instructions, input=render(part, context, asked, background)
+                                 + _PART_NOTE.format(k=k, n=n), schema=MessageExtraction, prompt_version=version))
     return _merged(results)
 
 

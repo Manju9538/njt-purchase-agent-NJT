@@ -12,6 +12,7 @@ for invented chats only until that sheet is NJT's own (Hard rule 5).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -200,10 +201,12 @@ class Pipeline:
         return Record(**{**self._base(m, suffix), "model": self.s.llm.model, "prompt_version": PROMPT_VERSION,
                          "status": "needs_human", "reason": f"{what} failed: {type(e).__name__}: {e}"[:300], **extra})
 
-    def process(self, m: Message, context: list[Message], asked: str | None = None) -> list[Record]:
+    def process(self, m: Message, context: list[Message], asked: str | None = None,
+                background: str | None = None) -> list[Record]:
         """At least one record per inbound message, whatever fails (coverage invariant), each with
-        its outcome and tab. asked: the question an offer in this chat waits on (DEC-076)."""
-        records = self._records(m, context, asked)
+        its outcome and tab. asked: the question an offer in this chat waits on (DEC-076). background: with memory
+        on, the trader's memory and the chat's open offers, for the reader."""
+        records = self._records(m, context, asked, background)
         usable_text = any(r.item_index is not None for r in records)  # the text (or caption) held an offer
         return [self.decided(r, usable_text) for r in records]
 
@@ -219,7 +222,8 @@ class Pipeline:
                                "usable_text": usable_text, "demand_match": r.demand_match}})
         return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
 
-    def _records(self, m: Message, context: list[Message], asked: str | None = None) -> list[Record]:
+    def _records(self, m: Message, context: list[Message], asked: str | None = None,
+                 background: str | None = None) -> list[Record]:
         if m.deleted:
             return [Record(**self._base(m), status="deleted")]
         records, listed = [], None
@@ -232,7 +236,8 @@ class Pipeline:
                 return records
         list_items = any(r.item_index is not None for r in listed or [])
         try:
-            result = extract(self.llm, m, context, self.s.extraction.item_lines_per_call, asked)
+            result = extract(self.llm, m, context, self.s.extraction.item_lines_per_call, asked,
+                             **({"background": background} if background is not None else {}))
         except Exception as e:  # API error, refusal, truncated output
             self.calls.append({"line": m.line_no, "source": "error"})
             return records + [self._failed(m, "", "extraction", e)]
@@ -256,6 +261,8 @@ class Pipeline:
         if text_list or batch:  # a lot pasted as text, or priced as a whole: quoted on the Lots tab (DEC-061, DEC-094)
             return records + self._text_lot(m, ex.items, versions, text_list)
         caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(ex.items, start=1)]
+        if background is not None:  # memory on: a "new" item whose words aren't in the message goes to a person
+            caption = [_not_in_message(r, it, m) for r, it in zip(caption, ex.items)]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
             caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, "caption_with_list"]))}) for r in caption]
         return records + caption
@@ -745,6 +752,20 @@ class Pipeline:
                                     "gst_divisor": cfg.gst_compare_divisors.get(n.gst_terms, 1.0),
                                     "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
         return rec
+
+
+def _not_in_message(r: Record, it, m: Message) -> Record:
+    """Memory (design 24 Nov 2026): the reader also sees two days of the chat and the trader's memory. An item that
+    doesn't point back (references_previous false) and whose words are mostly not in this message was taken from
+    there: never an offer of its own, it goes to a person, flagged."""
+    if it.references_previous or r.item_index is None:
+        return r
+    words = {w for w in re.findall(r"[a-z0-9]+", (it.raw_span or "").lower()) if len(w) > 1}
+    text = set(re.findall(r"[a-z0-9]+", (m.text or "").lower()))
+    if not words or len(words & text) / len(words) >= 0.5:
+        return r
+    return r.model_copy(update={"status": "needs_human", "reason": "an item not in this message (read from the chat's history)",
+                                "flags": ", ".join(filter(None, [r.flags, "item_not_in_message"]))})
 
 
 def _with_cpu(it, tier: str | None, gen: int | None):

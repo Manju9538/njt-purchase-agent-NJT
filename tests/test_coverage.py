@@ -1449,3 +1449,60 @@ def test_memory_is_written_after_a_quiet_chat(tmp_path, monkeypatch):
     facts = store.memory_facts(chat, (start + timedelta(minutes=30)).isoformat())
     assert [(f["kind"], f["subject"], f["value"]) for f in facts] == [("deals", "mac", "not_in")], facts
     store.close()
+
+
+def test_the_reader_sees_two_days_but_never_fewer_than_six_messages(tmp_path):
+    store = Store(tmp_path / "m.db")
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    for n in range(4):  # three days ago
+        store.add_message(_msg(f"old{n}", "inbound", f"old line {n}", now - timedelta(days=3, minutes=n)))
+    for n in range(8):  # this morning
+        store.add_message(_msg(f"new{n}", "inbound", f"new line {n}", now - timedelta(hours=2, minutes=-n)))
+    ids = [m.message_id for m in store.chat_context("919800000001", now, 48, 30, 6)]
+    assert ids == [f"new{n}" for n in range(8)], ids  # the last two days only
+    quiet = Store(tmp_path / "q.db")
+    for n in range(4):
+        quiet.add_message(_msg(f"old{n}", "inbound", f"old line {n}", now - timedelta(days=3, minutes=10 - n)))
+    quiet.add_message(_msg("today", "inbound", "ok", now - timedelta(minutes=5)))
+    ids = [m.message_id for m in quiet.chat_context("919800000001", now, 48, 30, 6)]
+    assert ids == ["old0", "old1", "old2", "old3", "today"], ids  # a quiet chat: at least the last six
+    store.close()
+    quiet.close()
+
+
+def test_with_memory_the_reader_gets_its_memory_and_open_offers_first():
+    from types import SimpleNamespace as NS
+    from purchase_agent.njt import extract as ex
+    calls = []
+    llm = NS(parse=lambda **kw: calls.append(kw) or NS(parsed=None))
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    message = _msg("m2", "inbound", "ok sir 10 pcs", now)
+    earlier = [_msg("m1", "inbound", "Dell 5490 i5 8th 8/256 17.5k", now - timedelta(hours=26))]
+    background = "TRADER MEMORY:\n- GST terms: GST bill on top on all their stock (said 18 Nov)\n\nOPEN OFFERS:\n- Dell 5490 (open)"
+    ex.extract(llm, message, earlier, 40, None, background=background)
+    ex.extract(llm, message, earlier, 40, None)
+    with_memory, without = calls
+    assert with_memory["prompt_version"] == "extract_v17" and without["prompt_version"] == ex.PROMPT_VERSION
+    assert with_memory["input"].startswith("TRADER MEMORY:") and "(26 h earlier)" in with_memory["input"]
+    assert without["input"].startswith("CONTEXT:") and "earlier)" not in without["input"]  # memory off: as before
+
+
+def test_an_item_from_the_chats_history_goes_to_a_person(monkeypatch):
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    s = get_settings()
+
+    def reading(refers):
+        item = {**ITEM, "raw_span": "Dell 5490 i5 8th 8/256 17.5k", "references_previous": refers}
+        return lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+            parsed=MessageExtraction(intent="details_answer" if refers else "new_offer", items=[ExtractedItem(**item)],
+                                     asks=[]), from_cache=True, model="stub", prompt_version="extract_v17", usage=None)
+
+    pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+    message = _msg("m2", "inbound", "ok sir", now)
+    monkeypatch.setattr(pipeline, "extract", reading(False))
+    lifted = pipe.process(message, [], None, background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)")
+    assert lifted[0].outcome == "needs_human" and "item_not_in_message" in lifted[0].flags, lifted[0]
+    monkeypatch.setattr(pipeline, "extract", reading(True))
+    answer = pipe.process(message, [], None, background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n- Dell 5490 (open)")
+    assert "item_not_in_message" not in answer[0].flags, answer[0]  # pointing back to its offer is fine
