@@ -9,6 +9,7 @@ SELECT
   max(traders_active) AS busiest_day_traders,
   sum(offers_new) AS offers,
   sum(winning) AS winning,
+  sum(bought) AS bought,
   sum(lost) AS lost,
   sum(escalated) AS with_a_person,
   sum(price_observations) AS price_quotes,

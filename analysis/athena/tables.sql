@@ -20,7 +20,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS messages (
   `delivered_at` string,
   `read_at` string,
   `failed` boolean,
-  `agent_reply_seconds` double
+  `agent_reply_seconds` double,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -70,7 +71,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS offers (
   `lot` boolean,
   `attachment_kind` string,
   `received_at` string,
-  `flags` string
+  `flags` string,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -98,7 +100,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS price_observations (
   `our_counter_inr` double,
   `target_inr` double,
   `record_id` string,
-  `thread_id` string
+  `thread_id` string,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -132,7 +135,11 @@ CREATE EXTERNAL TABLE IF NOT EXISTS negotiations (
   `status` string,
   `outcome` string,
   `lost_reason` string,
-  `versions` int
+  `versions` int,
+  `agreed_price_inr` double,
+  `buyer_status` string,
+  `buyer_status_at` string,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -208,7 +215,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS pushes (
   `read_at` string,
   `replied_at` string,
   `offers_within_24h` int,
-  `cost_inr` double
+  `cost_inr` double,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -232,7 +240,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS traders_daily (
   `offers` int,
   `units` int,
   `outcomes` map<string,int>,
-  `person_touches` int
+  `person_touches` int,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -254,7 +263,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS conversations (
   `re_asks` int,
   `escalations` int,
   `takeovers` int,
-  `drafts_for_a_buyer` int
+  `drafts_for_a_buyer` int,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -277,7 +287,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS human_actions (
   `column_name` string,
   `chat_id` string,
   `who` string,
-  `seconds_after_draft` double
+  `seconds_after_draft` double,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -308,7 +319,8 @@ CREATE EXTERNAL TABLE IF NOT EXISTS llm_usage (
   `cost_usd` double,
   `seconds` double,
   `cache_hit` boolean,
-  `backfilled` boolean
+  `backfilled` boolean,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -329,7 +341,9 @@ CREATE EXTERNAL TABLE IF NOT EXISTS agent_timings (
   `at` string,
   `handled_seconds` double,
   `llm_seconds` double,
-  `first_reply_seconds` double
+  `first_reply_seconds` double,
+  `quiet_waited_seconds` double,
+  `trader_id` string
 )
 PARTITIONED BY (`date` string)
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -355,6 +369,7 @@ CREATE EXTERNAL TABLE IF NOT EXISTS daily_metrics (
   `winning` int,
   `lost` int,
   `escalated` int,
+  `bought` int,
   `price_observations` int,
   `agent_only_share` double,
   `approvals` int,
