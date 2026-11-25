@@ -197,7 +197,7 @@ class Jobs:
         self.talk.step(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
-            self.pushes.scheduled(self.pipe.demand, now)  # pushes.schedule: 10:00 only since DEC-148 (DEC-096)
+            self.pushes.scheduled(self.pipe.demand, now)  # DEC-163: each trader's list on its day, at their hour
         records += self._save([Record(**r) for r in self.talk.changed.values()])
         self.talk.changed.clear()
         if self.talk.sheet_read and self.talk.sending_enabled:  # memory: a trader's promise fallen due

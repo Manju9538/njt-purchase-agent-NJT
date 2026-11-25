@@ -710,6 +710,19 @@ class Store:
         """DEC-096: a scheduled run, once: False when it has already been run (or another process took it)."""
         return self.db.execute("INSERT OR IGNORE INTO push_runs (slot, ran_at) VALUES (?, ?)", (slot, at)).rowcount == 1
 
+    def push_run(self, slot: str) -> str | None:
+        row = self.db.execute("SELECT ran_at FROM push_runs WHERE slot = ?", (slot,)).fetchone()
+        return row["ran_at"] if row else None
+
+    def set_push_run(self, slot: str, at: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO push_runs (slot, ran_at) VALUES (?, ?)", (slot, at))
+
+    def inbound_times(self, since: str) -> list[tuple[str, str]]:
+        """(chat, time) of every inbound message sent after `since` (ISO), by the moment each was sent."""
+        rows = self.db.execute("SELECT chat_id, sent_at FROM messages WHERE direction = 'inbound' AND "
+                               "julianday(sent_at) > julianday(?)", (since,)).fetchall()
+        return [(r["chat_id"], r["sent_at"]) for r in rows]
+
     def pushes(self, where: str = "1", args: tuple = ()) -> list[dict]:
         rows = self.db.execute(f"SELECT * FROM pushes WHERE {where} ORDER BY created_at", args)
         return [{**dict(r), "req_ids": json.loads(r["req_ids"]), "lines": json.loads(r["lines"] or "[]"),

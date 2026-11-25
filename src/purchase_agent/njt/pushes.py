@@ -4,13 +4,20 @@
     uv run python -m purchase_agent.njt.pushes --dry-run --kind new   # the midday message: what's new or urgent
     uv run python -m purchase_agent.njt.pushes --send                 # NJT only
 
-When (DEC-096). With pushes.enabled, the timer jobs send them on pushes.schedule (India time): at 10:00 the
-day's list, the one message a day since DEC-148 (19 Nov). A "new" slot, if put back (it was 17:00, DEC-127), sends
-only what each trader hasn't had today, High Priority
-first and marked (Urgent) (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
-day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it; none on Sundays or
-Karnataka's bank holidays (DEC-158; njt/holidays.py: RBI's list, config's as a fallback). Each trader gets only
-the item groups ticked for them on the Traders tab (laptop, desktop, mac, chromebook, aio); none ticked: all.
+When (DEC-163, 25 Nov; was one a day at 10:00, DEC-148). With pushes.enabled, the timer jobs send each trader the
+list at most once in pushes.every_days (3) days, counted from the last list they got (one they asked for too), at
+their time: the hour they most often write, once they have written on pushes.their_time_min_days days within
+their_time_days, else pushes.default_hour (10:00); never in pushes.quiet_hours (an hour inside goes at its end). One
+deal at a time: no list while an offer of theirs still under way (open, Winning awaiting NJT, or with a person) had
+a message within pushes.deal_hold_hours (48). After a pause the first round is spread over every_days days (each
+trader's day from their number). None on Sundays or Karnataka's bank holidays (DEC-158; njt/holidays.py): those
+traders get it the next working day. An hour the agent was off isn't made up: its traders get it the next day.
+
+Relevant only (DEC-163). Each trader gets the item groups ticked for them on the Traders tab (laptop, desktop, mac,
+chromebook, aio; none ticked: all), less the requirements memory heard they don't deal in or don't have this week
+(its stock facts last 7 days); a line is left out only when what they said covers all of it ("no 7th gen" keeps
+"i5 7th/10th"). A trader who has left the business gets none. The command's "new" kind (the retired midday message,
+DEC-127) sends only what each trader hasn't had today, High Priority first and marked (Urgent).
 
 What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop rows only with
 demand.desktops_enabled; only pushes.brands when set), one line each ("Dell/HP/Lenovo i5 8th/10th, i7 8th,
@@ -44,8 +51,10 @@ Prints counts, masked numbers and the summary (requirements, never prices).
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from purchase_agent.config import Settings
@@ -53,11 +62,12 @@ from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core import capture, telemetry
 from purchase_agent.core.store import Store
-from purchase_agent.njt import guardrails, holidays, replies
-from purchase_agent.njt.conversation import EVERY_SEND, LIST_ASKS, Conversation
+from purchase_agent.njt import guardrails, holidays, memory, replies
+from purchase_agent.njt.conversation import (ESCALATED, EVERY_SEND, HUMAN, IST, LIST_ASKS, OPEN, WINNING_PENDING,
+                                             Conversation)
 from purchase_agent.njt.decide import ITEM_GROUPS
 from purchase_agent.njt.demand import Demand, Requirement
-from purchase_agent.njt.vocabulary import Cpu
+from purchase_agent.njt.vocabulary import Cpu, clean, model_key
 
 KINDS = ("daily", "new")  # DEC-096: the morning list, and the midday messages with what's new or urgent
 
@@ -129,6 +139,80 @@ def _words(text: str) -> str:
     return " ".join(text.lower().replace(".", " ").replace("!", " ").split())
 
 
+def _local(text: str) -> datetime:
+    t = datetime.fromisoformat(text)
+    return (t if t.tzinfo else t.replace(tzinfo=IST)).astimezone(IST)
+
+
+# --- relevant only (DEC-163): what memory heard a trader doesn't deal in, or doesn't have this week ---------------
+
+UNDER_WAY = (OPEN, WINNING_PENDING, ESCALATED, HUMAN)  # DEC-163: an offer still under way holds the list
+GROUP_WORDS = {"laptop": "laptop", "laptops": "laptop", "notebook": "laptop", "notebooks": "laptop",
+               "desktop": "desktop", "desktops": "desktop", "mac": "mac", "macs": "mac", "macbook": "mac",
+               "macbooks": "mac", "chromebook": "chromebook", "chromebooks": "chromebook", "aio": "aio", "aios": "aio",
+               "all in one": "aio", "all-in-one": "aio"}
+FILLER = {"gen", "generation", "series", "model", "models", "stock", "ka", "ki", "ke", "wala", "wale", "intel", "core",
+          "processor", "processors"}
+_INTEL_TIER = re.compile(r"\b(?:core\s*)?i\s?([3579])\b")
+_RYZEN_TIER = re.compile(r"\bryzen\s*([3579])\b")
+_GENERATION = re.compile(r"\b(\d{1,2})\s*(?:st|nd|rd|th)\b|\b(\d{1,2})\s*gen\b")
+
+
+def named(subject: str) -> dict | None:
+    """What a trader's words name, as memory kept them ("7th gen", "5420", "HP 840 G5", "mac", "dell i5 8th"): an item
+    group, brands, a processor (family, tier, generation), a model. None when a word in it isn't understood: such a
+    fact never leaves a line out."""
+    s, n = f" {clean(subject)} ", {}
+    for words, group in sorted(GROUP_WORDS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(words)}\b", s):
+            n["group"], s = group, re.sub(rf"\b{re.escape(words)}\b", " ", s)
+            break
+    if brands := frozenset(b for b in BRANDS if re.search(rf"\b{b}\b", s)):
+        n["brands"], s = brands, re.sub(r"\b(?:" + "|".join(brands) + r")\b", " ", s)
+    if m := _RYZEN_TIER.search(s) or _INTEL_TIER.search(s):
+        n.update(family="ryzen" if m.re is _RYZEN_TIER else "intel", tier=m[1] if m.re is _RYZEN_TIER else f"i{m[1]}")
+        s = s[:m.start()] + " " + s[m.end():]
+    if m := _GENERATION.search(s):
+        n["gen"] = int(m[1] or m[2])
+        n.setdefault("family", "intel")
+        s = s[:m.start()] + " " + s[m.end():]
+    rest = [w for w in re.split(r"[\s,&+]+", s) if w and w not in FILLER]
+    if any(ch.isdigit() for w in rest for ch in w):
+        n["model"] = model_key(" ".join(rest))
+    elif rest:
+        return None
+    return n or None
+
+
+def covers(n: dict, r: Requirement) -> bool:
+    """Does what a trader named cover all of a requirement? Each part they named must: the item group; the brands
+    (all the requirement's among them); the processor (all the requirement's, none unread); the model (its only one)."""
+    checks = []
+    if "group" in n:
+        checks.append(r.group == n["group"])
+    if "brands" in n:
+        checks.append(bool(r.brands) and r.brands <= n["brands"])
+    if "family" in n:
+        checks.append(bool(r.processors) and not r.unmapped and all(
+            c.family == n["family"] and n.get("tier", c.tier) == c.tier and n.get("gen", c.gen) == c.gen
+            for c in r.processors))
+    if "model" in n:
+        checks.append(bool(r.models) and r.models == {n["model"]})
+    return bool(checks) and all(checks)
+
+
+def left_out(r: Requirement, facts: list[dict]) -> bool:
+    """DEC-163: memory heard the trader doesn't deal in it (not_in it; only other brands or groups) or has none of it
+    this week (stock none: kept 7 days)."""
+    only = [n for f in facts if (f["kind"], f["value"]) == ("deals", "only") and (n := named(f["subject"]))]
+    brands = frozenset().union(*(n["brands"] for n in only if "brands" in n))
+    groups = {n["group"] for n in only if "group" in n}
+    if brands and r.brands and not r.brands & brands or groups and r.group not in groups:
+        return True
+    return any(covers(n, r) for f in facts if (f["kind"], f["value"]) in {("deals", "not_in"), ("stock", "none")}
+               and (n := named(f["subject"])))
+
+
 class Pushes:
     def __init__(self, s: Settings, store: Store, channel: Channel, talk: Conversation) -> None:
         self.s, self.store, self.ch, self.talk = s, store, channel, talk
@@ -192,12 +276,25 @@ class Pushes:
                                  (phone, start))
         return {line for row in rows for line in row["lines"]}
 
+    def _facts(self, chat: str, now: datetime) -> list[dict]:
+        """What memory holds about the chat's trader (nothing while memory is off)."""
+        return self.store.memory_facts(memory.trader_key(chat, self.talk.group_rows, self.store), now.isoformat())
+
     def for_trader(self, wanted: list[Requirement], trader: dict, kind: str, now: datetime) -> list[tuple[str, str]]:
         """DEC-096: (requirement id, line) for one trader: the requirements of the groups they deal in, High Priority
         first and marked (Urgent); for the midday messages ("new"), only those not sent to them today, or only the urgent
-        ones with pushes.new_only_priority."""
-        mine = [r for r in wanted if r.group in self.groups(trader)]
-        mine.sort(key=lambda r: not r.priority)
+        ones with pushes.new_only_priority. DEC-163: less what memory heard they don't deal in or don't have this
+        week; none to a trader who has left the business."""
+        facts = self._facts(self._chat(trader), now)
+        if any((f["kind"], f["subject"]) == ("deals", "left_business") for f in facts):
+            self._count("no list: the trader has left the business (memory)")
+            return []
+        groups = self.groups(trader)
+        mine = [r for r in wanted if r.group in groups]
+        kept = [r for r in mine if not left_out(r, facts)]
+        if len(kept) < len(mine):
+            self._count("requirement lines left out: not dealt in, or none this week (memory)")
+        mine = sorted(kept, key=lambda r: not r.priority)
         if kind == "new":
             seen = self._sent_today(self._chat(trader), now)
             mine = [r for r in mine if requirement_line(r) not in seen]
@@ -206,32 +303,108 @@ class Pushes:
         return [(r.req_id, ("(Urgent) " if r.priority else "") + requirement_line(r)) for r in mine]
 
     def scheduled(self, demand: Demand | None, now: datetime) -> None:
-        """DEC-096: the requirement messages on their schedule (pushes.schedule, India time): each slot once a day,
-        within pushes.slot_window_minutes of its time, so an outage never sends a stale list late."""
-        if not self.p.get("enabled") or demand is None:
+        """DEC-163: each trader's list on its day and at their hour (the module's note). Runs once an hour, at the
+        hour's first pass; an hour the agent was off isn't made up (its traders are still due the next day)."""
+        every = int(self.p.get("every_days") or 0)
+        if not self.p.get("enabled") or not every or demand is None:
             return
-        window = timedelta(minutes=self.p.get("slot_window_minutes", 90))
-        for slot in self.p.get("schedule") or []:
-            hour, minute = (int(x) for x in str(slot["at"]).split(":"))
-            at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if at <= now <= at + window and self.store.claim_push_run(f"{now:%Y-%m-%d} {slot['at']}", now.isoformat()):
-                if off := holidays.off_day(self.s, now.date()):  # DEC-158: traders don't answer then
-                    self._count(f"scheduled {slot['at']}: none today ({off}, DEC-158)")
-                    continue
-                made = self.push(demand, now, dry_run=False, kind=slot.get("kind", "daily"))
-                self._count(f"scheduled {slot['at']} {slot.get('kind', 'daily')}: {len(made)} messages")
+        local = now.astimezone(IST)
+        if self._send_hour(local.hour) != local.hour:  # quiet hours: no trader's hour
+            return
+        if not self.store.claim_push_run(f"lists {local:%Y-%m-%d %H}:00", now.isoformat()):
+            return
+        if off := holidays.off_day(self.s, local.date()):  # DEC-158: traders don't answer then
+            if local.hour == int(self.p.get("default_hour", 10)):
+                self._count(f"requirement messages: none today ({off}, DEC-158)")
+            return
+        today, last = local.date(), self._last_lists()
+        start, hours = self._round_start(today, last, every), self._their_hours(local)
+        due = {}
+        for key, trader in self.talk.traders.items():
+            chat = self._chat(trader)
+            if self._send_hour(hours.get(chat)) != local.hour or not self._due(chat, today, last, start, every):
+                continue
+            if self._in_deal(chat, now):  # one deal at a time
+                self._count("requirement message held: an offer under way (DEC-163)")
+                continue
+            due[key] = trader
+        if due and (traders := self.recipients(now, due)):
+            made = self.push(demand, now, dry_run=False, traders=traders)
+            self._count(f"requirement messages at {local:%H}:00: {len(made)}")
+
+    def _send_hour(self, hour: int | None) -> int:
+        """A trader's hour (pushes.default_hour until theirs is known), moved out of pushes.quiet_hours to their end."""
+        hour = int(self.p.get("default_hour", 10)) if hour is None else hour
+        quiet = self.p.get("quiet_hours")
+        if quiet and memory._in_quiet(datetime.combine(date.today(), time(hour)), quiet):
+            end = time.fromisoformat(quiet[1])
+            return end.hour + (1 if end.minute else 0)
+        return hour
+
+    def _their_hours(self, local: datetime) -> dict[str, int]:
+        """DEC-163, at their time: each chat's hour (India time) the trader wrote in on the most days, once they have
+        written on pushes.their_time_min_days days within their_time_days (a tie: the earlier hour)."""
+        since = local - timedelta(days=int(self.p.get("their_time_days", 30)))
+        seen: dict[str, dict[int, set[date]]] = {}
+        for chat, at in self.store.inbound_times(since.isoformat()):
+            t = _local(at)
+            seen.setdefault(chat, {}).setdefault(t.hour, set()).add(t.date())
+        least = int(self.p.get("their_time_min_days", 3))
+        return {chat: min(hours, key=lambda h: (-len(hours[h]), h)) for chat, hours in seen.items()
+                if len(set().union(*hours.values())) >= least}
+
+    def _last_lists(self) -> dict[str, date]:
+        """The day (India time) each chat last got the requirement list: a requirement message, or the list asked for."""
+        sent = [(p["chat_id"], p["sent_at"] or p["created_at"])
+                for p in self.store.pushes("status IN ('sent', 'sending', 'unconfirmed')")]
+        sent += [(r["chat_id"], r.get("sent_at") or r["created_at"])
+                 for r in self.store.outgoing(("sent", "sending", "unconfirmed")) if r["action"] == "requirement_list"]
+        out: dict[str, date] = {}
+        for chat, at in sent:
+            day = _local(at).date()
+            out[chat] = max(out.get(chat, day), day)
+        return out
+
+    def _round_start(self, today: date, last: dict[str, date], every: int) -> date:
+        """The day the current round began. After a pause (no list to anyone for more than every_days days, the last
+        round over), today: the first lists spread over every_days days instead of all going at once."""
+        begun = self.store.push_run("lists round")
+        begun = date.fromisoformat(begun[:10]) if begun else None
+        newest = max(last.values(), default=None)
+        if begun is None or ((newest is None or (today - newest).days > every) and (today - begun).days >= every):
+            self.store.set_push_run("lists round", today.isoformat())
+            return today
+        return begun
+
+    @staticmethod
+    def _due(chat: str, today: date, last: dict[str, date], start: date, every: int) -> bool:
+        """every_days since the chat's last list, and its day in the round come (from its number: spread evenly)."""
+        phase = int(hashlib.sha1(chat.encode()).hexdigest(), 16) % every
+        got = last.get(chat)
+        return today >= start + timedelta(days=phase) and (got is None or (today - got).days >= every)
+
+    def _in_deal(self, chat: str, now: datetime) -> bool:
+        """DEC-163, one deal at a time: an offer of theirs still under way (open, Winning awaiting NJT, or with a
+        person) with a message about it, theirs, ours or a buyer's, within pushes.deal_hold_hours."""
+        offers = self.store.offers(chat, UNDER_WAY)
+        if not offers:
+            return False
+        since = now - timedelta(hours=float(self.p.get("deal_hold_hours", 48)))
+        times = [t for o in offers for t in (o["record"].get("sent_at"), o["state"].get("since")) if t]
+        times += [m.sent_at.isoformat() for m in self.store.chat_messages(chat, now, 30) if m.direction == "echo"]
+        return any(_local(t) >= since for t in times)
 
     def _opted_out(self, phone: str, trader: dict) -> bool:
         """Sent STOP, and NJT hasn't ticked opted_in again since (with a later opted_in_at)."""
         at = self.store.opted_out().get(phone)
         return bool(at) and not (guardrails._yes(trader.get("opted_in")) and (trader.get("opted_in_at") or "") > at[:10])
 
-    def recipients(self, now: datetime) -> list[dict]:
-        """Traders who may get a template now; why the others can't is counted."""
+    def recipients(self, now: datetime, among: dict[str, dict] | None = None) -> list[dict]:
+        """Traders (all, or `among`) who may get a template now; why the others can't is counted."""
         out = []
         stopped = {u["phone"] for u in self.store.unsynced_trader_updates()  # DEC-155: unticked, not on the tab yet
                    if u["fields"].get("opted_in") is False}
-        for phone, trader in self.talk.traders.items():
+        for phone, trader in (self.talk.traders if among is None else among).items():
             problems = guardrails.recipient_problems(self._to(phone), self.talk._context(phone, now))
             if self._opted_out(phone, trader) or phone in stopped or not guardrails._yes(trader.get("opted_in")):
                 problems.append("not opted in")
@@ -252,10 +425,11 @@ class Pushes:
 
     # --- sending ----------------------------------------------------------------------------------------
 
-    def push(self, demand: Demand, now: datetime, dry_run: bool, kind: str = "daily") -> list[dict]:
-        """One requirement message per recipient (DEC-096): "daily", the morning list; "new", what they haven't had
-        today or what is urgent; each with only the item groups they deal in. Sent (unless dry_run), and returned
-        with its status; a trader with nothing to get gets nothing."""
+    def push(self, demand: Demand, now: datetime, dry_run: bool, kind: str = "daily",
+             traders: list[dict] | None = None) -> list[dict]:
+        """One requirement message per recipient (every one, or `traders`, the ones due: DEC-163) (DEC-096): "daily",
+        the list; "new", what they haven't had today or what is urgent; each with only the item groups they deal in.
+        Sent (unless dry_run), and returned with its status; a trader with nothing to get gets nothing."""
         if not dry_run and not self.p.get("enabled"):
             raise SystemExit("pushes.enabled is false: nothing is sent")
         wanted = self._wanted(demand)
@@ -268,7 +442,7 @@ class Pushes:
         # when there is room, traders never reached come first, then the longest ago (DEC-101). With more traders
         # than the cap and messages every day, the same traders stay in the rolling 24 hours: the cap must be set
         # above the trader count (NJT's Meta tier), not used to share messages out
-        for trader in sorted(self.recipients(now), key=lambda t: last.get(self._chat(t), "")):
+        for trader in sorted(self.recipients(now) if traders is None else traders, key=lambda t: last.get(self._chat(t), "")):
             phone = self._chat(trader)
             if phone not in reached and room < 1:
                 self._count("left for later: daily cap")

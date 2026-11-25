@@ -2414,15 +2414,101 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     assert kind == "text" and text == filled.replace(placeholders[1], "good morning"), text
     assert not problems(msg(text, "requirement_push", walk=None), ctx(label_numbers=label_numbers(["Dell", "HP", "Lenovo"])))
 
-    # DEC-158 (23 Nov): no requirement message on Sundays or Karnataka's bank holidays; the next working day as usual
+    # DEC-158 (23 Nov): no requirement message on Sundays or Karnataka's bank holidays; DEC-163: once in 3 days, at
+    # 10:00 until the trader's own hour is known; after the pause the first round is spread over those 3 days
     channel.sent.clear()
     pushes, ist = Pushes(c.s, c.store, channel, c.talk), timezone(timedelta(hours=5, minutes=30))
     for day in (datetime(2026, 11, 29, 10, 5, tzinfo=ist), datetime(2026, 12, 25, 10, 5, tzinfo=ist)):  # Sunday, Christmas
         pushes.scheduled(demand, day)
-    assert channel.sent == [] and set(pushes.counts) == {"scheduled 10:00: none today (Sunday, DEC-158)",
-                                                         "scheduled 10:00: none today (Christmas, DEC-158)"}, pushes.counts
-    pushes.scheduled(demand, datetime(2026, 11, 30, 10, 5, tzinfo=ist))  # Monday
-    assert len(channel.sent) == 1, channel.sent
+    assert channel.sent == [] and set(pushes.counts) == {"requirement messages: none today (Sunday, DEC-158)",
+                                                         "requirement messages: none today (Christmas, DEC-158)"}, pushes.counts
+    for n in range(3):  # Monday to Wednesday
+        day = datetime(2026, 11, 30, 10, 5, tzinfo=ist) + timedelta(days=n)
+        pushes.scheduled(demand, day - timedelta(hours=1))  # 09:05: not their hour
+        pushes.scheduled(demand, day)
+    assert len(channel.sent) == 1, channel.sent  # once in the 3 days
+
+
+def test_requirement_messages_one_deal_at_a_time_relevant_only_at_their_time(tmp_path, monkeypatch):
+    """DEC-163 (NJT agreed, 25 Nov): no list while an offer of the trader's is under way (a message about it in the
+    last 48 hours); only what's relevant (memory: not dealt in, or none this week, covering the whole line); at the
+    hour the trader usually writes once they have written on 3 days, 10:00 until then, never in quiet hours (21:00 to
+    08:00: then at 08:00). Invented numbers and requirements."""
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import conversation, pushes as P
+    from purchase_agent.njt.demand import Requirement
+    from purchase_agent.njt.vocabulary import Cpu
+
+    def req(i, group, brands, gens=(), models=()):
+        return Requirement(req_id=i, type="replenishment", device="desktop" if group == "desktop" else "laptop",
+                           brands=frozenset(brands), processors=tuple(Cpu("intel", "i5", g) for g in gens),
+                           models=frozenset(models), group=group, qty=10)
+
+    dell, hp = req("1", "laptop", {"dell"}, (8, 10)), req("2", "laptop", {"hp"}, (8,), {"840g5"})
+    reqs = [dell, hp, req("3", "mac", {"apple"}), req("4", "desktop", {"dell"}, (7,))]
+
+    def kept(*facts):
+        return [r.req_id for r in reqs if not P.left_out(r, [{"kind": k, "subject": s, "value": v} for k, s, v in facts])]
+
+    assert kept(("deals", "mac", "not_in")) == ["1", "2", "4"]
+    assert kept(("stock", "8th gen", "none")) == ["1", "3", "4"]  # "i5 8th/10th" stays: the 10th isn't covered
+    assert kept(("stock", "HP 840 G5", "none"), ("stock", "5420", "none")) == ["1", "3", "4"]
+    assert kept(("deals", "dell", "only")) == ["1", "4"]
+    assert kept(("deals", "laptop", "only")) == ["1", "2"]
+    assert kept(("stock", "7th gen", "none"), ("stock", "graphics card", "none")) == ["1", "2", "3"]  # words not understood: kept
+
+    class Channel:
+        def __init__(self):
+            self.sent = []
+
+        def send_template(self, to, template, language, placeholders, client_id=None):
+            self.sent.append(to)
+            return f"wamid.out-{len(self.sent)}"
+
+        def send_text(self, to, text, client_id=None, reply_to=None):
+            self.sent.append(to)
+            return f"wamid.out-{len(self.sent)}"
+
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    who = {"held": "919800000011", "late": "919800000012", "night": "919800000013", "new": "919800000014"}
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True, "every_days": 1},
+                                 "channel": {**c.s.channel, "allowed_test_recipients": [f"+{n}" for n in who.values()]}})
+    c.talk.s, c.talk.sending_enabled = c.s, True
+    c.talk.traders = {n: {**ENABLED, "name": "Invented Trader", "phone": f"+{n}"} for n in who.values()}
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day = datetime(2026, 12, 1, 0, 5, tzinfo=ist)  # a Tuesday
+    for d in (3, 2, 1):  # "late" wrote at 15:20 and "night" at 23:10 on the three days before (kept in UTC, as Meta's)
+        for name, hh, mm in (("late", 15, 20), ("night", 23, 10)):
+            at = (day - timedelta(days=d)).replace(hour=hh, minute=mm).astimezone(timezone.utc)
+            c.store.add_message(Message(message_id=f"{name}{d}", source="live", chat_id=who[name], chat_name="t",
+                                        sender="Trader", sender_role="trader", direction="inbound", sent_at=at,
+                                        text="ok", msg_type="text"))
+    c.store.save_offer("o1", who["held"], "t1", "open", {"sent_at": (day.replace(hour=10) - timedelta(hours=20)).isoformat()},
+                       {"since": None})  # an offer of theirs discussed yesterday afternoon
+    c.store.add_memory_fact({"fact_id": "f1", "trader_key": who["late"], "kind": "stock", "subject": "HP 840 G5",
+                             "value": "none", "said_at": "2026-11-30T15:20:00+05:30", "origin": "trader",
+                             "expires_at": "2026-12-07T15:20:00+05:30", "created_at": "2026-11-30T16:00:00+05:30"})
+    channel, demand = Channel(), SimpleNamespace(active=[dell, hp])
+    pushes, sent_at = P.Pushes(c.s, c.store, channel, c.talk), {}
+
+    def run_day(start):
+        for h in range(24):
+            channel.sent.clear()
+            pushes.scheduled(demand, start.replace(hour=h))
+            sent_at.update({to.lstrip("+"): h for to in channel.sent})
+
+    run_day(day)
+    assert sent_at == {who["new"]: 10, who["late"]: 15, who["night"]: 8}, sent_at  # "held" waits for its deal
+    assert pushes.counts.get("requirement message held: an offer under way (DEC-163)") == 1, pushes.counts
+    assert [p["req_ids"] for p in c.store.pushes("chat_id = ?", (who["late"],))] == [["1"]]  # no 840 G5 this week
+    sent_at.clear()
+    run_day(day + timedelta(days=1))  # 44 hours after the offer was discussed: still held
+    assert who["held"] not in sent_at, sent_at
+    run_day(day + timedelta(days=2))  # 68 hours: gone quiet, the list goes
+    assert sent_at.get(who["held"]) == 10, sent_at
 
 
 @pytest.mark.parametrize("first, text, price, asked", [

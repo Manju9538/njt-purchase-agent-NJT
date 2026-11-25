@@ -63,7 +63,7 @@ def main() -> None:
         raise SystemExit("the simulator runs on the fake only (channel.provider: fake)")
     s = base.model_copy(update={"channel": {**base.channel, "allowed_test_recipients": [f"+{TRADER}"]},
                                 "pushes": {**base.pushes, "enabled": True, "max_requirements_per_push": 2,
-                                           "schedule": [], "max_follow_ups": 1},
+                                           "every_days": 0, "max_follow_ups": 1},
                                 "media": {**base.media, "store": "local"}})  # the scenario sends by hand; its invented files stay off NJT's Drive
     if args.alerts:  # this process only: alerts on, to an invented buyer who is allowlisted like the invented trader
         s = s.model_copy(update={"alerts": {**s.alerts, "enabled": True, "recipients": [BUYER]},
@@ -185,11 +185,11 @@ def pushes_scenario(store, jobs, traders, trader, run, clock, advance) -> None:
     rows = jobs.pushes.push(demand, clock(), dry_run=False)
     print()
     print(f"  push    to {len(rows)} trader(s) ({len(dry)} in the dry run): {rows[0]['summary'] if rows else '-'}")
-    jobs.pushes.p["schedule"] = [{"at": f"{clock():%H:%M}", "kind": "new"}]  # DEC-096: a midday slot, now
-    jobs.pushes.scheduled(demand, clock())   # → nothing new since the morning list: nothing sent
-    jobs.pushes.scheduled(demand, clock())   # → the slot has run: not again
-    jobs.pushes.p["schedule"] = []
-    midday = (len(store.pushes()), store.db.execute("SELECT COUNT(*) FROM push_runs").fetchone()[0])
+    jobs.pushes.p.update(every_days=3, default_hour=clock().astimezone(IST).hour, quiet_hours=None)  # DEC-163: due now
+    jobs.pushes.scheduled(demand, clock())   # → the list went just now: not due for 3 days, nothing sent
+    jobs.pushes.scheduled(demand, clock())   # → this hour has run: not again
+    jobs.pushes.p["every_days"] = 0
+    midday = (len(store.pushes()), store.db.execute("SELECT COUNT(*) FROM push_runs WHERE slot LIKE 'lists %:00'").fetchone()[0])
     advance(25)
     run()                                    # → the follow-up (the trader hasn't written)
     trader("LIST")
@@ -210,7 +210,7 @@ def pushes_scenario(store, jobs, traders, trader, run, clock, advance) -> None:
         "dry run: one trader, nothing stored": len(dry) == 1 and stored_after_dry_run == 0,
         "push sent": push["status"] == "sent",
         "follow-up sent": push["follow_up"] == "sent",
-        "midday slot: once, nothing new so nothing sent": midday == (1, 1),
+        "scheduled (DEC-163): the hour runs once; the list just went, so nothing sent": midday == (1, 1),
         "LIST as the first reply: the list sent once": sent.count("requirement_list") == 1,
         "reply linked to the push": bool(push["replied_at"]) and bool(linked),
         "matched to the pushed requirement": any("matched_pushed_requirement" in (r.get("flags") or "") for r in linked),

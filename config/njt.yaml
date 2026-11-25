@@ -255,10 +255,13 @@ media:
   real_data_folder_id: "1j-u3e1qXOVblMCDXJUosvQskOg3QJzj-"  # DEC-103: the same folder. NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
 
 pushes:                               # requirement pushes
-  enabled: false                      # DEC-160 (24 Nov): paused until per-trader memory is built; true: requirement messages go on the schedule below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
-  schedule:                           # DEC-096 (NJT, 7 Nov): India time; each once a day, within slot_window_minutes of its time; none on Sundays and the holidays below (DEC-158)
-    - {at: "10:00", kind: daily}      # DEC-148 (NJT, 19 Nov): one requirement message a day, the morning list. The 17:00 one (kind: new, what each trader hasn't had today) is retired; a line {at: "17:00", kind: new} brings it back
-  slot_window_minutes: 90             # a slot missed by more than this (the agent was off) is skipped, never sent late
+  enabled: false                      # DEC-160 (24 Nov): paused until per-trader memory is built; true: requirement messages go on the timing below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
+  every_days: 3                       # DEC-163 (NJT agreed, 25 Nov; was daily at 10:00, DEC-148): a trader gets the list at most once in this many days, counted from the last list they got (one they asked for too); after a pause the first round is spread over these days; none on Sundays and the holidays below (DEC-158: the next working day). 0: only by the command
+  deal_hold_hours: 48                 # DEC-163, one deal at a time: no list while an offer of theirs still under way (open, Winning awaiting NJT, or with a person) had a message in this time
+  default_hour: 10                    # DEC-163, at their time: India time, the hour a trader's list goes until their own is known
+  their_time_min_days: 3              # DEC-163: their own hour (the hour they most often write) once they have written on this many days ...
+  their_time_days: 30                 # ... within this many days
+  quiet_hours: ["21:00", "08:00"]     # DEC-163 (Vishal, 25 Nov; as the buyer alerts'): never in between; a trader whose hour falls inside gets it at the end (08:00)
   greet_as: Sir                       # the name in the templates' greeting ("Good morning Sir ji!"); null: the Traders tab's name
   untagged_get_all: true              # a trader with no item group ticked gets every group's requirements
   new_only_priority: false            # true: the midday messages carry only High Priority requirements
