@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 20 Nov 2026 for the code as committed that day (`pipeline_version` 0.87.0, 489 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 26 Nov 2026 for the code deployed on 25 Nov (`pipeline_version` 0.90.1, 527 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -12,22 +12,24 @@ A WhatsApp purchase agent on NJT's purchase number (+91 76192 78001, on Meta's W
 3. asks for whatever is missing, all in one message; after two asks it assumes NJT's agreed defaults and says so;
 4. negotiates within NJT's limits: three counters, below target, at target, then above it;
 5. quotes a stock list as one lot for the buyers, and sends the lot's offer to the trader once a buyer approves it;
-6. records every offer in the Google Sheet as Winning, Lost or Escalated, with a reason.
+6. records every offer in the Google Sheet as Winning, Lost or Escalated, with a reason;
+7. remembers what each trader told us that matters later, and follows up on what they promised to send (section 2a);
+8. sends NJT's requirements to each trader at most once in 3 days, at the hour they usually write, only what is relevant to them, and not while a deal with them is under way (section 2b).
 
 It is assistive only. It never accepts an offer, never promises a payment, a purchase order or a delivery, and every price it sends is "subject to confirmation" and never above the walk-away. A buyer confirms every deal. Photos of devices and voice notes are stored and linked, not read; a picture of a stock list is read like a file.
 
 ## 2. How one message goes through
 
 1. **Meta** sends the message to the agent's webhook on NJT's server (`https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta`: nginx, passing `/purchase-agent/` to the agent on the server's port 8000). The webhook checks Meta's signature, stores it in a few milliseconds and answers Meta at once.
-2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the chat's recent messages and the question the agent last asked (prompt `extract_v16`). Stock lists go to the list prompt (`document_v7`): a PDF's pages, a spreadsheet's rows, or a picture. A picture of a list or table is read row by row; a photo of the devices gives no items, and nothing is ever read off a device, its badge, sticker or screen. The model returns the items and their fields; it never sets a price.
+2. **Reading.** OpenAI's model (`gpt-6.1-sol`, low effort) reads the message with the last two days of the chat (up to 50 messages), the trader's memory (section 2a), their open offers and the question the agent last asked (prompt `extract_v17`; `extract_v16` with memory off). An item whose words, model or price aren't in the message itself was taken from the chat's history: it is never an offer of its own and goes to a person (flagged `item_not_in_message`). Stock lists go to the list prompt (`document_v7`): a PDF's pages, a spreadsheet's rows, or a picture. A picture of a list or table is read row by row; a photo of the devices gives no items, and nothing is ever read off a device, its badge, sticker or screen. The model returns the items and their fields; it never sets a price.
 3. **Normalising and pricing** (code only): the item's fields are cleaned (the brand from a model family, a laptop from a laptop line), then priced with NJT's Target-ROCE model, using the master quotation sheet (a Google Sheet, exported and checked whenever it is edited) and the ROCE template read from NJT's Drive. GST: a cash or "+ GST" price counts at × 1.09 against the GST-inclusive target. `pricing_logic.md` has the rules. A ThinkPad number written alone (T14, T480, E14) is a Lenovo laptop and an HP laptop number with its generation (840 G5, 445R G6) an HP one; a laptop with no screen written takes its model's one size; "A+", "A++" and "A+++" are Grade A; a price between 20,000 and 50,000 that doesn't say per piece or for the lot is per piece, never asked (DEC-137 to DEC-139).
-4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range"). A column named Priority or High Priority holding High, Yes or Urgent marks a row as urgent; the tab has no such column (its "Bucket" column holds codes, not priorities), so no row is read as urgent yet. An offer NJT doesn't need hears "we don't need this right now".
+4. **Demand:** the item is matched against the To Purchase tab (Item_group, Brand, Model or "e.g Model", Processor, qty, Price Range or "Purchase Price Range"). A column named Priority or High Priority holding High, Yes or Urgent marks a row as urgent. The tab's "Priority Ranking" column (P1, P2) isn't read yet: the order it sets is being agreed with NJT. An offer NJT doesn't need hears "we don't need this right now".
 5. **Outcome and tab:** incomplete, Winning (at or near target), above the band (counter), a lot (the Lots tab), or a person (Escalations) for what the agent can't handle.
 6. **Conversation** (`njt/conversation.py`), once the trader has been quiet for 30 seconds, and never while a newer message of theirs is still unread:
    - one holding reply for a burst of messages: "Got the list" for a stock list, "Noted" for an offer or a photo going to a person, "Let me check with the team" for a question only a person can answer;
    - a photo or video of the laptops (never read) sent within 30 minutes after an offer from the chat goes on that offer's row (its link, "photos sent"), with no row or reply of its own; photos with no offer around them make one Escalations row for the burst, saying what they are (the reader's own words for a photo) and what to do;
    - fixed answers, sent at once: "who is this?" in any words gets "This is NewJaisa Technologies, Bangalore. We buy used laptops and desktops in bulk, and this is our purchase number for requirements and dealings.", and "how did you get my number?" the same with where the number came from (DEC-161); "Stock hai" with no model gets "which models do you have?"; "please call me" gets "Sure sir, our team will call you." and another number to contact "Thanks sir, noted. We'll stop our messages on this number." (the requirement messages to this number stop: opted_in unticked on the Traders tab with a note, ticked again by a person if they meant both; DEC-155), both with a row on Trader Questions for a person; "wrong number" or "don't message me" is an opt-out like STOP; answers about a lot get "Noted sir, thanks.";
-   - the day's greeting goes only with a message that goes now, and the 10:00 requirement message counts as one;
+   - the day's greeting goes only with a message that goes now, and a requirement message counts as one;
    - missing details: one numbered message, the deal-breakers first (the rate, grade and working, GST, quantity; what the item is too when no model or brand is named), the rest once the trader answers (DEC-154; no answer at all, and nothing more is asked); each answer checked, the next message only what is left; several different models are asked their rate model by model, and a price or quantity naming no model, after a question about different models, is never spread over them: the agent asks which models it is for; the same model sent again (with or without its line or brand) is the same offer;
    - still missing after two asks: NJT's defaults are assumed (As Is, non-touch, no graphics card, all working, cash, no RAM, no SSD, the screen from the model's specs or 14"), named in our message with the price ("Assuming …"), and that counter waits for a buyer's approval. The processor and its generation have no default;
    - no price from the trader after two asks: the agent names its own, on the ladder's first step; a trader asking for our rate meanwhile is part of the offer, not a question for a person;
@@ -40,6 +42,25 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 7. **Spec check** (`njt/specs.py`): for a text offer that names its model, one web search per model (OpenAI's web search, manufacturer pages first, cached) gives the configurations it shipped with; code compares the offer's processor, screen, touch, graphics card and RAM with them. A model named without its generation isn't a mismatch on a newer processor. A mismatch: the trader is asked once to recheck before any counter or recap; still not matching, a person takes the offer. A lot's rows aren't searched: their stated generation is checked against NJT's model table (`lots.model_cpu`) and a mismatch is noted on the quotation line. The Offers Log's `spec_check` column and each quotation line show the result with its source.
 8. **Guardrails** (`njt/guardrails.py`) check every message before it goes (section 6).
 9. **The sheet** is updated within seconds; buyers approve counters and lot offers there.
+
+## 2a. What the agent remembers (memory)
+
+- **What is kept.** Once a chat has been quiet for 10 minutes, a second model (`gpt-6-luna`, prompt `memory_v3`) reads its new messages and keeps the facts the trader said that matter later: GST terms or grade for all their stock, what they deal in or don't, stock they have, don't have or have coming (kept 7 days), their language, city and how to reach them, and what they promised to send or do ("kal list bhejta hu"). Each fact is dated and quotes the trader's own words; one whose quote isn't in the message it cites is dropped. Never a price, an offer or an amount, and nothing from NJT's or the agent's own messages.
+- **How it is used.** The reader sees the trader's memory with every message. GST terms or a grade a trader said for all their stock fill what a later offer leaves out: said back to them ("Grade A (as you mentioned)"), flagged, and a counter never goes on its own on a remembered term. The requirement messages leave out what memory heard a trader doesn't deal in or doesn't have this week (section 2b).
+- **Promises.** Each gets up to two reminders, the first 2 days after its time (or after it was said, when it had none), the second 2 days later; then it is dropped. A new time ("Monday tak") moves it, twice at most. Inside the 24-hour window the reminder is text ("Hello sir, any update on the stock list you mentioned?"); outside it, the approved template `njt_promise_followup` (`njt_promise_followup_hi` in Hinglish); in a group, or when it can't go, a row on Trader Questions for a person. Never at night (21:00 to 08:00), on Sundays or Karnataka bank holidays, while a buyer has the chat, to a trader who opted out, or within 3 hours of the trader's last message.
+- **In the sheet.** The Traders tab's `memory` column shows what the agent remembers about each trader, rewritten as it changes; a buyer's note typed in `memory_notes` is shown to the reader with the trader's messages.
+- **Holidays.** Karnataka's bank holidays come from RBI's site (its Bengaluru office), fetched by the agent at most every 14 days (`njt/holidays.py`); the `holidays` list in config is the fallback. The Control tab warns when the current year has none.
+
+## 2b. Requirement messages
+
+Agreed with NJT on 25 Nov (they were one a day at 10:00 before):
+- **One deal at a time:** no list to a trader while an offer of theirs is still under way (open, Winning and waiting for NJT, or with a person) and had a message, theirs, the agent's or a buyer's, in the last 48 hours.
+- **Once in 3 days** per trader, counted from the last list they got (one they asked for too). After a pause, the first round is spread over the 3 days.
+- **Only what is relevant:** the item groups ticked for them on the Traders tab, less the requirements memory heard they don't deal in or don't have this week; a line is left out only when what they said covers all of it ("no 7th gen" keeps a line asking for 7th or 10th gen). None to a trader who has left the business.
+- **At their time:** the hour they most often write, once they have written on 3 days in the last 30; 10:00 until then; never between 21:00 and 08:00 (an hour in between goes at 08:00).
+- **Days off:** none on Sundays or Karnataka bank holidays; the traders due that day get it the next working day. An hour the agent was down isn't made up: those traders get it at their hour the next day.
+
+The message itself is unchanged: up to 7 numbered lines, urgent rows first and marked (Urgent); outside the 24-hour window the approved template `njt_requirement_list_<n>`, inside it the same words as text. A trader who asks for the list ("LIST", or what NJT is buying) gets it at any time.
 
 ## 3. Running it
 
@@ -57,7 +78,8 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
-| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (the 10:00 list) |
+| Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (what each trader's list would hold now, whatever their day and hour) |
+| Karnataka bank holidays from RBI, now (the agent also checks every 14 days) | `uv run python -m purchase_agent.njt.holidays --year 2027 --save` |
 | Run the tests | `uv run pytest` |
 
 `uv` is in `~/.local/bin`. Run one copy only: a second one can't take the port and stops. The log never holds message text or phone numbers.
@@ -80,8 +102,8 @@ What the log tells you:
 | Lots | every lot (a stock list sent as a file or a picture, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs. Its quotation is NJT's own quotation template filled with the lot, filed in the Quotations folder of NJT's shared drive and linked on the row (`file_link`): Summary columns A-P are the quote (the part to share with a seller, after hiding or deleting column R onward), R onward the template's own formulas over the Assumptions sheet, which holds the numbers the agent priced with (the master's selling prices, RAM and storage rates, K, C and GST); a line's processor, RAM, storage, touch, working and grade have drop-downs and it recalculates; beside each line the agent's quotes and a Check (0 while the line is as the agent priced it); then Details (a row per unit) and the seller's original sheets. Every unit of the list is in the quotation: monitors, printers and other non-computers as lines with no price, to price by hand. An inspection (QC) sheet in the file is joined to the list by serial number, and what it found (RAM, storage, not working) prices those units. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, its brand from the model family (or none: still priced), and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The same file or picture sent again is the same lot; a price for the whole list sent just after it ("full lot 12 lakh") goes on its row, as does what the trader says next about the lot (their price, GST terms, full lot or part). **The lot's offer:** a buyer enters `our_offer` (lakhs, in the trader's terms), or, when every unit is priced, NJT's As Is quote is drafted; either waits in Approve Replies and reaches the trader only when a buyer ticks approve, never above the drafted amount | buyers fill in decision, our_offer and notes |
 | Approve Replies | counters and lot offers waiting for a buyer's tick (every counter while `pricing.rules_confirmed` is off, and any counter with an assumed detail), and suggested questions for list items | buyers tick `approve`, may edit (a lot's offer never above the drafted amount) |
 | Trader Questions | traders' questions the agent couldn't answer, calls they asked for, and other numbers they gave to contact | buyers: reply or call, then tick handled |
-| Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`) | NJT |
-| Pushes | requirement messages sent: one a day, at 10:00, the day's list, urgent rows first and marked (Urgent); each trader only the item groups ticked for them | read |
+| Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`). At the end, `memory`: what the agent remembers about the trader (written by the agent), and `memory_notes`: a buyer's own note, which the agent reads (section 2a) | NJT; buyers may type in `memory_notes` |
+| Pushes | requirement messages sent (section 2b): each trader at most once in 3 days, at their hour, urgent rows first and marked (Urgent) | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
@@ -117,16 +139,21 @@ Every rule is a setting, with a comment saying what it does.
 | `autonomy.*` | see file | per message kind: off, suggest, approve or auto (`lot_quote`: approve; `handover_reply`: auto) |
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id`, `lots.quotation_folder_id` | gdrive; the Media and Quotations folders in NJT's shared drive "NJT Quotations" | photos, files and lot quotations are copied there and linked in the sheet (the service account is a member of the shared drive: it may add files and move them to the bin, not delete them) |
-| `pushes.enabled`, `alerts.enabled` | off, off | requirement messages paused since 24 Nov until per-trader memory is built (DEC-160); a trader who asks for the list still gets it; alerts off |
+| `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on the rules in section 2b (back on 25 Nov with memory, DEC-164, after a pause from 24 Nov); alerts off |
+| `pushes.every_days`, `deal_hold_hours`, `default_hour`, `their_time_min_days`, `their_time_days`, `quiet_hours` | 3, 48, 10, 3, 30, 21:00-08:00 | the timing of requirement messages (section 2b, DEC-163); `every_days` 0: only by the command |
+| `memory.enabled`, `memory.model`, `memory.quiet_minutes` | on, gpt-6-luna, 10 | what the agent remembers about each trader (section 2a, DEC-164) |
+| `memory.context_hours`, `context_max`, `card_max_chars` | 48, 50, 1600 | what the reader sees: two days of the chat, and the trader's memory |
+| `memory.standing_terms`, `memory.stock_days` | on, 7 | GST terms or grade said for all stock fill later offers; stock facts kept 7 days |
+| `memory.reminders`, `reminder_after_days`, `reminders_max`, `postponements_max`, `reminder_template` | on, 2, 2, 2, njt_promise_followup | promise reminders (section 2a); no template: a Trader Questions row outside the 24-hour window |
+| `holidays`, `holiday_check.every_days` | RBI's 2026 list, 14 | no promise reminders or requirement messages on these days (nor on Sundays); the agent fetches each year's list from RBI |
 | `pushes.greet_as` | Sir | the name in the requirement messages' greeting; empty: the Traders tab's name |
 | `pushes.daily_cap` | 1900 | different traders sent a template in any 24 hours, as Meta's messaging limit counts them (250 for a new business, 2,000 and up after verification; see WhatsApp Manager). Keep it above the number of traders: below it the same traders keep the places |
-| `pushes.schedule`, `slot_window_minutes` | 10:00 list only (19 Nov); 90 | when requirement messages go (India time); a slot missed by more than 90 minutes is skipped, never sent late |
-| `pushes.new_only_priority` | off | on: a "new" slot, if put back in the schedule, carries only urgent rows |
+| `pushes.new_only_priority` | off | on: the command's "new" kind (`pushes --kind new`, what each trader hasn't had today) carries only urgent rows |
 | `pushes.list_template`, `pushes.free_form_in_window`, `groups.list_template` | njt_requirement_list, on, njt_group_list | the requirement message one numbered line each: the template for its number of lines outside the 24-hour window, the same words as plain text inside it; a group's own text-only templates |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk) |
-| `versions.pipeline_version` | 0.89.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.90.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -155,6 +182,8 @@ These are enforced in code and covered by tests:
 | `core/store.py`, `core/sinks.py` | the SQLite database; the sheet and CSV writers |
 | `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts (PDF, Excel, CSV, pictures); stored files; NJT's Drive files |
 | `core/telemetry.py` | the developers' log in Axiom |
+| `core/capture.py`, `core/capture_ship.py`, `njt/shaping.py`, `capture_backfill.py` | the data capture: the hourly add-only files, their upload to the bucket, the nightly tables, and a one-off copy of the database's history into it |
+| `njt/memory.py`, `njt/holidays.py` | what the agent remembers about each trader, its checks, and promise reminders; Karnataka bank holidays from RBI |
 | `njt/extract.py`, `njt/prompts/` | what the model is asked, versioned |
 | `njt/normalise.py`, `njt/vocabulary.py` | cleaning fields; brands, processors, model lines |
 | `njt/pricing.py`, `njt/pricing_extras.py`, `njt/sources.py` | the Target-ROCE engine; Mac, Chromebook and graphics; NJT's files, checked and versioned |
@@ -167,7 +196,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 489 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 527 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 
@@ -185,4 +214,5 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
 - Taking over a chat by replying from the WhatsApp Business app: Meta's echoes are read as documented (DEC-126), but few have arrived from NJT's number so far; to be confirmed. Replies from WhatsApp for Windows or WearOS never reach the agent, so they don't pause it.
 - The pilot report.
+- To Purchase's Priority Ranking column (P1, P2): the order of requirement lines it sets is being agreed with NJT.
 - Buyer alerts are built, and their templates approved, but switched off (`alerts.enabled`): nobody is told when Escalations, Trader Questions or Approve Replies get a new row.

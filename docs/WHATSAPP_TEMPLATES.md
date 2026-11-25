@@ -4,6 +4,8 @@ Business-initiated messages need Meta-approved templates. That covers the requir
 
 Reworked 7 Nov to NJT's review of the first drafts: a greeting with the trader's name and the time of day; the day's requirements every morning at 10:00, in as much Hinglish as reads naturally; at 17:00 only the requirements added since, or marked High Priority in To Purchase (DEC-096).
 
+**When they go, since 25 Nov (DEC-163, agreed with NJT):** each trader gets the list at most once in 3 days, at the hour they usually write (10:00 until the agent has seen them write on 3 days; never 21:00 to 08:00), not while a deal with them is under way (an offer with a message in the last 48 hours), never on Sundays or Karnataka bank holidays, and only the requirements relevant to them (`HANDOVER.md` section 2b). The templates' words are unchanged. Section 2c adds the promise reminder (memory), approved as utility.
+
 Notes for submission:
 - **Category:** Meta decides at review and treats anything unclear as marketing; a line such as "aaj kuch units close karte hain" is promotional. Submitting as `MARKETING` avoids a rejection that would delay going live; marketing is the dearer category. Record whatever Meta assigns (`pushes.categories`).
 - **Language:** `en`. The text is Hinglish in Latin script, which is common for Indian businesses under `en`; if Meta objects, it can be resubmitted.
@@ -38,7 +40,7 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 | {{1}} | the greeting name (`pushes.greet_as`, "Sir") | Ramesh |
 | {{2}} | one-line requirement list | Dell/HP i5 8th/10th 50 pcs \| HP 840 G5/G6 i5 40 pcs \| +2 more, reply LIST |
 
-## 1. `njt_daily_requirements` (every day at 10:00)
+## 1. `njt_daily_requirements` (the one-line list; replaced by section 2a's numbered lists since 18 Nov)
 
 The day's open requirements, to every opted-in trader whose item groups match them (laptop, desktop, Mac, Chromebook, all-in-one).
 
@@ -77,7 +79,7 @@ The earlier follow-up (`njt_requirement_followup`, sent once a day after a push 
 
 ## 2a. `njt_requirement_list_1` to `njt_requirement_list_7` (one requirement per line)
 
-Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. Since DEC-142 the agent sends them for the 10:00 message (and the 17:00 one until DEC-148) to a trader outside the 24-hour window (`pushes.list_template`); a trader who wrote in the last 24 hours gets the same words as plain text, with no template to pay for (`pushes.free_form_in_window`). Traders' groups keep their one-line templates (groups have their own number), and get numbered lines when their window is open.
+Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. Since DEC-142 the agent sends them for the requirement message (the 10:00 one until 25 Nov, each trader's own hour since, DEC-163) to a trader outside the 24-hour window (`pushes.list_template`); a trader who wrote in the last 24 hours gets the same words as plain text, with no template to pay for (`pushes.free_form_in_window`). Traders' groups keep their one-line templates (groups have their own number), and get numbered lines when their window is open.
 
 A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. The 10:00 and 17:00 messages share one wording, with the time of day in {{2}}.
 
@@ -122,6 +124,16 @@ Body (`njt_group_list_3`; the others differ only in the number of lines):
 Footer: `Reply STOP to stop requirement messages in this group`
 
 No buttons. Variables as section 2a.
+
+## 2c. `njt_promise_followup` and `njt_promise_followup_hi` (a trader's promise, outside their 24 hours)
+
+Approved by Meta as utility. Memory's reminder (`HANDOVER.md` section 2a) when something a trader said they would send or do falls due and their 24-hour window has closed (`memory.reminder_template`); inside the window the reminder goes as plain text (`reply_templates.md`). {{1}} is the greeting's name (`pushes.greet_as`), {{2}} what they promised, in a few words naming the thing, never a quantity or a price ("stock list", "5420 offer"). The Hinglish one goes to a trader the agent writes to in Hinglish.
+
+> Hi {{1}} ji, following up on the {{2}} you mentioned. Please share an update here when it's ready.
+
+> Namaste {{1}} ji, aapne {{2}} ke baare mein bola tha. Koi update ho to yahin bhej dijiye.
+
+At most two per promise, 2 days apart; never at night, on Sundays or bank holidays, in a group (a person follows up there), or to a trader who opted out.
 
 ## 3. `njt_offer_followup`
 

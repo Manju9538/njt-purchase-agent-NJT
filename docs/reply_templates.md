@@ -115,7 +115,7 @@ Items read from a PDF, a spreadsheet or a picture of a list get the same questio
 
 Sent when a trader asks for it: "LIST" (the push's "+N more, reply LIST"), or a question about what NJT is buying (`pushes.full_list_on_reply` off, DEC-127). Never a price.
 
-The 10:00 requirement message (one a day since DEC-148) is a template (`WHATSAPP_TEMPLATES.md`); to a trader who wrote in the last 24 hours it goes as plain text in the same words, one numbered line each (DEC-142):
+The requirement message (each trader at most once in 3 days, at their hour, since DEC-163; one a day at 10:00 before) is a template (`WHATSAPP_TEMPLATES.md`); to a trader who wrote in the last 24 hours it goes as plain text in the same words, one numbered line each (DEC-142):
 
 > Hi Sir ji, good morning! Hamari requirements ye hain:
 >
@@ -132,6 +132,18 @@ A trader's group gets its own words, as its text-only templates have them (DEC-1
 > Send model, config, condition (Grade A or as-is), qty and your rate.
 
 Hinglish: "Abhi humein ye chahiye: … Model, config, condition (Grade A ya as-is), qty aur rate bhejiye."
+
+## Promise reminder (memory, `promise_reminder`; auto)
+
+When something a trader said they would send or do falls due (memory: up to two reminders, 2 days apart), and their last message was within 24 hours. It names everything due in the chat at once, in a few words, never a quantity or a price:
+
+> Hello sir, any update on the stock list you mentioned?
+
+Hinglish: "Sir, stock list ka kya update hai?" A promise that named nothing in particular ("will check and update"):
+
+> Hello sir, any update on what you mentioned?
+
+Hinglish: "Sir, aapne jo bola tha uska kya update hai?" Outside the 24 hours the approved template `njt_promise_followup` goes instead (`WHATSAPP_TEMPLATES.md` section 2c); in a group, or when it can't go, a person follows up from Trader Questions.
 
 ## Opt-out confirmation (`opt_out_confirmation`, autonomy: auto; B3)
 

@@ -1,6 +1,6 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed that day (`pipeline_version` 0.77.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip). Section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code deployed on 25 Nov (`pipeline_version` 0.90.1). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip); since 25 Nov the server is reached through AWS Session Manager in the browser (section 7). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 
@@ -15,7 +15,9 @@ For whoever at NJT runs the agent. Updated 16 Nov 2026 for the code as committed
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the shared drive "NJT Quotations" (photos, files and lot quotations);
   - Meta's WhatsApp Cloud API sends and receives WhatsApp on the purchase number, which buyers also keep in the WhatsApp Business app on a phone (coexistence);
-  - Axiom receives the developers' log (optional, section 2).
+  - Axiom receives the developers' log (optional, section 2);
+  - Vero's S3 bucket receives the data capture (section 6);
+  - RBI's website gives Karnataka's bank holidays, read at most every 14 days.
 - **If the agent is down,** nothing is lost, but nothing is answered either: Meta resends what it couldn't deliver, for up to 7 days.
 
 ## 2. Accounts and keys
@@ -71,7 +73,9 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `llm.model` | the OpenAI model | `gpt-6.1-sol` |
 | `documents.image_enabled` | a trader's picture is read for a stock list | on |
 | `pricing.rules_confirmed` | on: counters within the agreed limits may go without a buyer's tick | off until NJT signs off the pricing rules |
-| `pushes.enabled` | requirement messages on the schedule (`pushes.schedule`: one a day, at 10:00) | on |
+| `pushes.enabled` | requirement messages: each trader at most once in 3 days, at the hour they usually write, not while a deal with them is under way, never on Sundays or bank holidays (`HANDOVER.md` section 2b) | on |
+| `memory.enabled` | the agent remembers what each trader told us and follows up on their promises (`HANDOVER.md` section 2a) | on |
+| `holidays`, `holiday_check` | Karnataka's bank holidays: the agent fetches each year's list from RBI; the list in config is the fallback | RBI's 2026 list |
 | `alerts.enabled`, `alerts.recipients` | WhatsApp alerts to buyers | off until the alert templates are approved and the handler is confirmed |
 | `telemetry.enabled` | the developers' log, when `TELEMETRY_TOKEN` is set | on |
 
@@ -100,12 +104,15 @@ The settings file holds every rule and switch; each setting's comment says what 
 | See the data capture | the records under `data/capture/YYYY/MM/DD/` (one file per hour and process, never deleted or changed); what was uploaded, in `data/capture/manifest.jsonl`; the night's tables under `data/capture/shaped/`. A warning on the Control tab when files wait too long to upload, the disk runs low, or records can't be written |
 | Stop uploading to a bucket | `enabled: false` on that destination under `capture.destinations` in `config/njt.yaml`, then restart: the records stay on the disk. The bucket's owner can also close it from their side: the agent says so once in its log, keeps the files and tries again every 6 hours |
 | Stop the data capture | `capture.enabled: false`, then restart |
+| See or add to what the agent remembers about a trader | the Traders tab: `memory` is the agent's own summary (rewritten as it changes); type a note in `memory_notes` and the agent reads it with that trader's messages. To stop memory, `memory.enabled: false`, then restart |
 
 The log never contains message text or phone numbers. The data capture is a separate record, kept with NJT's permission for the developers' analysis: it holds message text, phone numbers and the agent's AI calls; keys and tokens are removed before anything is written.
 
 ## 7. Updating
 
 The server runs NJT's repository exactly as it is: changes are made in the code and pulled, never edited by hand on the server (a local edit would block the next pull, or be lost).
+
+To open a shell on the server: AWS console (Mumbai region) > EC2 > the instance > Connect > Session Manager > Connect (your AWS user needs Session Manager access to the instance). The session starts as `ssm-user`, so first run `sudo -iu ubuntu`, then `cd ~/njt-purchase-agent-NJT`. SSH with the server's key still works from an address listed in the security group (section 8).
 
 On the server, in `~/njt-purchase-agent-NJT`:
 
@@ -122,7 +129,9 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 | What you see | Look at |
 |---|---|
 | No reply to a trader | Is the agent running (section 6)? Is nginx up (`systemctl status nginx`)? Does Meta send the number's webhooks to the server (`webhook.subscriptions show`)? Is `sending_enabled` ticked on Control? Is the trader ticked `agent_enabled` (and `pilot`, only with `pilot_traders_only` on)? Is `live_sending` on? |
-| `ssh: … Connection timed out` | The server's AWS security group lets SSH in only from listed addresses: add your current one (https://checkip.amazonaws.com shows it) to the inbound SSH rule (port 22). The agent itself keeps running |
+| `ssh: … Connection timed out` | The server's AWS security group lets SSH in only from listed addresses: use Session Manager instead (section 7), or add your current address (https://checkip.amazonaws.com shows it) to the inbound SSH rule (port 22). The agent itself keeps running |
+| Control tab: `no bank holiday list for <year> yet (RBI)` | RBI hasn't published the year's list yet (it does around the year's end); the agent tries again every 14 days. Until then reminders and requirement messages skip only Sundays; to add the dates by hand, put them under `holidays` in `config/njt.yaml` |
+| `memory failed: …` or `promise reminders failed: …` in a `run:` line | that step failed in this pass; it runs again on the next, and replies, records and the sheet never wait on it. If it repeats, send the log lines to the agent's maintainers |
 | `webhook meta: refused, missing or wrong signature` | `META_APP_SECRET` in `.env` isn't the app's secret (App settings > Basic) |
 | `webhook meta verification: refused` | the verify token typed in the app isn't `META_VERIFY_TOKEN` |
 | `webhook …: … s after meta had it` | Meta delivered late or retried; nothing is lost. A minute or more means Meta's first try failed and it retried: the agent or nginx was unreachable. Repeated, check both |
