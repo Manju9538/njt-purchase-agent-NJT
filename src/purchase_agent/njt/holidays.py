@@ -17,12 +17,14 @@ import html
 import json
 import re
 import sys
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 
 from purchase_agent.config import ROOT, get_settings
+from purchase_agent.core import capture
 
 URL = "https://rbi.org.in/scripts/HolidayMatrixDisplay.aspx"
 FOLDER = ROOT / "data" / "holidays"
@@ -91,9 +93,30 @@ def all_holidays(settings, folder: Path | None = None) -> dict[str, str]:
     return days
 
 
+_RUNNING = threading.Lock()  # one check at a time (serve runs passes every few seconds)
+
+
+def refresh_soon(settings, now: datetime) -> None:
+    """refresh() in a background thread, so a slow RBI never holds a pass (and its replies) up; nothing when one is
+    already running."""
+    if not _RUNNING.acquire(blocking=False):
+        return
+
+    def work():
+        try:
+            if note := refresh(settings, now):
+                print(note)
+                capture.record("holidays", payload={"note": note})
+        finally:
+            _RUNNING.release()
+
+    threading.Thread(target=work, name="holidays", daemon=True).start()
+
+
 def refresh(settings, now: datetime, folder: Path | None = None, fetcher=fetch) -> str | None:
     """At most every holiday_check.every_days: the current year's list if missing, and from 1 December next year's.
-    A note for the log; None when nothing was due. Never raises."""
+    A note for the log; None when nothing was due. Never raises. The check is marked done once it has run (a check
+    cut short is tried again on the next pass)."""
     c = getattr(settings, "holiday_check", None) or {}
     folder = folder or FOLDER
     every = timedelta(days=float(c.get("every_days", 14)))
@@ -102,7 +125,6 @@ def refresh(settings, now: datetime, folder: Path | None = None, fetcher=fetch) 
         if marker.exists() and today - date.fromisoformat(marker.read_text().strip()) < every:
             return None
         folder.mkdir(parents=True, exist_ok=True)
-        marker.write_text(today.isoformat())
     except (OSError, ValueError):
         return None
     years = [y for y in (today.year, today.year + 1 if today.month == 12 else None)
@@ -118,11 +140,19 @@ def refresh(settings, now: datetime, folder: Path | None = None, fetcher=fetch) 
             notes.append(f"holidays {year}: not published by RBI yet" if not found
                          else f"holidays {year}: RBI's list didn't check out ({len(found)} dates), not kept")
             continue
-        (folder / f"{year}.json").write_text(json.dumps({"year": year, "office": c.get("office", "Bengaluru"),
-                                                         "source": URL, "fetched_at": now.isoformat(),
-                                                         "holidays": found}, indent=1, ensure_ascii=False),
-                                             encoding="utf-8")
+        try:
+            (folder / f"{year}.json").write_text(json.dumps({"year": year, "office": c.get("office", "Bengaluru"),
+                                                             "source": URL, "fetched_at": now.isoformat(),
+                                                             "holidays": found}, indent=1, ensure_ascii=False),
+                                                 encoding="utf-8")
+        except OSError as e:
+            notes.append(f"holidays {year}: couldn't be saved ({type(e).__name__})")
+            continue
         notes.append(f"holidays {year}: {len(found)} bank holidays from RBI kept")
+    try:
+        marker.write_text(today.isoformat())
+    except OSError:
+        pass
     return "; ".join(notes) or None
 
 

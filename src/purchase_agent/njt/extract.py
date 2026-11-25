@@ -313,13 +313,14 @@ def read_profile(llm: LLM, message: Message, context: list[Message], pushed: str
                      schema=TraderProfile, prompt_version=PROFILE_PROMPT_VERSION)
 
 
-MEMORY_PROMPT_VERSION = "memory_v2"  # v2: open promises judged against what was sent  # memory (design 24 Nov 2026): what a trader said that will matter later
+MEMORY_PROMPT_VERSION = "memory_v3"  # v2: open promises judged against what was sent  # memory (design 24 Nov 2026): what a trader said that will matter later
 MEMORY_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{MEMORY_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 
 
 class MemoryChange(BaseModel):
     action: Literal["add", "replace", "expire", "done"]
     kind: Literal["profile", "terms", "deals", "stock", "promise"]
+    promise: str | None  # done / expire / replace of an open promise: its id as OPEN PROMISES shows it (P-xxxxxx)
     subject: str
     value: str | None
     scope: Literal["all_stock", "some"] | None  # terms only

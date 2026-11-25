@@ -1646,40 +1646,83 @@ class Conversation:
 
     def remind_promises(self, now: datetime) -> None:
         """Memory (design 24 Nov 2026): a trader's promise gets up to memory.reminders_max reminders, 2 days apart
-        (memory.reminders_due): plain text inside their 24 hours; outside, memory.reminder_template once Meta has
-        approved it, else a Trader Questions row for a person. Not in quiet hours, not on a Sunday, not while a person
-        has the chat."""
+        (memory.reminders_due): plain text inside their 24 hours, sent at once or not at all; outside, the
+        memory.reminder_template once Meta has approved it. In a group, or when it can't go, a Trader Questions row
+        for a person. Not in quiet hours, on a Sunday or a holiday, while a person has the chat, while the trader has
+        just written, with AGENT_SENDING_ENABLED off, or to a trader who opted out. Each reminder is counted before
+        anything goes."""
         c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
         if not (c.get("enabled") and c.get("reminders")):
             return
         due = memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
                                    (self.s.alerts or {}).get("quiet_hours"), c, holidays.all_holidays(self.s))
         for d in [d for d in due if d["late"]]:  # days past its time (sending was off): skipped, never sent stale
-            self.store.mark_reminded(d["fact"]["fact_id"], now.isoformat(), "skipped, late")
+            self._reminded([d["fact"]], now, "skipped, late", c)
             self._count("promise reminder: skipped, late")
+        opted_out = self.store.opted_out()
         for batch in memory.reminder_batches([d for d in due if not d["late"]]):  # one message names everything due in the chat
             chat, facts = batch["chat_id"], batch["facts"]
             until = self.store.takeover_until(chat)
             if until and datetime.fromisoformat(until) > now:
                 continue  # a person has the chat: tried again after
+            context = self._context(chat, now)
+            if not context.kill_env:
+                return  # AGENT_SENDING_ENABLED is off: nothing goes, and nothing is used up
+            if self._newer(chat):
+                continue  # the trader just wrote: once memory has read it (reminders_due waits for that)
+            if (guardrails.chat_key(chat) in opted_out
+                    and not guardrails._yes((context.trader or {}).get("opted_in"))):  # STOP, "wrong number" (DEC-136, DEC-150)
+                self._reminded(facts, now, "skipped, opted out", c)
+                self._count("promise reminder: skipped, opted out")
+                continue
             whats, lang = [f["subject"] for f in facts], self.lang(chat, now)
-            if batch["inside"]:
-                made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(whats, lang), now,
-                                 label_models=whats, reply_to=facts[0]["source_message_id"])
-                how = "sent" if made else "not drafted"
-            elif c.get("reminder_template") and not chat.startswith(guardrails.GROUP):  # the DM number's templates
-                template = c["reminder_template"] + ("_hi" if lang == "hi" else "")  # their language
-                how = self._remind_by_template(chat, replies.promised(whats, lang), template, now)
+            self._reminded(facts, now, "reserved", c)  # counted before anything goes: a crash after a send never repeats it
+            if chat.startswith(guardrails.GROUP):  # never in a group: a person follows up there
+                how = self._promise_for_person(batch, whats, now, "In a group")
+            elif batch["inside"]:
+                how = (self._remind_now(chat, facts, whats, lang, now)
+                       or self._promise_for_person(batch, whats, now, "The reminder couldn't go"))
+            elif c.get("reminder_template"):  # the DM number's templates, in their language
+                how = self._remind_by_template(chat, replies.promised(whats, lang),
+                                               c["reminder_template"] + ("_hi" if lang == "hi" else ""), now)
+                if how != "template sent":
+                    how = self._promise_for_person(batch, whats, now, f"The reminder couldn't go ({how})")
             else:
-                self.store.add_ask(facts[0]["source_message_id"], chat,
-                                   "promise_due" if batch["number"] == 1 else "promise_due_2",
-                                   f"Said they would send or do: {replies.promised(whats)}; the time has passed, no word "
-                                   f"yet. Outside WhatsApp's 24 hours: a person follows up", now.isoformat(),
-                                   status="needs_reply", action="the agent can't write outside the 24 hours")
-                how = "for a person"
+                how = self._promise_for_person(batch, whats, now, "Outside WhatsApp's 24 hours")
             for f in facts:
-                self.store.mark_reminded(f["fact_id"], now.isoformat(), how)
+                self.store.mark_reminded(f["fact_id"], now.isoformat(), how, count=False)  # what came of it
             self._count(f"promise reminder: {how}")
+
+    def _reminded(self, facts: list[dict], now: datetime, how: str, c: dict) -> None:
+        """A reminder used for each of these promises, each kept until as long after its last reminder."""
+        for f in facts:
+            self.store.mark_reminded(f["fact_id"], now.isoformat(), how,
+                                     expires_at=memory.expiry_after_reminder(f, now, c))
+
+    def _remind_now(self, chat: str, facts: list[dict], whats: list[str], lang: str, now: datetime) -> str | None:
+        """Inside the trader's 24 hours: plain text, sent now or not at all (left waiting, a later pass would send it
+        without the reminder's own holds). What came of it; None when it couldn't go."""
+        made = self._out(chat, [], "promise_reminder", None, replies.promise_reminder(whats, lang), now,
+                         label_models=whats, reply_to=facts[0]["source_message_id"])
+        row = self.store.outgoing_by_id(made) if made else None
+        if row is None:
+            return None
+        if row["status"] in ("sent", "unconfirmed"):
+            return row["status"]
+        if row["mode"] != "auto" and row["status"] in ("waiting", "suggested"):
+            return f"for a buyer ({row['mode']})"  # autonomy.promise_reminder set to approve or suggest
+        self.store.update_outgoing(made, status="cancelled", detail=f"a promise reminder goes at once or not at all "
+                                                                    f"({row['status']})")
+        return None
+
+    def _promise_for_person(self, batch: dict, whats: list[str], now: datetime, why: str) -> str:
+        """A Trader Questions row: the promise's time has passed and the agent can't remind them itself."""
+        first = batch["facts"][0]
+        self.store.add_ask(first["source_message_id"], batch["chat_id"], "promise_due" if batch["number"] == 1 else "promise_due_2",
+                           f"Said they would send or do: {replies.promised(whats)}; the time has passed, no word yet. "
+                           f"{why}: a person follows up", now.isoformat(), status="needs_reply", action=why,
+                           ask_id=f"{first['source_message_id']}:promise:{first['fact_id'][:10]}:{batch['number']}")
+        return "for a person"
 
     def _remind_by_template(self, chat: str, what: str, template: str, now: datetime) -> str:
         """A promise's reminder outside the trader's 24 hours: the approved template, through the guardrails (only to

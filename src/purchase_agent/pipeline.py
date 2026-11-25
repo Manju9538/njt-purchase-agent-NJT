@@ -604,29 +604,38 @@ class Pipeline:
                                 prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
                                 qty=item.qty, extracted=item.model_dump())
 
-    def carried(self, m: Message, r: dict, before: dict | None) -> Record | None:
+    def carried(self, m: Message, r: dict, before: dict | None, before_flags: str | None = None,
+                standing: dict | None = None) -> Record | None:
         """DEC-060: an answer or revision linked to an offer, r, laid over the offer as it was read before: what this
         reading states wins, everything it leaves out is kept, then priced and decided again. None when the reading
-        already holds everything the offer had."""
+        already holds everything the offer had. Memory: a term the trader said for all their stock (standing) fills
+        only what the merged offer still lacks, and a value the offer had from memory keeps its flag (before_flags:
+        the offer's own), so a remembered term never passes for a stated one (a counter never goes alone on it)."""
         now = r.get("extracted")
         if not (now and before):
             return None
         item = carry_over(before, now)
-        if item == now:
+        kept = _kept_from_memory(before_flags, before, item, now)
+        item, filled = _standing_fill(item, standing)
+        if item == now and not kept:
             return None
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
-        return rec.model_copy(update={"flags": ", ".join(filter(None, [rec.flags, "details_carried_over"]))})
+        return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), "details_carried_over",
+                                                                                     *kept, *filled])))})
 
-    def assumed(self, m: Message, r: dict, fields: list[str]) -> Record | None:
+    def assumed(self, m: Message, r: dict, fields: list[str], standing: dict | None = None) -> Record | None:
         """DEC-117 (finish the flow, DEC-085): an offer whose questions ran out, laid over the offer as it was read with
         what decide.assume_after_asks gives each of these details (non-touch, no graphics card, working, cash, As Is
         (DEC-119); no RAM and no SSD priced as none), the screen from the model when its specs give one size (else the
         config's), each flagged; then priced and decided again. None when none of them has a default."""
         before, values = r.get("extracted"), self.s.decide.get("assume_after_asks") or {}
         update, flags = {}, []
-        for f in (f for f in fields if f in values and before):
+        if before:  # memory: a term the trader said for all their stock comes before an agreed default
+            filled, flags = _standing_fill(before, standing, {AFTER_ASKS_KEYS.get(f, f) for f in fields})
+            update = {k: v for k, v in filled.items() if before.get(k) != v}
+        for f in (f for f in fields if f in values and before and AFTER_ASKS_KEYS.get(f, f) not in update):
             if f == "screen_in" and (size := self._model_screen(before.get("brand"), before.get("model_raw"))):
                 update[f], flag = size, "screen_from_model"
             else:
@@ -638,6 +647,7 @@ class Pipeline:
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
         item = ExtractedItem(**{**before, **update})
+        flags = [*_kept_from_memory(r.get("flags"), before, {**before, **update}), *flags]
         rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions), True)
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), *flags])))})
 
@@ -757,33 +767,60 @@ class Pipeline:
         return rec
 
 
+STANDING_FILLS = (("gst_terms", "gst_terms", "gst_terms_from_memory"), ("grade", "condition_norm", "condition_from_memory"))
+MEMORY_FLAGS = {flag: field for _, field, flag in STANDING_FILLS}  # memory's flags → the reading's field each fills
+
+
+def _standing_fill(item: dict, standing: dict | None, only: set[str] | None = None) -> tuple[dict, list[str]]:
+    """The item with the terms the trader said for all their stock filled where it has none (only: these fields),
+    and the flags saying so."""
+    update, why = {}, []
+    for key, field, flag in STANDING_FILLS:
+        if standing and standing.get(key) and item.get(field) in (None, "unknown") and (only is None or field in only):
+            update[field] = standing[key]
+            why.append(flag)
+    return {**item, **update}, why
+
+
+def _kept_from_memory(flags: str | None, before: dict, item: dict, now: dict | None = None) -> list[str]:
+    """Memory's flags on an offer whose remembered value still stands: the field unchanged, and not stated by the
+    new reading (now)."""
+    return [flag for flag, field in MEMORY_FLAGS.items() if flag in _split(flags or "") and item.get(field) == before.get(field)
+            and (now is None or now.get(field) in (None, "unknown"))]
+
+
 def _with_standing(items: list, standing: dict | None) -> tuple[list, list[list[str]]]:
-    """Memory (design 24 Nov 2026): GST terms or grade the trader said for all their stock fill what an offer leaves
-    out, flagged (the recap says them back); what the offer itself says wins."""
+    """Memory (design 24 Nov 2026): GST terms or grade the trader said for all their stock fill what a new offer
+    leaves out, flagged (the recap says them back); what the offer itself says wins. An answer or revision is filled
+    only once it is laid over its offer (Pipeline.carried): what the offer already holds comes first."""
     out, flags = [], []
     for it in items:
-        update, why = {}, []
-        if standing and standing.get("gst_terms") and it.gst_terms in (None, "unknown"):
-            update["gst_terms"], why = standing["gst_terms"], [*why, "gst_terms_from_memory"]
-        if standing and standing.get("grade") and it.condition_norm in (None, "unknown"):
-            update["condition_norm"], why = standing["grade"], [*why, "condition_from_memory"]
-        out.append(it.model_copy(update=update) if update else it)
+        filled, why = ({}, []) if it.references_previous else _standing_fill(it.model_dump(), standing)
+        out.append(it.model_copy(update={field: filled[field] for _, field, _ in STANDING_FILLS}) if why else it)
         flags.append(why)
     return out, flags
 
 
 def _not_in_message(r: Record, it, m: Message) -> Record:
     """Memory (design 24 Nov 2026): the reader also sees two days of the chat and the trader's memory. An item that
-    doesn't point back (references_previous false) and whose words are mostly not in this message was taken from
-    there: never an offer of its own, it goes to a person, flagged."""
+    doesn't point back (references_previous false) whose words are mostly not in this message, or whose model or
+    price isn't (the reader's own raw_span isn't trusted alone), was taken from there: never an offer of its own, it
+    goes to a person, flagged."""
     if it.references_previous or r.item_index is None:
         return r
     words = {w for w in re.findall(r"[a-z0-9]+", (it.raw_span or "").lower()) if len(w) > 1}
     text = set(re.findall(r"[a-z0-9]+", (m.text or "").lower()))
-    if not words or len(words & text) / len(words) >= 0.5:
+    compact = _compact(m.text)
+    named = [v for v in (it.model_raw, it.price_text) if _compact(v)]
+    if (not words or len(words & text) / len(words) >= 0.5) and all(_compact(v) in compact for v in named):
         return r
     return r.model_copy(update={"status": "needs_human", "reason": "an item not in this message (read from the chat's history)",
                                 "flags": ", ".join(filter(None, [r.flags, "item_not_in_message"]))})
+
+
+def _compact(text: str | None) -> str:
+    """Letters and digits only, lower case: "840 G5" and "840g5" alike."""
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
 
 
 def _with_cpu(it, tier: str | None, gen: int | None):

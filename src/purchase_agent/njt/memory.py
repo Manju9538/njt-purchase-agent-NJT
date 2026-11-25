@@ -32,6 +32,15 @@ VALUES = {("profile", "language"): {"english", "hinglish", "hindi"}, ("profile",
           ("terms", "sells_as"): {"single", "lots", "both"}, ("deals", "left_business"): {"yes"}}
 KIND_VALUES = {"deals": {"deals_in", "not_in", "only"}, "stock": {"has", "none", "arriving"}, "promise": {""}}
 _MONEY = re.compile(r"(₹|\brs\.?\s*\d|\binr\b|\d+(?:\.\d+)?\s*k\b|\b\d{1,3},\d{3}\b|\b\d{5,}\b|\blakh|\blacs?\b)", re.I)
+# A promise's words go to the trader in its reminder (Hard rule 3): model numbers only (840g5, t480, i5, 11th, 5420,
+# 8/256); never a quantity, a rate or a number written as a word, nothing that reads like NJT committing
+PROMISE_WORDS_MAX = 40
+_MODEL_TOKEN = re.compile(r"^(?:(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*\d)[a-z0-9-]+|\d{3,4}|\d{1,2}/\d{3,4})$")
+_QUANTITY_OR_RATE = re.compile(r"\d\s*(?:pcs?|pieces?|nos?|units?|qty|sets?|laptops?|%)\b|[@₹]|\bat\s+\d|\brs\b|\brate\s+\d",
+                               re.I)
+_AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr)\s*\d[\d,]*(?:\.\d+)?(?:\s*/-)?|(?:@|\bat)\s*\d+(?:\.\d+)?\s*k?\b"
+                     r"|\b\d+(?:\.\d+)?\s*(?:k|lakhs?|lacs?)\b|\b\d{1,3}(?:,\d{2,3})+\b|\b\d{5,}\b|\b\d+\.\d+\b",
+                     re.I)  # in a buyer's note: masked
 NAMES = {"gst_terms": "GST terms", "grade": "grade", "sells_as": "sells", "prefers_calls": "prefers calls",
          "other_number": "other number", "best_time": "best time to reach", "left_business": "left the business"}
 WORDS = {"plus_gst": "GST bill on top", "incl_gst": "price includes GST", "cash": "cash, no bill",
@@ -67,8 +76,8 @@ def prepare(store, chat_id: str, key: str, now: datetime, cfg: dict) -> tuple[li
     when none of them is the trader's own text (nothing to read: the run just moves on)."""
     run = store.memory_run(chat_id) or {}
     covered = _dt(run.get("covered_until"))
-    recent = store.chat_messages(chat_id, now + timedelta(seconds=1), int(cfg.get("max_input_messages", 40)))
-    new = [m for m in recent if covered is None or _aware(m.sent_at) > covered]
+    recent = store.chat_messages(chat_id, now + timedelta(seconds=1), int(cfg.get("max_input_messages", 40)), real_time=True)
+    new = sorted((m for m in recent if covered is None or _aware(m.sent_at) > covered), key=lambda m: _aware(m.sent_at))
     if not any(from_trader(m) and ((m.text or "").strip() or m.attachment_kind) for m in new):
         return new, None
     return new, render_input(new, store.memory_facts(key, now.isoformat()), now, lambda m: describe(store, m))
@@ -81,7 +90,7 @@ def render_input(messages: list[Message], facts: list[dict], now: datetime, desc
     known = "\n".join(f"- [{f['kind']}/{f['subject']}] {f['value'] or ''}{', ' + f['scope'] if f['scope'] else ''}"
                       f"{', due ' + f['due_at'][:16] if f['due_at'] else ''} (said {_day(f['said_at'])})"
                       for f in facts if f["origin"] == "trader" and f["kind"] != "promise") or "(nothing yet)"
-    promises = "\n".join(f"- [promise/{f['subject']}] due {_day(f['due_at'], hour=True) if f['due_at'] else 'no time given'}"
+    promises = "\n".join(f"- [{promise_id(f)}] {f['subject']}: due {_day(f['due_at'], hour=True) if f['due_at'] else 'no time given'}"
                          f" (said {_day(f['said_at'])}; reminders sent: {f.get('reminders') or 0}; "
                          f"postponed: {f.get('postponements') or 0})"
                          for f in facts if f["kind"] == "promise") or "(none)"
@@ -94,6 +103,16 @@ def render_input(messages: list[Message], facts: list[dict], now: datetime, desc
                      + (f" {what}" if what else ""))
     return (f"TODAY: {local:%a %d %b %Y, %H:%M} (India time)\n\nKNOWN ABOUT THIS TRADER:\n{known}\n\n"
             f"OPEN PROMISES:\n{promises}\n\nNEW MESSAGES (oldest first):\n" + "\n".join(lines))
+
+
+def promise_id(f: dict) -> str:
+    """How the writer names an open promise (OPEN PROMISES), to say what became of it."""
+    return f"P-{f['fact_id'][:6]}"
+
+
+def newest(messages: list[Message]) -> str:
+    """The time memory has read up to: the newest of these messages by the moment it was sent."""
+    return max(_aware(m.sent_at) for m in messages).isoformat()
 
 
 def describe(store, m: Message) -> str:
@@ -118,8 +137,8 @@ def describe(store, m: Message) -> str:
     return f"[read as: {'; '.join(items[:4])}]" if items else ""
 
 
-def check(change, by_id: dict[str, Message]) -> str | None:
-    """Why a proposed change can't be kept; None when it can."""
+def check(change, by_id: dict[str, Message], cfg: dict | None = None) -> str | None:
+    """Why a proposed change can't be kept; None when it can. cfg's banned: phrases a promise's words never hold."""
     m = by_id.get(change.source_message_id)
     if m is None:
         return "cites a message it wasn't given"
@@ -145,10 +164,26 @@ def check(change, by_id: dict[str, Message]) -> str | None:
     if (change.kind, subject) != ("profile", "other_number") and (_MONEY.search(change.value or "")
                                                                   or _MONEY.search(change.subject or "")):
         return "money in a fact"
+    if change.kind == "promise" and change.action in ("add", "replace") and (why := promise_words(change.subject, cfg)):
+        return why
     if change.due and _due(change.due) is None:
         return "due time unreadable"
-    if change.due and _due(change.due) < _aware(m.sent_at) - timedelta(hours=1):
-        return "due before it was said"
+    if change.due and _due(change.due).astimezone(IST).date() < _aware(m.sent_at).astimezone(IST).date():
+        return "due before it was said"  # a day before the message: misread ("tonight" said late is kept, from then)
+    return None
+
+
+def promise_words(subject: str, cfg: dict | None = None) -> str | None:
+    """Why a promise's words can't go to the trader in a reminder; None when they can."""
+    words = _norm(subject)
+    if len(words) > PROMISE_WORDS_MAX:
+        return "a promise's words too long"
+    if _QUANTITY_OR_RATE.search(words) or guardrails._NUMBER_WORDS.search(words):
+        return "a quantity or rate in a promise"
+    if any(not _MODEL_TOKEN.match(t.strip(".,;:()")) for t in re.findall(r"\S*\d\S*", words)):
+        return "a number in a promise that isn't a model's"
+    if guardrails._banned(words, list((cfg or {}).get("banned") or [])):
+        return "words the agent never sends, in a promise"
     return None
 
 
@@ -159,7 +194,7 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
     counts: Counter = Counter()
     now_iso = now.isoformat()
     for c in changes:
-        reason = check(c, by_id)
+        reason = check(c, by_id, cfg)
         if reason:
             counts[f"memory change dropped: {reason}"] += 1
             continue
@@ -167,9 +202,19 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
         subject = _norm(c.subject)
         value = _phone(c.value) if (c.kind, subject) == ("profile", "other_number") else (_norm(c.value or "") or None)
         scope = c.scope if c.kind == "terms" else None
-        current = [f for f in store.memory_facts(key, now_iso) if f["kind"] == c.kind and _norm(f["subject"]) == subject]
+        said = _aware(m.sent_at)
+        due = max(_due(c.due), said) if c.due else None  # a time earlier that day ("aaj raat", said late): from then
+        facts = store.memory_facts(key, now_iso)
+        if c.kind == "promise" and (c.action != "add" or c.promise):  # what became of an open promise: named by its id
+            named = [f for f in facts if f["kind"] == "promise" and c.promise and promise_id(f) == c.promise.strip()]
+            if not named:
+                counts["memory change dropped: names no open promise"] += 1
+                continue
+            current = named
+        else:
+            current = [f for f in facts if f["kind"] == c.kind and _norm(f["subject"]) == subject]
         if c.action == "add" and any((f["value"] or None) == value and f["scope"] == scope
-                                     and (c.kind != "promise" or f["due_at"] == _iso(_due(c.due))) for f in current):
+                                     and (c.kind != "promise" or f["due_at"] == _iso(due)) for f in current):
             counts["memory: already known"] += 1
             continue
         carried = {}
@@ -182,12 +227,12 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
                                           chat_id)
                 counts["memory: promise dropped, postponed too often"] += 1
                 continue
-            carried = {"reminders": old.get("reminders") or 0, "postponements": postponed}
+            carried = {"reminders": old.get("reminders") or 0, "postponements": postponed,
+                       "reminded_at": old.get("reminded_at")}
         for f in current:  # replace, expire, done; and an add with a new value replaces the old
             store.end_memory_fact(f["fact_id"], now_iso, f"{c.action}:{m.message_id}", chat_id)
             counts["memory: ended"] += 1
         if c.action in ("add", "replace"):
-            said, due = _aware(m.sent_at), _due(c.due)
             store.add_memory_fact({
                 "fact_id": hashlib.sha1(f"{key}|{c.kind}|{subject}|{value}|{m.message_id}".encode()).hexdigest()[:20],
                 "trader_key": key, "kind": c.kind, "subject": subject, "value": value, "scope": scope,
@@ -201,8 +246,8 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
 def card(store, key: str, chat_id: str, now: datetime, cfg: dict) -> str:
     """The trader's memory as the reader sees it: valid facts newest first, each with its date; the last offer;
     what waits on NJT. At most memory.card_max_chars."""
-    lines = [f"- {_fact_line(f)}" for f in sorted(store.memory_facts(key, now.isoformat()), key=lambda f: f["said_at"],
-                                                  reverse=True)]
+    lines = [f"- {_fact_line(f, masked=True)}" for f in sorted(store.memory_facts(key, now.isoformat()),
+                                                               key=lambda f: f["said_at"], reverse=True)]
     last, recent = store.offer_activity(chat_id, (now - timedelta(days=30)).isoformat())
     if last:
         lines.append(f"- Last offer: {_day(last)}; offers in the last 30 days: {recent}")
@@ -240,13 +285,14 @@ def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[s
     out = []
     for f in store.open_promises(now.isoformat()):
         done = f.get("reminders") or 0
-        next_at = max(_promise_base(f) + gap * (done + 1), (_dt(f.get("reminded_at")) or _promise_base(f)) + gap)
+        # the first 2 days after its time; each next 2 days after the last went (after a postponement: its new time)
+        next_at = max(_promise_base(f) + gap, (_dt(f.get("reminded_at")) or _promise_base(f)) + gap)
         if done >= most or now < next_at:
             continue
         m = store.get_message(f["source_message_id"]) if f["source_message_id"] else None
         if m is None:
             continue
-        last = _dt(store.last_inbound_at(m.chat_id))
+        last = _dt(store.last_inbound_at(m.chat_id, real_time=True))
         covered = _dt((store.memory_run(m.chat_id) or {}).get("covered_until"))
         if last and (covered is None or covered < last):
             continue  # memory hasn't read all their messages: one of them may be the delivery
@@ -289,6 +335,15 @@ def close_by_offers(store, key: str, chat_id: str, messages: list[Message], now:
                 waiting.remove(f)
                 counts["memory: promise closed by an offer of its model"] += 1
     return counts
+
+
+def expiry_after_reminder(f: dict, at: datetime, cfg: dict) -> str:
+    """A promise reminded now is kept until as long after its last reminder (Vishal, 24 Nov: two, then dropped), so a
+    reminder held by a Sunday or a holiday never runs it out early."""
+    left = max(0, int(cfg.get("reminders_max", 2)) - (f.get("reminders") or 0) - 1)
+    keep = at + _reminder_gap(cfg) * (left + 1)
+    old = _dt(f.get("expires_at"))
+    return max(keep, old).isoformat() if old else keep.isoformat()
 
 
 def _reminder_gap(cfg: dict) -> timedelta:
@@ -359,11 +414,12 @@ def open_offers(offers: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _fact_line(f: dict) -> str:
+def _fact_line(f: dict, masked: bool = False) -> str:
+    """One fact in words. masked (the reader's card): amounts in a buyer's note hidden, so none can fill an offer."""
     when = f"said {_day(f['said_at'])}" if f["origin"] == "trader" else f"noted {_day(f['said_at'])}"
     subject, value = f["subject"], f["value"] or ""
     if f["kind"] == "buyer_note":
-        return f"Buyer's note: {value} ({when})"
+        return f"Buyer's note: {_AMOUNT.sub('[amount]', value) if masked else value} ({when})"
     if f["kind"] == "promise":
         return f"They said they'd send or do: {subject}" + (f", by {_day(f['due_at'], hour=True)}" if f["due_at"] else "") \
             + f" ({when})"

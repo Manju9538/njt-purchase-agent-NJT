@@ -155,6 +155,25 @@ class GoogleSheet:
         return len(hits)
 
     @_sheet_call
+    def set_each(self, tab: str, column: str, values: dict[str, dict], key=lambda v: v) -> set[str]:
+        """set_where for many rows in one read and one write: values maps a row's key (key of its `column` cell) to
+        the cells to set on it. Returns the keys found."""
+        ws = self._ws(tab)
+        rows = ws.get_all_values()
+        header = rows[self.h - 1]
+        at = header.index(column)
+        updates, found = [], set()
+        for n, row in enumerate(rows[self.h:], start=self.h + 1):
+            k = key(row[at]) if len(row) > at else None
+            if k in values:
+                found.add(k)
+                updates += [{"range": rowcol_to_a1(n, header.index(c) + 1), "values": [[v]]}
+                            for c, v in values[k].items() if c in header]
+        if updates:
+            ws.batch_update(updates)
+        return found
+
+    @_sheet_call
     def append(self, tab: str, row: dict) -> None:
         """Add a row at the bottom of a tab people keep, under its header."""
         ws = self._ws(tab)

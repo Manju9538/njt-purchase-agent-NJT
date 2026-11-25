@@ -195,14 +195,14 @@ class Jobs:
         self.talk.busy = self._busy()
         self.talk.drafts(self._sheet(), now)
         self.talk.step(now)
-        if self.talk.sheet_read and self.talk.sending_enabled:  # memory: a trader's promise fallen due (once)
-            self.talk.remind_promises(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
             self.pushes.scheduled(self.pipe.demand, now)  # pushes.schedule: 10:00 only since DEC-148 (DEC-096)
         records += self._save([Record(**r) for r in self.talk.changed.values()])
         self.talk.changed.clear()
-        self._memory(now)  # after the replies: memory never holds a reply up
+        if self.talk.sheet_read and self.talk.sending_enabled:  # memory: a trader's promise fallen due
+            self._safely("promise reminders", self.talk.remind_promises, now)
+        self._safely("memory", self._memory, now)  # after the replies: memory never holds a reply up
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
             self.alerts.tick(now, self.talk.sending_enabled)
         for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts):
@@ -520,7 +520,7 @@ class Jobs:
     def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
         """DEC-060: the conversation linked r, an answer or revision, to this offer: r laid over the offer as it was
         read, priced again, and matched to the push it answers as on arrival. None when r already holds it all."""
-        rec = self.pipe.carried(m, r, offer.get("extracted"))
+        rec = self.pipe.carried(m, r, offer.get("extracted"), offer.get("flags"), self._standing(m))
         if rec is None:
             return None
         out = rec.model_dump()
@@ -530,7 +530,7 @@ class Jobs:
     def _assume(self, r: dict, fields: list[str]) -> dict | None:
         """DEC-117: the offer priced on what is assumed for these details (Pipeline.assumed); None when it can't be."""
         m = self.store.get_message(r["message_id"])
-        rec = self.pipe.assumed(m, r, fields) if m else None
+        rec = self.pipe.assumed(m, r, fields, self._standing(m)) if m else None
         return rec.model_dump() if rec else None
 
     def _prepare(self, m: Message) -> tuple[Message, bool]:
@@ -611,6 +611,15 @@ class Jobs:
         self.counts["trader profile updated"] += 1
         return [r.model_copy(update={"flags": _with_flag(r.flags, "trader_profile_updated")}) for r in records]
 
+    def _safely(self, what: str, step: Callable, *args) -> None:
+        """A memory step: its error is counted and recorded, and the pass goes on (the replies, the records and the
+        sheet never wait on memory)."""
+        try:
+            step(*args)
+        except Exception as e:
+            self.counts[f"{what} failed: {type(e).__name__}"] += 1
+            capture.record("error", payload={"where": what, "error": f"{type(e).__name__}: {e}"[:300]})
+
     def _memory(self, now: datetime) -> None:
         """Memory (design 24 Nov 2026): each chat whose trader has been quiet memory.quiet_minutes, with messages
         memory hasn't read, gets one update after this pass's replies (at most memory.per_pass chats; their AI calls in
@@ -619,9 +628,8 @@ class Jobs:
         c = self.s.memory if isinstance(getattr(self.s, "memory", None), dict) else {}
         if not c.get("enabled"):
             return
-        llm = self.pipe.llm
-        if llm is None:
-            return
+        g = self.s.guardrails
+        c = {**c, "banned": [*(g.get("banned_phrases") or []), *(g.get("llm_reply_banned") or [])]}  # never in a promise's words
         mark, runs, due = time.monotonic(), self.store.memory_runs(), []
         for chat, last in self.store.last_inbound_by_chat().items():
             at = memory._dt(last)
@@ -633,13 +641,21 @@ class Jobs:
                 continue
             due.append((at, chat, run))
         work = []
-        for _, chat, run in sorted(due)[: int(c.get("per_pass", 6))]:
+        for at, chat, run in sorted(due, key=lambda d: d[0])[: int(c.get("per_pass", 6))]:
             key = memory.trader_key(chat, self.talk.group_rows, self.store)
             new, text = memory.prepare(self.store, chat, key, now, c)
             if text is None:  # nothing of the trader's to read: moved past
-                self.store.set_memory_run(chat, new[-1].sent_at.isoformat() if new else last, now.isoformat())
+                self.store.set_memory_run(chat, memory.newest(new) if new else at.isoformat(), now.isoformat())
                 continue
             work.append((chat, key, run, new, text))
+        if not work:
+            return
+        llm = self._pipe.llm if isinstance(self._pipe, Pipeline) else None  # never NJT's files loaded just for memory
+        if llm is None:
+            key = get_secrets().openai_api_key
+            if not key:
+                return
+            llm = _llm(self.s, key.get_secret_value())
 
         def read(item):
             chat, _, _, _, text = item
@@ -655,16 +671,15 @@ class Jobs:
             if isinstance(result, Exception):
                 failures = (run.get("failures") or 0) + 1
                 gave_up = failures >= 3
-                self.store.set_memory_run(chat, new[-1].sent_at.isoformat() if gave_up else run.get("covered_until"),
+                self.store.set_memory_run(chat, memory.newest(new) if gave_up else run.get("covered_until"),
                                           now.isoformat(), 0 if gave_up else failures)
                 self.counts[f"memory update failed: {type(result).__name__}"] += 1
                 continue
             self.counts.update(memory.apply_changes(self.store, key, chat, result.parsed.changes, new, now, c))
             self.counts.update(memory.close_by_offers(self.store, key, chat, new, now))  # a backup to the writer
-            self.store.set_memory_run(chat, new[-1].sent_at.isoformat(), now.isoformat())
+            self.store.set_memory_run(chat, memory.newest(new), now.isoformat())
             self.counts["memory updated"] += 1
-        if work:
-            self.took["memory"] = time.monotonic() - mark
+        self.took["memory"] = time.monotonic() - mark
 
     def _fetch(self, m: Message) -> tuple[Message, bool]:
         """Download and store the message's file. (message, False) when it is still only at the provider."""
@@ -938,8 +953,12 @@ def _traders_header() -> tuple[str, ...]:
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     """What the buyers' tabs say, given to the conversation: the Traders tab, the kill switch; the approvals returned."""
     _capture_sheet_edits(tabs)
-    if _memory_on():  # a buyer's notes on the Traders tab feed memory
-        talk.counts.update(memory.sync_buyer_notes(talk.store, tabs.get("Traders") or [], datetime.now(IST)))
+    if _memory_on():  # a buyer's notes on the Traders tab feed memory (a failure never stops this pass's sending)
+        try:
+            talk.counts.update(memory.sync_buyer_notes(talk.store, tabs.get("Traders") or [], datetime.now(IST)))
+        except Exception as e:
+            talk.counts[f"memory: buyer notes failed: {type(e).__name__}"] += 1
+            capture.record("error", payload={"where": "buyer notes", "error": f"{type(e).__name__}: {e}"[:300]})
     talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
     talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
@@ -1119,14 +1138,20 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
             sheet.append("Traders", {"phone": f"+{o['phone']}", "opted_in": False, "notes": note})  # so NJT sees it
         print(f"sheet tab Traders: …{o['phone'][-4:]} opted out")
         store.mark_opt_outs_synced([o["phone"]])
-    if _memory_on():  # memory: each trader's summary on their row, when it changed
+    if _memory_on():  # memory: each trader's summary on their row, when it changed: one read and one write of the tab
         stamp = datetime.now(IST)
-        for key in store.memory_trader_keys():
-            text = memory.summary(store, key, stamp)
-            if text == (store.memory_card_written(key) or ""):
-                continue
-            if key.startswith(GROUP) or _set_trader(sheet, key, {"memory": text}):
-                store.set_memory_card(key, text, stamp.isoformat())  # a number with no Traders row: never a new row
+        changed = {key: text for key in store.memory_trader_keys()
+                   if (text := memory.summary(store, key, stamp)) != (store.memory_card_written(key) or "")}
+        try:
+            found = sheet.set_each("Traders", "phone", {k: {"memory": t} for k, t in changed.items() if not k.startswith(GROUP)},
+                                   key=memory._phone) if any(not k.startswith(GROUP) for k in changed) else set()
+            for key, text in changed.items():  # a number with no Traders row: never a new row, and not tried again
+                store.set_memory_card(key, text, stamp.isoformat())  # until its summary changes
+            if missing := [k for k in changed if not k.startswith(GROUP) and k not in found]:
+                print(f"sheet tab Traders: memory for {len(missing)} number(s) with no row")
+        except Exception as e:  # the rest of the sheet still syncs
+            print(f"sheet tab Traders: memory not written ({_why(e)})")
+            capture.record("error", payload={"where": "memory column", "error": _why(e)})
     for u in store.unsynced_trader_updates():  # DEC-098: what traders said about their business, with a dated note
         note = u["note"]
         if not _set_trader(sheet, u["phone"], {**u["fields"], "notes": lambda old, note=note: f"{old}; {note}" if old else note}):
@@ -1196,9 +1221,8 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     for note in sources.refresh(s):  # NJT's files, at most every sources.check_every_minutes
         print(note)
         capture.record("source_check", payload={"note": note})
-    if note := holidays.refresh(s, datetime.now(IST)):  # RBI's bank holidays, at most every holiday_check.every_days
-        print(note)
-        capture.record("holidays", payload={"note": note})
+    if (s.memory or {}).get("enabled"):  # RBI's bank holidays (memory's reminders), at most every holiday_check.every_days
+        holidays.refresh_soon(s, datetime.now(IST))  # in the background: never holds a reply up
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
     if shipping := capture_ship.warning():  # the data capture's backlog or disk, while it is too old or too full
         warning = " | ".join(w for w in (warning, shipping) if w)

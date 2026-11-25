@@ -1375,7 +1375,7 @@ IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 def _change(**kw):
     from purchase_agent.njt.extract import MemoryChange
-    base = dict(action="add", kind="terms", subject="gst_terms", value="plus_gst", scope="all_stock", due=None,
+    base = dict(action="add", kind="terms", promise=None, subject="gst_terms", value="plus_gst", scope="all_stock", due=None,
                 source_message_id="m1", quote="sab rate +gst")
     return MemoryChange(**{**base, **kw})
 
@@ -1436,7 +1436,7 @@ def test_memory_is_written_after_a_quiet_chat(tmp_path, monkeypatch):
                                                        source_message_id=mid, quote="Mac nahi rakhte")]))
 
     monkeypatch.setattr(jobs, "read_memory", fake_read)
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
         parsed=MessageExtraction(intent="other", items=[], asks=[]), from_cache=True, model="stub",
         prompt_version="stub", usage=None))  # not an offer: what a trader says about their business
     pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
@@ -1561,7 +1561,7 @@ def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     assert due_at(28, 10) == []  # NJT owes them an answer first
     store.db.execute("UPDATE asks SET status = 'answered'")
     store.mark_reminded(first[0]["fact"]["fact_id"], datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ).isoformat(), "sent")
-    assert due_at(28, 12) == []  # the second: 2 days after the first's time (Sun 29 Nov 18:00) ...
+    assert due_at(28, 12) == []  # the second: 2 days after the first went (Mon 30 Nov 10:00) ...
     assert due_at(29, 19) == []  # ... a Sunday, so Monday ...
     assert due_at(30, 9) == []  # ... and never sooner than 2 days after the first went (Mon 10:00)
     second = due_at(30, 11)
@@ -1584,19 +1584,27 @@ def test_a_file_can_deliver_a_promise_and_it_is_postponed_twice_at_most(tmp_path
     promise = _change(kind="promise", subject="stock list", value=None, scope=None, due="2026-11-25",
                       quote="kal list bhejta hu")
     memory.apply_changes(store, key, key, [promise], [said], d0, {})
+
+    def open_id(at):  # the open promise as the writer sees it (OPEN PROMISES: [P-xxxxxx])
+        return memory.promise_id(next(f for f in store.memory_facts(key, at.isoformat()) if f["kind"] == "promise"))
+
     sent = _msg("m2", "inbound", "", d0 + timedelta(days=1)).model_copy(update={"attachment_kind": "pdf", "msg_type": "document"})
     counts = memory.apply_changes(store, key, key, [
         _change(action="add", kind="stock", subject="5420", value="has", scope=None, source_message_id="m2", quote=""),
-        _change(action="done", kind="promise", subject="stock list", value=None, scope=None, source_message_id="m2",
-                quote="")], [sent], d0 + timedelta(days=1), {})
+        _change(action="done", kind="promise", promise="P-000000", subject="stock list", value=None, scope=None,
+                source_message_id="m2", quote=""),  # names no open promise: nothing ends
+        _change(action="done", kind="promise", promise=open_id(d0), subject="list", value=None, scope=None,
+                source_message_id="m2", quote="")], [sent], d0 + timedelta(days=1), {})  # its id, whatever the words
     assert counts["memory: ended"] == 1 and counts["memory change dropped: quote not in the message"] == 1, counts
+    assert counts["memory change dropped: names no open promise"] == 1, counts
     assert not [f for f in store.memory_facts(key, (d0 + timedelta(days=1)).isoformat()) if f["kind"] == "promise"]
 
     def postpone(n, day):  # "Monday tak", "Wednesday tak", "Friday tak"
         m = _msg(f"p{n}", "inbound", f"list {day} tak", d0 + timedelta(days=2 * n))
-        return memory.apply_changes(store, key, key, [_change(action="replace", kind="promise", subject="stock list",
-                                                              value=None, scope=None, due=f"2026-12-0{n + 1}",
-                                                              source_message_id=f"p{n}", quote=f"{day} tak")],
+        return memory.apply_changes(store, key, key, [_change(action="replace", kind="promise", promise=open_id(m.sent_at),
+                                                              subject="the list", value=None, scope=None,
+                                                              due=f"2026-12-0{n + 1}", source_message_id=f"p{n}",
+                                                              quote=f"{day} tak")],
                                     [m], d0 + timedelta(days=2 * n), {"postponements_max": 2})
 
     memory.apply_changes(store, key, key, [promise.model_copy(update={"source_message_id": "q1"})],
@@ -1625,7 +1633,8 @@ def test_an_offer_of_the_promised_model_closes_it_and_the_writer_sees_what_was_s
                         {"record_id": "m3-1", "message_id": "m3", "item_index": 1, "item": "Dell 5420 i5-11 8/256"}])
     text = memory.render_input([other, offer], store.memory_facts(key, d0.isoformat()), d0 + timedelta(days=3),
                                lambda m: memory.describe(store, m))
-    assert "OPEN PROMISES:\n- [promise/5420 offer]" in text and "[read as: Dell 5420 i5-11 8/256]" in text, text
+    pid = memory.promise_id(store.memory_facts(key, d0.isoformat())[0])
+    assert f"OPEN PROMISES:\n- [{pid}] 5420 offer: due 26 Nov" in text and "[read as: Dell 5420 i5-11 8/256]" in text, text
     assert memory.close_by_offers(store, key, key, [other], d0 + timedelta(days=2)) == Counter()  # another model
     closed = memory.close_by_offers(store, key, key, [other, offer], d0 + timedelta(days=3))
     assert closed["memory: promise closed by an offer of its model"] == 1, closed
@@ -1695,6 +1704,142 @@ def test_a_remembered_term_never_sends_a_counter_alone():
     reasons = guardrails.counter_gates(record, 0, {"auto_counter": "TRUE"}, get_settings())
     said = [r for r in reasons if "assumed or unusual" in r]
     assert said and "GST terms from what the trader said earlier" in said[0] and "grade from what" in said[0], reasons
+
+
+def test_a_promise_reminder_goes_at_once_or_to_a_person(tmp_path, monkeypatch):
+    """Review of 25 Nov: a reminder is sent at once or handed to a person, never left to go later without its holds;
+    never in a group; never to a trader who opted out; held while the trader has just written."""
+    from purchase_agent.njt import conversation, guardrails, memory
+    from purchase_agent.njt.conversation import EVERY_SEND, Conversation
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    s = get_settings()
+    s = s.model_copy(update={"memory": {**s.memory, "enabled": True, "reminders": True, "reminder_template": None},
+                             "conversation": {**s.conversation, "greetings": False}})
+    sent = []
+
+    class Channel:
+        def send_text(self, to, text, client_id=None, reply_to=None):
+            sent.append(text)
+            return f"wamid.{client_id}"
+
+    store = Store(tmp_path / "r.db")
+    talk = Conversation(s, store, Channel())
+    dm = guardrails.chat_key(s.channel["allowed_test_recipients"][0])
+    group, stopped, off = f"{guardrails.GROUP}120363000000000001", "919800000003", "919800000004"
+    talk.traders = {dm: {"agent_enabled": "TRUE", "pilot": "TRUE"}}
+    talk.sending_enabled = talk.sheet_read = True
+    said, today = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ), datetime(2026, 11, 28, 6, 30, tzinfo=IST_TZ)
+    for n, chat in enumerate((dm, group, stopped, off)):  # "kal list bhejta hu" on Tue; a word from them on Sat morning
+        m = _msg(f"p{n}", "inbound", "kal list bhejta hu", said, chat)
+        store.add_message(m)
+        store.add_message(_msg(f"h{n}", "inbound", "hello sir", today, chat))
+        store.set_memory_run(chat, today.isoformat(), today.isoformat())
+        memory.apply_changes(store, chat, chat, [_change(kind="promise", subject="stock list", value=None, scope=None,
+                                                         due="2026-11-25", source_message_id=f"p{n}",
+                                                         quote="kal list bhejta hu")], [m], said, {})
+    store.add_opt_out(stopped, today.isoformat())
+
+    def reminders(chat):
+        return [f["reminders"] for f in store.memory_facts(chat, today.isoformat()) if f["kind"] == "promise"]
+
+    now = datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ)  # Saturday: the first reminder is due (Friday was a holiday)
+    talk.busy = {dm}  # the trader's newer message isn't read yet
+    talk.remind_promises(now)
+    assert sent == [] and reminders(dm) == [0], (sent, reminders(dm))  # held, and not used up
+    asks = {a["chat_id"]: a for a in store.asks(None, ("needs_reply",))}
+    assert set(asks) == {group, off}, asks  # a group, and a trader the agent can't write to: a person follows up
+    assert asks[group]["action"] == "In a group" and asks[off]["action"] == "The reminder couldn't go", asks
+    assert reminders(stopped) == [1] and stopped not in asks  # opted out: skipped, nobody chases them
+    talk.busy = set()
+    talk.remind_promises(now)
+    assert sent == ["Hello sir, any update on the stock list you mentioned?"], sent
+    assert reminders(dm) == [1] and [r["status"] for r in store.outgoing(EVERY_SEND, dm)] == ["sent"]
+    talk.remind_promises(now + timedelta(minutes=5))
+    assert len(sent) == 1  # once
+    store.close()
+
+
+def test_a_remembered_term_never_overrides_what_the_offer_said(monkeypatch):
+    """Review of 25 Nov (C1): a term the trader said for all their stock fills only what an offer leaves out, also
+    after an answer is laid over the offer; a value the offer took from memory keeps its flag through the answer, so
+    an automatic counter still never goes on it."""
+    s = get_settings()
+    pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")), llm=None)
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    answer_reading = {**ITEM, "references_previous": True, "gst_terms": "unknown", "condition_norm": "unknown", "qty": 50}
+    answer = {"record_id": "m2-1", "message_id": "m2", "extracted": answer_reading, "intent": "details_answer"}
+    standing = {"gst_terms": "plus_gst", "grade": "grade_a"}
+    m2 = _msg("m2", "inbound", "50 pcs", now)
+    said_cash = pipe.carried(m2, answer, {**ITEM, "gst_terms": "cash", "condition_norm": "as_is"}, "", standing)
+    assert (said_cash.gst_terms, said_cash.condition) == ("cash", "as_is"), said_cash  # what the offer said stands
+    assert "from_memory" not in said_cash.flags, said_cash.flags
+    remembered = pipe.carried(m2, answer, {**ITEM, "gst_terms": "plus_gst", "condition_norm": "grade_a"},
+                              "gst_terms_from_memory, condition_from_memory", standing)
+    assert "gst_terms_from_memory" in remembered.flags and "condition_from_memory" in remembered.flags, remembered.flags
+    unsaid = pipe.carried(m2, answer, {**ITEM, "gst_terms": "unknown", "condition_norm": "unknown"}, "", standing)
+    assert unsaid.gst_terms == "plus_gst" and "gst_terms_from_memory" in unsaid.flags, unsaid  # still missing: filled
+    items, flags = pipeline._with_standing([ExtractedItem(**answer_reading)], standing)
+    assert items[0].gst_terms == "unknown" and flags == [[]]  # an answer isn't filled before it meets its offer
+    from purchase_agent.njt import replies
+    line = replies.recap_line({**remembered.model_dump(), "their_price_inr": 17500})
+    assert line.count("Grade A") == 1 and "Grade A (as you mentioned)" in line, line
+
+
+def test_an_item_whose_model_or_price_isnt_in_the_message_goes_to_a_person(monkeypatch):
+    """Review of 25 Nov (I8): the reader's own raw_span isn't trusted alone."""
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    item = {**ITEM, "raw_span": "ok 10 pcs", "model_raw": "5490", "price_text": "17.5", "references_previous": False}
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**item)], asks=[]), from_cache=True,
+        model="stub", prompt_version="extract_v17", usage=None))
+    pipe = pipeline.Pipeline(get_settings(), SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+    background = "TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)"
+    lifted = pipe.process(_msg("m2", "inbound", "ok 10 pcs", now), [], None, background=background)
+    assert "item_not_in_message" in lifted[0].flags, lifted[0].flags
+    stated = pipe.process(_msg("m3", "inbound", "ok 10 pcs 5490 at 17.5", now), [], None, background=background)
+    assert "item_not_in_message" not in stated[0].flags, stated[0].flags
+
+
+def test_memory_reads_in_real_time_and_promises_say_no_numbers(tmp_path):
+    """Review of 25 Nov: Meta's times are stored in UTC and ours in India time; memory reads them in the order they
+    were sent (I5). A promise's words never carry a quantity or a rate (I3), and one that names nothing is asked
+    after in general words (M2). A time earlier the same day is kept from the message (M4). After a postponement the
+    next reminder comes 2 days after the new time (M3). Amounts in a buyer's note are masked for the reader (M10)."""
+    from purchase_agent.njt import memory, replies
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    ours = _msg("o1", "outbound", "Sir Grade A or As Is?", datetime(2026, 11, 24, 9, 0, tzinfo=IST_TZ))
+    theirs = _msg("t1", "inbound", "grade A", datetime(2026, 11, 24, 4, 30, tzinfo=timezone.utc))  # 10:00 India time
+    store.add_message(theirs)
+    store.add_message(ours)
+    new, _ = memory.prepare(store, key, key, datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ), {})
+    assert [m.message_id for m in new] == ["o1", "t1"], new
+    assert memory._dt(memory.newest(new)) == datetime(2026, 11, 24, 10, 0, tzinfo=IST_TZ)
+    m = _msg("m1", "inbound", "aaj raat bhejta hu list, 50 pcs ka rate bhi", datetime(2026, 11, 24, 20, 0, tzinfo=IST_TZ))
+    store.add_message(m)
+    counts = memory.apply_changes(store, key, key, [
+        _change(kind="promise", subject="50 pcs rate", value=None, scope=None, due="2026-11-24", quote="50 pcs ka rate"),
+        _change(kind="promise", subject="list", value=None, scope=None, due="2026-11-24", quote="aaj raat bhejta hu")],
+        [m], m.sent_at, {"banned": ["payment"]})
+    assert counts["memory change dropped: a quantity or rate in a promise"] == 1, counts
+    kept = [f for f in store.memory_facts(key, m.sent_at.isoformat()) if f["kind"] == "promise"]
+    assert [(f["subject"], memory._dt(f["due_at"])) for f in kept] == [("list", m.sent_at)], kept  # from when it was said
+    assert replies.promise_reminder(["update"]) == "Hello sir, any update on what you mentioned?"
+    assert replies.promise_reminder(["update", "photos"], "hi") == "Sir, photos ka kya update hai?"
+    cfg = {"reminder_after_days": 2, "reminders_max": 2}
+    first = {**kept[0], "reminders": 1, "reminded_at": "2026-11-26T20:00:00+05:30", "due_at": "2026-11-28T18:00:00+05:30"}
+    assert memory._dt(memory.expiry_after_reminder(first, datetime(2026, 11, 30, 18, 0, tzinfo=IST_TZ), cfg)) \
+        == datetime(2026, 12, 2, 18, 0, tzinfo=IST_TZ)  # the last reminder: kept 2 days more, then dropped
+    store.db.execute("UPDATE memory_facts SET reminders = 1, reminded_at = ?, due_at = ?",
+                     ("2026-11-26T20:00:00+05:30", "2026-11-28T18:00:00+05:30"))  # reminded, then "Saturday tak"
+    store.set_memory_run(key, m.sent_at.isoformat(), m.sent_at.isoformat())
+    later = datetime(2026, 11, 30, 18, 30, tzinfo=IST_TZ)
+    due = memory.reminders_due(store, later, 24, None, cfg)
+    assert [d["number"] for d in due] == [2], due  # 2 days after the new time, not 4
+    store.close()
+    note = {"kind": "buyer_note", "subject": "note", "value": "sells 5490 at 18k, last 17.5", "said_at": "2026-11-24T10:00:00+05:30",
+            "origin": "buyer_note", "due_at": None, "scope": None}
+    assert memory._fact_line(note, masked=True) == "Buyer's note: sells 5490 [amount], last [amount] (noted 24 Nov)"
 
 
 def _rbi_page(year, months):

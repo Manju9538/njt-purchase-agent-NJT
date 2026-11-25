@@ -245,7 +245,8 @@ def recap_line(r: dict, price: bool = True) -> str:
     if r.get("qty"):
         parts.append(f"{r['qty']} pcs")
     flags = str(r.get("flags") or "")
-    if "condition_from_memory" in flags and r.get("condition") in ("grade_a", "as_is"):  # memory: said back
+    if "condition_from_memory" in flags and r.get("condition") in ("grade_a", "as_is"):  # memory: said back, once
+        parts[0] = label({**r, "condition": None})
         parts.append(f"{'Grade A' if r['condition'] == 'grade_a' else 'As Is'} (as you mentioned)")
     if price and r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
         said = " (as you mentioned)" if "gst_terms_from_memory" in flags else ""
@@ -255,17 +256,32 @@ def recap_line(r: dict, price: bool = True) -> str:
 
 PROMISE_REMINDER = {"en": "Hello sir, any update on the {what} you mentioned?",  # memory: once, when it falls due
                     "hi": "Sir, {what} ka kya update hai?"}
+PROMISE_REMINDER_VAGUE = {"en": "Hello sir, any update on what you mentioned?",  # a promise that named nothing ("will update")
+                          "hi": "Sir, aapne jo bola tha uska kya update hai?"}
+VAGUE_PROMISES = {"update", "an update", "reply", "a reply", "details", "info", "information", "answer", "it", "that",
+                  "confirmation", "status"}
 
 
 def promise_reminder(what: str | list[str], lang: str = "en") -> str:
-    """One reminder naming everything due in the chat ("the stock list and the photos")."""
+    """One reminder naming everything due in the chat ("the stock list and the photos"); a promise that named
+    nothing in particular ("will check and update") is asked after in general words."""
+    names = _named(what)
+    if not names or all(n.lower() in VAGUE_PROMISES for n in names):
+        return PROMISE_REMINDER_VAGUE.get(lang, PROMISE_REMINDER_VAGUE["en"])
     return PROMISE_REMINDER.get(lang, PROMISE_REMINDER["en"]).format(what=promised(what, lang))
 
 
 def promised(what: str | list[str], lang: str = "en") -> str:
-    names = [" ".join(str(w).split()) for w in ([what] if isinstance(what, str) else what) if str(w).strip()]
+    """The promises named in a line ("stock list and photos"); vague ones left out when another names something."""
+    names = _named(what)
+    if specific := [n for n in names if n.lower() not in VAGUE_PROMISES]:
+        names = specific
     joiner = " aur " if lang == "hi" else " and "
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + joiner + names[-1]
+
+
+def _named(what: str | list[str]) -> list[str]:
+    return [" ".join(str(w).split()) for w in ([what] if isinstance(what, str) else what) if str(w).strip()]
 
 
 def recap(records: list[dict], confirmation: str, lang: str = "en") -> str:

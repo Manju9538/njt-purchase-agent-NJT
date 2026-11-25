@@ -218,7 +218,8 @@ CREATE TABLE IF NOT EXISTS memory_runs (
 );
 """
 MEMORY_COLUMNS = ("fact_id", "trader_key", "kind", "subject", "value", "scope", "said_at", "source_message_id", "quote",
-                  "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at", "reminders", "postponements")
+                  "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at", "reminders", "postponements",
+                  "reminded_at")
 MEMORY_COUNTERS = ("reminders", "postponements")
 
 
@@ -321,16 +322,22 @@ class Store:
         self.db.execute("UPDATE messages SET body = ? WHERE message_id = ?", (m.model_dump_json(), m.message_id))
         capture.record("message_updated", ids={"message_id": m.message_id, "chat_id": m.chat_id}, payload=m.model_dump(mode="json"))
 
-    def chat_messages(self, chat_id: str, before: datetime, limit: int) -> list[Message]:
-        """The chat's last messages before a time, oldest first: the context the LLM sees."""
-        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND sent_at < ? "
-                               "ORDER BY sent_at DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
+    def chat_messages(self, chat_id: str, before: datetime, limit: int, real_time: bool = False) -> list[Message]:
+        """The chat's last messages before a time, oldest first: the context the LLM sees. real_time (memory): ordered
+        and cut by the moment each was sent, whatever offset its time was stored with (Meta's are UTC, ours India
+        time), not by the stored text."""
+        if real_time:
+            rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND julianday(sent_at) < julianday(?) "
+                                   "ORDER BY julianday(sent_at) DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
+        else:
+            rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND sent_at < ? "
+                                   "ORDER BY sent_at DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
         return [Message.model_validate_json(r["body"]) for r in reversed(rows)]
 
     def chat_context(self, chat_id: str, before: datetime, hours: float, most: int, least: int) -> list[Message]:
         """The chat's messages of the last `hours` before a time (at most `most`; at least the last `least`, however
         old), oldest first: the reader's context with memory on."""
-        recent = self.chat_messages(chat_id, before, most)
+        recent = self.chat_messages(chat_id, before, most, real_time=True)
         cut = before - timedelta(hours=hours)
         within = [m for m in recent if (m.sent_at if m.sent_at.tzinfo or not cut.tzinfo
                                         else m.sent_at.replace(tzinfo=cut.tzinfo)) >= cut]
@@ -351,11 +358,13 @@ class Store:
     # --- asks: questions from the other side -------------------------------------------------------------
 
     def add_ask(self, message_id: str, chat_id: str, kind: str, summary: str, created_at: str, status: str = "open",
-                action: str | None = None, about: str | None = None) -> None:
+                action: str | None = None, about: str | None = None, ask_id: str | None = None) -> None:
+        """A Trader Questions row; one per message and kind unless ask_id names it (a promise's reminder: its own)."""
+        ask_id = ask_id or f"{message_id}:{kind}"
         self.db.execute("INSERT OR IGNORE INTO asks (ask_id, message_id, chat_id, kind, summary, created_at, status, action, "
                         "about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (f"{message_id}:{kind}", message_id, chat_id, kind, summary, created_at, status, action, about))
-        capture.record("question_created", ids={"ask_id": f"{message_id}:{kind}", "message_id": message_id, "chat_id": chat_id},
+                        (ask_id, message_id, chat_id, kind, summary, created_at, status, action, about))
+        capture.record("question_created", ids={"ask_id": ask_id, "message_id": message_id, "chat_id": chat_id},
                        payload={"kind": kind, "summary": summary, "created_at": created_at, "status": status,
                                 "action": action, "about": about})
 
@@ -596,7 +605,13 @@ class Store:
                               (chat_id,)).fetchone()
         return row[0]
 
-    def last_inbound_at(self, chat_id: str) -> str | None:
+    def last_inbound_at(self, chat_id: str, real_time: bool = False) -> str | None:
+        """The chat's newest inbound message time, as stored. real_time (memory): the newest by the moment it was
+        sent, whatever offset it was stored with."""
+        if real_time:
+            row = self.db.execute("SELECT sent_at FROM messages WHERE chat_id = ? AND direction = 'inbound' "
+                                  "ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
+            return row[0] if row else None
         row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction = 'inbound'",
                               (chat_id,)).fetchone()
         return row[0]
@@ -767,9 +782,14 @@ class Store:
                                "ORDER BY said_at").fetchall()
         return [dict(r) for r in rows if not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when]
 
-    def mark_reminded(self, fact_id: str, at: str, how: str) -> None:
-        self.db.execute("UPDATE memory_facts SET reminded_at = ?, reminders = reminders + 1 WHERE fact_id = ?", (at, fact_id))
-        capture.record("memory_changed", ids={"fact_id": fact_id}, payload={"change": "reminded", "at": at, "how": how})
+    def mark_reminded(self, fact_id: str, at: str, how: str, count: bool = True, expires_at: str | None = None) -> None:
+        """A promise's reminder used: counted once (before anything goes), its promise kept until expires_at (after
+        its last reminder). count False: only the outcome, recorded."""
+        if count:
+            self.db.execute("UPDATE memory_facts SET reminded_at = ?, reminders = reminders + 1, "
+                            "expires_at = COALESCE(?, expires_at) WHERE fact_id = ?", (at, expires_at, fact_id))
+        capture.record("memory_changed", ids={"fact_id": fact_id},
+                       payload={"change": "reminded" if count else "reminder outcome", "at": at, "how": how})
 
     def memory_trader_keys(self) -> list[str]:
         return [r["trader_key"] for r in self.db.execute("SELECT DISTINCT trader_key FROM memory_facts ORDER BY trader_key")]
@@ -796,9 +816,9 @@ class Store:
                         (chat_id, covered_until, at, failures))
 
     def last_inbound_by_chat(self) -> dict[str, str]:
-        """Each chat's newest inbound message time (ISO, as stored)."""
-        rows = self.db.execute("SELECT chat_id, MAX(sent_at) AS last FROM messages WHERE direction = 'inbound' "
-                               "GROUP BY chat_id").fetchall()
+        """Each chat's newest inbound message time (ISO, as stored), the newest by the moment it was sent."""
+        rows = self.db.execute("SELECT chat_id, sent_at AS last, MAX(julianday(sent_at)) FROM messages "
+                               "WHERE direction = 'inbound' GROUP BY chat_id").fetchall()
         return {r["chat_id"]: r["last"] for r in rows}
 
     def offer_activity(self, chat_id: str, since: str) -> tuple[str | None, int]:
