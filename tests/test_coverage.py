@@ -1695,3 +1695,44 @@ def test_a_remembered_term_never_sends_a_counter_alone():
     reasons = guardrails.counter_gates(record, 0, {"auto_counter": "TRUE"}, get_settings())
     said = [r for r in reasons if "assumed or unusual" in r]
     assert said and "GST terms from what the trader said earlier" in said[0] and "grade from what" in said[0], reasons
+
+
+def _rbi_page(year, months):
+    """An invented copy of RBI's holiday list page: its heading, its legend, then months and days."""
+    rows = "".join(f"<tr><td>{month}</td></tr>" + "".join(
+        f"<tr><td>{day}</td><td>{name}</td><td>•</td><td>Holiday under Negotiable Instruments Act</td></tr>"
+        for day, name in days) for month, days in months)
+    return (f"<html><p>Bengaluru regional office holiday list for the year {year}</p><table>"
+            "<tr><td>•</td><td>Holiday under Negotiable Instruments Act</td></tr>"
+            f"<tr><td>■</td><td>Banks’ Closing of Accounts</td></tr>{rows}</table></html>")
+
+
+def test_bank_holidays_come_from_rbi_at_most_every_two_weeks(tmp_path):
+    from purchase_agent.njt import holidays
+    months = [("January", [(15, "Makara Sankranti"), (26, "Republic Day")]),
+              ("April", [(1, "To enable to Banks to close their yearly accounts"), (14, "Dr. Ambedkar Jayanti")]),
+              ("May", [(1, "May Day")]), ("August", [(15, "Independence Day")]),
+              ("October", [(2, "Gandhi Jayanti"), (20, "Maha Navami"), (21, "Vijaya Dasami")]),
+              ("November", [(1, "Kannada Rajyotsava"), (16, "Kanakadasa Jayanthi")]), ("December", [(25, "Christmas")])]
+    found = holidays.parse(_rbi_page(2027, months), 2027)
+    assert len(found) == 11 and "2027-04-01" not in found, found  # the banks' own closing of accounts is no holiday
+    assert found["2027-11-16"] == "Kanakadasa Jayanthi" and holidays.checks_out(found, 2027)
+    assert holidays.parse(_rbi_page(2027, months), 2028) == {}  # another year's page
+    calls = []
+
+    def fetcher(year, office):
+        calls.append(year)
+        return found if year == 2027 else {}
+
+    s = get_settings()
+    december = datetime(2026, 12, 1, 10, 0, tzinfo=IST_TZ)
+    note = holidays.refresh(s, december, tmp_path, fetcher)
+    assert calls == [2026, 2027] and "2027: 11 bank holidays" in note, (calls, note)  # from 1 Dec: next year's too
+    assert holidays.refresh(s, december + timedelta(days=10), tmp_path, fetcher) is None  # not again within 14 days
+    calls.clear()
+    holidays.refresh(s, december + timedelta(days=15), tmp_path, fetcher)
+    assert calls == [2026], calls  # only what is still missing
+    days = holidays.all_holidays(s, tmp_path)
+    assert "2027-11-16" in days and "2026-11-27" in days  # fetched, and config's fallback
+    assert holidays.warning(s, datetime(2028, 1, 5, tzinfo=IST_TZ), tmp_path).startswith("no bank holiday list for 2028")
+    assert holidays.warning(s, datetime(2027, 3, 1, tzinfo=IST_TZ), tmp_path) == ""

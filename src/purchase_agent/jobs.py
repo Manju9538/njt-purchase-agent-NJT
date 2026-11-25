@@ -52,7 +52,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import guardrails, memory, plain, po_tracking, profiles, replies, sources
+from purchase_agent.njt import guardrails, holidays, memory, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
@@ -1196,9 +1196,14 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     for note in sources.refresh(s):  # NJT's files, at most every sources.check_every_minutes
         print(note)
         capture.record("source_check", payload={"note": note})
+    if note := holidays.refresh(s, datetime.now(IST)):  # RBI's bank holidays, at most every holiday_check.every_days
+        print(note)
+        capture.record("holidays", payload={"note": note})
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
     if shipping := capture_ship.warning():  # the data capture's backlog or disk, while it is too old or too full
         warning = " | ".join(w for w in (warning, shipping) if w)
+    if (s.memory or {}).get("enabled") and (missing := holidays.warning(s, datetime.now(IST))):
+        warning = " | ".join(w for w in (warning, missing) if w)  # reminders only run with memory on
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")

@@ -376,33 +376,34 @@ extraction:
   parallel_reads: 4                   # DEC-059: a jobs pass reads up to this many new messages at once, each its own LLM call with only its own chat as context; filing and replies stay one at a time, in order. 1: one by one
 
 timezone: Asia/Kolkata
-holidays:                             # Karnataka's bank holidays as published (NJT is in Bengaluru; Vishal, 25 Nov): no promise reminders on these days
-  # 2026: Ujjivan Small Finance Bank's Karnataka bank holiday list; 27 Nov also on officeholidays.com (checked 25 Nov 2026). Add 2027's when published.
+holidays:                             # Karnataka's bank holidays (NJT is in Bengaluru; Vishal, 25 Nov): no promise reminders on these days
+  # RBI's list for its Bengaluru regional office (Negotiable Instruments Act; not 1 April, the banks' own closing of
+  # accounts), checked 25 Nov 2026. A fallback: the agent fetches each year's list itself (njt/holidays.py, holiday_check)
   "2026-01-15": Makara Sankranti
   "2026-01-26": Republic Day
-  "2026-02-15": Maha Shivratri
   "2026-03-19": Ugadi
-  "2026-03-21": Ramadan
+  "2026-03-21": Ramzan-Id
   "2026-03-30": Mahavir Jayanti
   "2026-04-03": Good Friday
-  "2026-04-14": Dr. B.R. Ambedkar Jayanti
+  "2026-04-14": Dr. Ambedkar Jayanti
   "2026-04-20": Basava Jayanti / Akshaya Tritiya
-  "2026-05-01": May Day / Buddha Purnima
-  "2026-05-28": Bakri Eid
+  "2026-05-01": May Day / Buddha Pournima
+  "2026-05-28": Bakri Id
   "2026-06-26": Muharram
   "2026-08-15": Independence Day
-  "2026-08-26": Prophet Muhammad's Birthday
+  "2026-08-26": Id-E-Milad
   "2026-09-14": Ganesh Chaturthi
   "2026-10-02": Gandhi Jayanti
-  "2026-10-10": Mahalaya Amavasya
-  "2026-10-20": Maha Navami
-  "2026-10-21": Vijaya Dashami
-  "2026-10-25": Maharshi Valmiki Jayanti
-  "2026-11-01": Kannada Rajyotsava
-  "2026-11-08": Diwali
-  "2026-11-10": Balipadyami / Deepavali
-  "2026-11-27": Kanakadasa Jayanti
-  "2026-12-25": Christmas Day
+  "2026-10-10": Mahalaya Amavasye
+  "2026-10-20": Maha Navami / Ayudhapooja
+  "2026-10-21": Vijaya Dasami
+  "2026-10-26": Maharishi Valmiki's Birthday
+  "2026-11-10": Diwali (Bali Pratipada)
+  "2026-11-27": Kanakadasa Jayanthi
+  "2026-12-25": Christmas
+holiday_check:                        # RBI's published bank holidays, fetched by the agent (Vishal, 25 Nov)
+  every_days: 14                      # at most this often; only a missing year is fetched (this year's; from 1 December next year's)
+  office: Bengaluru                   # RBI's regional office whose list applies
 
 outputs:
   db_path: data/processed/njt.db

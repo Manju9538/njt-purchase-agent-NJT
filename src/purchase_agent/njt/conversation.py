@@ -64,7 +64,7 @@ from purchase_agent.core.message import Message
 from purchase_agent.core import capture
 from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
-from purchase_agent.njt import guardrails, lots, memory, plain, replies
+from purchase_agent.njt import guardrails, holidays, lots, memory, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.vocabulary import MODEL_FAMILIES, CpuTier
 from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
@@ -1653,7 +1653,7 @@ class Conversation:
         if not (c.get("enabled") and c.get("reminders")):
             return
         due = memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
-                                   (self.s.alerts or {}).get("quiet_hours"), c, getattr(self.s, "holidays", None))
+                                   (self.s.alerts or {}).get("quiet_hours"), c, holidays.all_holidays(self.s))
         for d in [d for d in due if d["late"]]:  # days past its time (sending was off): skipped, never sent stale
             self.store.mark_reminded(d["fact"]["fact_id"], now.isoformat(), "skipped, late")
             self._count("promise reminder: skipped, late")
