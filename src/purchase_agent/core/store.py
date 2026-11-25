@@ -247,7 +247,11 @@ def _parsed(body: str):
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, read_only: bool = False) -> None:
+        if read_only:  # a look from outside while the agent runs: no write, no schema change (WAL: never in its way)
+            self.db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30, check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         # autocommit, each write stands alone; the webhook's async handlers share one connection on one thread
         self.db = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
@@ -761,6 +765,17 @@ class Store:
                                "ORDER BY julianday(said_at)", (trader_key,)).fetchall()
         when = datetime.fromisoformat(now)
         return [dict(r) for r in rows if not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when]
+
+    def memory_history(self, trader_key: str) -> list[dict]:
+        """Every fact ever kept for the trader, ended and expired ones too, oldest first."""
+        return [dict(r) for r in self.db.execute("SELECT * FROM memory_facts WHERE trader_key = ? ORDER BY julianday(said_at)",
+                                                 (trader_key,))]
+
+    def chat_name(self, chat_id: str) -> str | None:
+        """The name the chat's latest inbound message came with (the sender's own name on WhatsApp)."""
+        row = self.db.execute("SELECT json_extract(body, '$.chat_name') FROM messages WHERE chat_id = ? AND "
+                              "direction = 'inbound' ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
+        return row[0] if row else None
 
     def memory_keys_for(self, kind: str, subject: str, value: str) -> list[str]:
         """The traders holding a fact (which trader gave this number as theirs too)."""

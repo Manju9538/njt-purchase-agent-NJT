@@ -11,6 +11,11 @@ message it came from. Read before the agent answers (the card); updated after a 
   (the last offer), and what waits on NJT.
 
 The store keeps the facts (`memory_facts`); every change is also a capture record (S3: the permanent record).
+
+To look (read only, safe while the agent runs):
+
+    uv run python -m purchase_agent.njt.memory --show 919800000001 [--history]   # one trader, all of it
+    uv run python -m purchase_agent.njt.memory --all [--history]                 # every trader with something kept
 """
 
 from __future__ import annotations
@@ -490,3 +495,109 @@ def _digits(text: str | None) -> str:
 def _phone(text: str | None) -> str:
     digits = _digits(text)
     return "91" + digits if len(digits) == 10 else digits
+
+
+# --- looking at it: the command line ------------------------------------------------------------------------------
+
+def _current(f: dict, now: datetime) -> bool:
+    return not f["ended_at"] and not (f["expires_at"] and _dt(f["expires_at"]) <= now)
+
+
+def _who(store, key: str) -> str:
+    name = None if key.startswith(guardrails.GROUP) else store.chat_name(key)
+    return (f"+{key}" if key.isdigit() else key) + (f" ({name})" if name and _digits(name) != key else "")
+
+
+def _how_ended(f: dict, now: datetime) -> str:
+    if f["ended_at"]:
+        why = {"replace": "replaced", "expire": "no longer true", "done": "kept", "buyer": "the buyer's note changed"}
+        return f"ended {_day(f['ended_at'])}: {why.get(f['ended_by'].split(':')[0], f['ended_by'])}"
+    return f"expired {_day(f['expires_at'])}"
+
+
+def show(store, key: str, now: datetime, cfg: dict, history: bool = False) -> str:
+    """One trader's memory, all of it: what the agent uses now, each fact with the words it rests on; the promises
+    and their reminders; with history, what ended and why; what the reader sees; the Traders tab's summary."""
+    facts = store.memory_history(key)
+    if not facts:
+        return f"{_who(store, key)}: nothing remembered"
+    now_facts = sorted((f for f in facts if _current(f, now)), key=lambda f: _dt(f["said_at"]), reverse=True)
+    run = store.memory_run(key) or {}
+    lines = [_who(store, key),
+             f"  chat read up to {_day(run.get('covered_until'), hour=True)} (updated {_day(run.get('updated_at'), hour=True)})"
+             + (f", {run['failures']} failed tries" if run.get("failures") else "") if run else "  chat not read yet",
+             "", "  Now (what the agent uses), newest first:"]
+    for f in now_facts:
+        lines.append(f"    - {_fact_line(f)}" + (f'   "{_flat(f["quote"])}"' if f["quote"] else ""))
+        if f["kind"] == "promise":
+            lines.append(f"        reminders {f['reminders']} of {cfg.get('reminders_max', 2)}"
+                         + (f", last {_day(f['reminded_at'], hour=True)}" if f["reminded_at"] else "")
+                         + (f"; new time given {f['postponements']}x" if f["postponements"] else "")
+                         + (f"; dropped after {_day(f['expires_at'])}" if f["expires_at"] else ""))
+    if not now_facts:
+        lines.append("    (nothing now)")
+    if history:
+        past = [f for f in facts if not _current(f, now)]
+        lines += ["", "  History (oldest first):"] + [f"    - {_fact_line(f)}; {_how_ended(f, now)}" for f in past] \
+            + (["    (none)"] if not past else [])
+    lines += ["", "  What the reader sees with each message:"]
+    lines += [f"    {line}" for line in (card(store, key, key, now, cfg) or "(nothing)").splitlines()]
+    lines += ["", "  On the Traders tab (memory column):"]
+    lines += [f"    {line}" for line in (summary(store, key, now) or "(nothing)").splitlines()]
+    return "\n".join(lines)
+
+
+def everyone(store, now: datetime, history: bool = False) -> str:
+    """Every trader with something remembered, the most recently told first: their facts now, one line each (with
+    history, the ended ones too); then the totals."""
+    blocks, counts = [], Counter()
+    for key in store.memory_trader_keys():
+        facts = store.memory_history(key)
+        live = [f for f in facts if _current(f, now)]
+        counts["traders"] += 1
+        counts["facts now"] += len(live)
+        counts["open promises"] += sum(f["kind"] == "promise" for f in live)
+        counts["ended or expired"] += len(facts) - len(live)
+        shown = sorted(live if not history else facts, key=lambda f: _dt(f["said_at"]), reverse=True)
+        if not shown:
+            continue
+        newest = max(_dt(f["said_at"]) for f in shown)
+        rows = [f"    - {_fact_line(f)}" + ("" if _current(f, now) else f"; {_how_ended(f, now)}") for f in shown]
+        blocks.append((newest, "\n".join([f"{_who(store, key)}: {len(live)} now", *rows])))
+    blocks.sort(key=lambda b: b[0], reverse=True)
+    totals = ", ".join(f"{k} {v}" for k, v in counts.items()) or "nothing remembered yet"
+    return "\n\n".join([b for _, b in blocks] + [f"Total: {totals}"])
+
+
+def main() -> None:
+    import argparse
+    import sys
+    from pathlib import Path
+
+    from purchase_agent.config import ROOT, get_settings
+    from purchase_agent.core.store import Store
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="What the agent remembers about traders. Read only: safe while it runs.")
+    which = ap.add_mutually_exclusive_group(required=True)
+    which.add_argument("--show", metavar="NUMBER", help="one trader, all of it (their number, country code first)")
+    which.add_argument("--all", action="store_true", help="every trader with something remembered")
+    ap.add_argument("--history", action="store_true", help="also what ended (replaced, no longer true, kept) and why")
+    ap.add_argument("--db", type=Path, help="another database file (default: the live one, channel.webhook_db)")
+    args = ap.parse_args()
+    s = get_settings()
+    path = args.db or ROOT / s.channel["webhook_db"]
+    if not path.exists():
+        raise SystemExit(f"no database at {path}")
+    store, now = Store(path, read_only=True), datetime.now(IST)
+    cfg = s.memory if isinstance(getattr(s, "memory", None), dict) else {}
+    if args.show:
+        key = args.show if args.show.startswith(guardrails.GROUP) else trader_key(_phone(args.show), None, store)
+        print(show(store, key, now, cfg, args.history))
+    else:
+        print(everyone(store, now, args.history))
+    store.close()
+
+
+if __name__ == "__main__":
+    main()

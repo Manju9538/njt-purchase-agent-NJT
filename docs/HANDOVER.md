@@ -79,6 +79,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 | Set up every tab of a new, empty sheet | `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` |
 | PO deadlines from To Purchase | `uv run python -m purchase_agent.njt.po_tracking` |
 | Requirement messages, preview only | `uv run python -m purchase_agent.njt.pushes --dry-run` (what each trader's list would hold now, whatever their day and hour) |
+| What the agent remembers: one trader, all of it (with the words each fact rests on, promises and their reminders, what the reader sees); or every trader at once. Read only, safe while it runs | `uv run python -m purchase_agent.njt.memory --show <number>` or `--all` (add `--history` for what ended and why) |
 | Karnataka bank holidays from RBI, now (the agent also checks every 14 days) | `uv run python -m purchase_agent.njt.holidays --year 2027 --save` |
 | Run the tests | `uv run pytest` |
 
