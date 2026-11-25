@@ -76,7 +76,7 @@ def prepare(store, chat_id: str, key: str, now: datetime, cfg: dict) -> tuple[li
     when none of them is the trader's own text (nothing to read: the run just moves on)."""
     run = store.memory_run(chat_id) or {}
     covered = _dt(run.get("covered_until"))
-    recent = store.chat_messages(chat_id, now + timedelta(seconds=1), int(cfg.get("max_input_messages", 40)), real_time=True)
+    recent = store.chat_messages(chat_id, now + timedelta(seconds=1), int(cfg.get("max_input_messages", 40)))
     new = sorted((m for m in recent if covered is None or _aware(m.sent_at) > covered), key=lambda m: _aware(m.sent_at))
     if not any(from_trader(m) and ((m.text or "").strip() or m.attachment_kind) for m in new):
         return new, None
@@ -219,7 +219,7 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
             continue
         carried = {}
         if c.kind == "promise" and c.action in ("add", "replace") and current:  # a new time: postponed
-            old = max(current, key=lambda f: f["said_at"])
+            old = max(current, key=lambda f: _dt(f["said_at"]))
             postponed = (old.get("postponements") or 0) + 1
             if postponed > int(cfg.get("postponements_max", 2)):  # Vishal, 24 Nov: twice at most, then dropped
                 for f in current:
@@ -292,7 +292,7 @@ def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[s
         m = store.get_message(f["source_message_id"]) if f["source_message_id"] else None
         if m is None:
             continue
-        last = _dt(store.last_inbound_at(m.chat_id, real_time=True))
+        last = _dt(store.last_inbound_at(m.chat_id))
         covered = _dt((store.memory_run(m.chat_id) or {}).get("covered_until"))
         if last and (covered is None or covered < last):
             continue  # memory hasn't read all their messages: one of them may be the delivery

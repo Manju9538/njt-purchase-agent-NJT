@@ -580,7 +580,7 @@ class Conversation:
                 if o["record"].get("item_index") is not None and not _listed(o)
                 and timedelta(0) <= m.sent_at - datetime.fromisoformat(o["record"]["sent_at"]) <= window]
         if near:
-            o = max(near, key=lambda o: o["record"]["sent_at"])
+            o = max(near, key=lambda o: datetime.fromisoformat(o["record"]["sent_at"]))
             links = [*(o["record"].get("media_ref") or "").split(), *([link] if link else [])]
             self._record(o, media_ref=" ".join(dict.fromkeys(links)) or None,
                          flags=_with_flag(o["record"].get("flags"), "photos_sent"))
@@ -1122,15 +1122,15 @@ class Conversation:
 
     def _answers_to_counters(self, chat: str, now: datetime) -> None:
         """Acceptances and declines, tied to the counter they answer (spec §6.2)."""
-        for msg in self.store.inbound_since(chat, min((o["state"]["since"] for o in self.store.offers(chat, ACTIVE)
-                                                       if o["state"]["waiting"] == "counter"), default="9999")):
+        since = [o["state"]["since"] for o in self.store.offers(chat, ACTIVE) if o["state"]["waiting"] == "counter"]
+        for msg in self.store.inbound_since(chat, min(since, key=datetime.fromisoformat)) if since else []:
             records = self.store.records_for(msg.message_id)
             intents = {r.get("intent") for r in records}
             # DEC-071: "itna kam nahi hoga, thoda badhao" asks for a better price: a push on price, not a decline
             pushed = any(a.get("kind") in ("our_price", "best_price") for r in records for a in r.get("asks") or [])
             kind = "acceptance" if "acceptance" in intents else "decline" if "decline" in intents and not pushed else None
             waiting = [o for o in self.store.offers(chat, (OPEN,)) if o["state"]["waiting"] == "counter"
-                       and o["state"]["since"] < msg.sent_at.isoformat()]
+                       and datetime.fromisoformat(o["state"]["since"]) < msg.sent_at]
             if not kind or not waiting:
                 continue
             quoted = self.store.outgoing_by_id(msg.reply_to) if msg.reply_to else None
@@ -1416,7 +1416,8 @@ class Conversation:
                 self._needs_reply(a, "too late for the agent to answer: WhatsApp's 24 hours since their message have passed", now, hold=False)
             elif kind in LIST_ASKS:  # njt/pushes.py made the list when the message came in, unless one went today
                 lists = [r for r in self.store.outgoing(EVERY_SEND, chat)
-                         if r["action"] == "requirement_list" and r["created_at"] >= a["created_at"]]
+                         if r["action"] == "requirement_list"
+                         and datetime.fromisoformat(r["created_at"]) >= datetime.fromisoformat(a["created_at"])]
                 if lists:
                     self._replying(a, lists[-1]["reply_id"], "the requirement list")
                 else:

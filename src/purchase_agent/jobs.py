@@ -1093,7 +1093,7 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
     for r in pending:
         if r.get("offer_status") != "superseded":
             key = r.get("thread_id") or r["record_id"]
-            if key not in latest or r["sent_at"] >= latest[key]["sent_at"]:
+            if key not in latest or datetime.fromisoformat(r["sent_at"]) >= datetime.fromisoformat(latest[key]["sent_at"]):
                 latest[key] = r
     store.mark_synced([r["record_id"] for r in pending if r.get("offer_status") != "superseded"
                        and latest[r.get("thread_id") or r["record_id"]] is not r])

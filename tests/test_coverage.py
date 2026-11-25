@@ -1842,6 +1842,22 @@ def test_memory_reads_in_real_time_and_promises_say_no_numbers(tmp_path):
     assert memory._fact_line(note, masked=True) == "Buyer's note: sells 5490 [amount], last [amount] (noted 24 Nov)"
 
 
+def test_a_traders_answer_in_utc_comes_after_our_question_in_india_time(tmp_path):
+    """25 Nov: Meta's times are kept in UTC and ours in India time. Compared as text, a trader's answer within 5.5
+    hours of our question looked older than it: the reader's context left our question out, and the agent didn't see
+    the answer (inbound_since) until hours later. Every comparison is by the moment each was sent."""
+    store, chat = Store(tmp_path / "t.db"), "919800000001"
+    asked_at = datetime(2026, 11, 24, 10, 1, tzinfo=IST_TZ)
+    store.add_message(_msg("in1", "inbound", "5490 i5 8th 8/256 17.5", datetime(2026, 11, 24, 4, 30, tzinfo=timezone.utc)))
+    store.add_message(_msg("out1", "outbound", "Sir Grade A or As Is?", asked_at))
+    store.add_message(_msg("in2", "inbound", "grade A", datetime(2026, 11, 24, 4, 35, tzinfo=timezone.utc)))  # 10:05 India
+    answer = store.get_message("in2")
+    assert [m.message_id for m in store.chat_messages(chat, answer.sent_at, 8)] == ["in1", "out1"]
+    assert [m.message_id for m in store.inbound_since(chat, asked_at.isoformat())] == ["in2"]
+    assert store.last_inbound_at(chat) == answer.sent_at.isoformat()
+    store.close()
+
+
 def _rbi_page(year, months):
     """An invented copy of RBI's holiday list page: its heading, its legend, then months and days."""
     rows = "".join(f"<tr><td>{month}</td></tr>" + "".join(

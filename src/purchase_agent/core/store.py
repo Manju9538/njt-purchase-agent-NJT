@@ -322,22 +322,18 @@ class Store:
         self.db.execute("UPDATE messages SET body = ? WHERE message_id = ?", (m.model_dump_json(), m.message_id))
         capture.record("message_updated", ids={"message_id": m.message_id, "chat_id": m.chat_id}, payload=m.model_dump(mode="json"))
 
-    def chat_messages(self, chat_id: str, before: datetime, limit: int, real_time: bool = False) -> list[Message]:
-        """The chat's last messages before a time, oldest first: the context the LLM sees. real_time (memory): ordered
-        and cut by the moment each was sent, whatever offset its time was stored with (Meta's are UTC, ours India
-        time), not by the stored text."""
-        if real_time:
-            rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND julianday(sent_at) < julianday(?) "
-                                   "ORDER BY julianday(sent_at) DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
-        else:
-            rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND sent_at < ? "
-                                   "ORDER BY sent_at DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
+    def chat_messages(self, chat_id: str, before: datetime, limit: int) -> list[Message]:
+        """The chat's last messages before a time, oldest first: the context the LLM sees. Ordered and cut by the
+        moment each was sent, whatever offset its time was stored with (a provider's may be UTC, ours local time),
+        never by the stored text: every time comparison on messages here is so."""
+        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND julianday(sent_at) < julianday(?) "
+                               "ORDER BY julianday(sent_at) DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
         return [Message.model_validate_json(r["body"]) for r in reversed(rows)]
 
     def chat_context(self, chat_id: str, before: datetime, hours: float, most: int, least: int) -> list[Message]:
         """The chat's messages of the last `hours` before a time (at most `most`; at least the last `least`, however
         old), oldest first: the reader's context with memory on."""
-        recent = self.chat_messages(chat_id, before, most, real_time=True)
+        recent = self.chat_messages(chat_id, before, most)
         cut = before - timedelta(hours=hours)
         within = [m for m in recent if (m.sent_at if m.sent_at.tzinfo or not cut.tzinfo
                                         else m.sent_at.replace(tzinfo=cut.tzinfo)) >= cut]
@@ -346,7 +342,7 @@ class Store:
     def uncovered_inbound(self) -> list[Message]:
         """Inbound messages kept but without a record yet (coverage, Hard rule 7)."""
         rows = self.db.execute("SELECT body FROM messages m WHERE direction = 'inbound' AND NOT EXISTS "
-                               "(SELECT 1 FROM records r WHERE r.message_id = m.message_id) ORDER BY sent_at")
+                               "(SELECT 1 FROM records r WHERE r.message_id = m.message_id) ORDER BY julianday(sent_at)")
         return [Message.model_validate_json(r["body"]) for r in rows]
 
     def media_to_fetch(self) -> list[Message]:
@@ -592,7 +588,7 @@ class Store:
         """Chat → kind → the trader message its holding reply quotes, in the order the messages came."""
         out: dict[str, dict[str, str]] = {}
         for r in self.db.execute("SELECT h.chat_id, h.kind, h.message_id FROM holds h LEFT JOIN messages m "
-                                 "ON m.message_id = h.message_id ORDER BY m.sent_at"):
+                                 "ON m.message_id = h.message_id ORDER BY julianday(m.sent_at)"):
             out.setdefault(r[0], {})[r[1]] = r[2]
         return out
 
@@ -601,24 +597,21 @@ class Store:
         an NJT buyer's (kept as an echo) too."""
         if not chat_id.startswith("group:"):
             return self.last_inbound_at(chat_id)
-        row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction IN ('inbound', 'echo')",
-                              (chat_id,)).fetchone()
-        return row[0]
+        row = self.db.execute("SELECT sent_at FROM messages WHERE chat_id = ? AND direction IN ('inbound', 'echo') "
+                              "ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
+        return row[0] if row else None
 
-    def last_inbound_at(self, chat_id: str, real_time: bool = False) -> str | None:
-        """The chat's newest inbound message time, as stored. real_time (memory): the newest by the moment it was
-        sent, whatever offset it was stored with."""
-        if real_time:
-            row = self.db.execute("SELECT sent_at FROM messages WHERE chat_id = ? AND direction = 'inbound' "
-                                  "ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
-            return row[0] if row else None
-        row = self.db.execute("SELECT MAX(sent_at) FROM messages WHERE chat_id = ? AND direction = 'inbound'",
-                              (chat_id,)).fetchone()
-        return row[0]
+    def last_inbound_at(self, chat_id: str) -> str | None:
+        """The chat's newest inbound message time, as stored: the newest by the moment it was sent."""
+        row = self.db.execute("SELECT sent_at FROM messages WHERE chat_id = ? AND direction = 'inbound' "
+                              "ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
+        return row[0] if row else None
 
     def inbound_since(self, chat_id: str, since: str) -> list[Message]:
-        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND direction = 'inbound' AND sent_at > ? "
-                               "ORDER BY sent_at", (chat_id, since))
+        """The chat's inbound messages sent after `since` (ISO), oldest first, by the moment each was sent: a trader's
+        answer kept in UTC comes after our question kept in local time."""
+        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND direction = 'inbound' AND "
+                               "julianday(sent_at) > julianday(?) ORDER BY julianday(sent_at)", (chat_id, since))
         return [Message.model_validate_json(r["body"]) for r in rows]
 
     def save_offer(self, offer_id: str, chat_id: str, thread_id: str, status: str, record: dict, state: dict) -> None:
@@ -751,8 +744,8 @@ class Store:
 
     def memory_facts(self, trader_key: str, now: str) -> list[dict]:
         """The trader's facts still valid at `now` (ISO): not ended, not expired; oldest first."""
-        rows = self.db.execute("SELECT * FROM memory_facts WHERE trader_key = ? AND ended_at IS NULL ORDER BY said_at",
-                               (trader_key,)).fetchall()
+        rows = self.db.execute("SELECT * FROM memory_facts WHERE trader_key = ? AND ended_at IS NULL "
+                               "ORDER BY julianday(said_at)", (trader_key,)).fetchall()
         when = datetime.fromisoformat(now)
         return [dict(r) for r in rows if not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when]
 
@@ -779,7 +772,7 @@ class Store:
         """Every trader's promises still open (not ended, not expired), oldest first."""
         when = datetime.fromisoformat(now)
         rows = self.db.execute("SELECT * FROM memory_facts WHERE kind = 'promise' AND ended_at IS NULL "
-                               "ORDER BY said_at").fetchall()
+                               "ORDER BY julianday(said_at)").fetchall()
         return [dict(r) for r in rows if not r["expires_at"] or datetime.fromisoformat(r["expires_at"]) > when]
 
     def mark_reminded(self, fact_id: str, at: str, how: str, count: bool = True, expires_at: str | None = None) -> None:
