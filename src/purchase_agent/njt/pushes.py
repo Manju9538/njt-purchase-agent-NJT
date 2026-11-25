@@ -8,7 +8,8 @@ When (DEC-096). With pushes.enabled, the timer jobs send them on pushes.schedule
 day's list, the one message a day since DEC-148 (19 Nov). A "new" slot, if put back (it was 17:00, DEC-127), sends
 only what each trader hasn't had today, High Priority
 first and marked (Urgent) (njt_new_requirements), and nothing to a trader with nothing new. Each slot runs once a
-day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it. Each trader gets only
+day, and is skipped if the agent was off for more than pushes.slot_window_minutes after it; none on Sundays or
+Karnataka's bank holidays (DEC-158; njt/holidays.py: RBI's list, config's as a fallback). Each trader gets only
 the item groups ticked for them on the Traders tab (laptop, desktop, mac, chromebook, aio); none ticked: all.
 
 What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop rows only with
@@ -52,7 +53,7 @@ from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core import capture, telemetry
 from purchase_agent.core.store import Store
-from purchase_agent.njt import guardrails, replies
+from purchase_agent.njt import guardrails, holidays, replies
 from purchase_agent.njt.conversation import EVERY_SEND, LIST_ASKS, Conversation
 from purchase_agent.njt.decide import ITEM_GROUPS
 from purchase_agent.njt.demand import Demand, Requirement
@@ -214,6 +215,9 @@ class Pushes:
             hour, minute = (int(x) for x in str(slot["at"]).split(":"))
             at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if at <= now <= at + window and self.store.claim_push_run(f"{now:%Y-%m-%d} {slot['at']}", now.isoformat()):
+                if off := holidays.off_day(self.s, now.date()):  # DEC-158: traders don't answer then
+                    self._count(f"scheduled {slot['at']}: none today ({off}, DEC-158)")
+                    continue
                 made = self.push(demand, now, dry_run=False, kind=slot.get("kind", "daily"))
                 self._count(f"scheduled {slot['at']} {slot.get('kind', 'daily')}: {len(made)} messages")
 

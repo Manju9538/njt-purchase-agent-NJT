@@ -1,5 +1,5 @@
 """Karnataka's bank holidays, from RBI's published list for its Bengaluru regional office (Vishal, 25 Nov 2026): no
-promise reminders on these days.
+promise reminders and no requirement messages (DEC-158) on these days, nor on Sundays.
 
 The agent checks at most every holiday_check.every_days (14) and fetches only what is missing: the current year's list,
 and from 1 December next year's (RBI publishes it around the year's end). A year's list is kept once it checks out
@@ -93,6 +93,11 @@ def all_holidays(settings, folder: Path | None = None) -> dict[str, str]:
     return days
 
 
+def off_day(settings, day: date, folder: Path | None = None) -> str | None:
+    """Why traders don't work this day ("Sunday", or the holiday's name); None on a working day."""
+    return "Sunday" if day.weekday() == 6 else all_holidays(settings, folder).get(day.isoformat())
+
+
 _RUNNING = threading.Lock()  # one check at a time (serve runs passes every few seconds)
 
 
@@ -157,11 +162,12 @@ def refresh(settings, now: datetime, folder: Path | None = None, fetcher=fetch) 
 
 
 def warning(settings, now: datetime, folder: Path | None = None) -> str:
-    """For the Control tab: no holiday list for the current year (reminders would go on holidays)."""
+    """For the Control tab: no holiday list for the current year (reminders and requirement messages would go on
+    holidays)."""
     year = now.year
     if any(d.startswith(f"{year}-") for d in all_holidays(settings, folder)):
         return ""
-    return f"no bank holiday list for {year} yet (RBI): promise reminders may go on holidays"
+    return f"no bank holiday list for {year} yet (RBI): reminders and requirement messages may go on holidays"
 
 
 def main() -> None:

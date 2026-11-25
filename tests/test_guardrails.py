@@ -2414,6 +2414,16 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     assert kind == "text" and text == filled.replace(placeholders[1], "good morning"), text
     assert not problems(msg(text, "requirement_push", walk=None), ctx(label_numbers=label_numbers(["Dell", "HP", "Lenovo"])))
 
+    # DEC-158 (23 Nov): no requirement message on Sundays or Karnataka's bank holidays; the next working day as usual
+    channel.sent.clear()
+    pushes, ist = Pushes(c.s, c.store, channel, c.talk), timezone(timedelta(hours=5, minutes=30))
+    for day in (datetime(2026, 11, 29, 10, 5, tzinfo=ist), datetime(2026, 12, 25, 10, 5, tzinfo=ist)):  # Sunday, Christmas
+        pushes.scheduled(demand, day)
+    assert channel.sent == [] and set(pushes.counts) == {"scheduled 10:00: none today (Sunday, DEC-158)",
+                                                         "scheduled 10:00: none today (Christmas, DEC-158)"}, pushes.counts
+    pushes.scheduled(demand, datetime(2026, 11, 30, 10, 5, tzinfo=ist))  # Monday
+    assert len(channel.sent) == 1, channel.sent
+
 
 @pytest.mark.parametrize("first, text, price, asked", [
     ("facts", "HP 840 G7 i5 10th 600 pcs available, display checking", None, ["rate", "gst", "location", "full_lot"]),

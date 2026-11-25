@@ -1221,13 +1221,14 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     for note in sources.refresh(s):  # NJT's files, at most every sources.check_every_minutes
         print(note)
         capture.record("source_check", payload={"note": note})
-    if (s.memory or {}).get("enabled"):  # RBI's bank holidays (memory's reminders), at most every holiday_check.every_days
+    days_off = (s.memory or {}).get("enabled") or (s.pushes or {}).get("enabled")  # what skips Sundays and holidays
+    if days_off:  # RBI's bank holidays (reminders, requirement messages), at most every holiday_check.every_days
         holidays.refresh_soon(s, datetime.now(IST))  # in the background: never holds a reply up
     warning = sources.warnings(s)  # kept until a later check finds it fixed (DEC-038)
     if shipping := capture_ship.warning():  # the data capture's backlog or disk, while it is too old or too full
         warning = " | ".join(w for w in (warning, shipping) if w)
-    if (s.memory or {}).get("enabled") and (missing := holidays.warning(s, datetime.now(IST))):
-        warning = " | ".join(w for w in (warning, missing) if w)  # reminders only run with memory on
+    if days_off and (missing := holidays.warning(s, datetime.now(IST))):
+        warning = " | ".join(w for w in (warning, missing) if w)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")
