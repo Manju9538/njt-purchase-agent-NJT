@@ -1662,7 +1662,8 @@ def test_buyer_notes_feed_memory_and_the_summary_keeps_them_apart(tmp_path):
     memory.sync_buyer_notes(store, [{**row, "memory_notes": "Moved to Pune."}], now + timedelta(minutes=2))
     notes = [f["value"] for f in store.memory_facts(key, (now + timedelta(minutes=3)).isoformat()) if f["kind"] == "buyer_note"]
     assert notes == ["Moved to Pune."], notes  # a changed note replaces the old one
-    memory.sync_buyer_notes(store, [{**row, "memory_notes": ""}], now + timedelta(minutes=4))
+    counts = memory.sync_buyer_notes(store, [{**row, "memory_notes": "FALSE"}], now + timedelta(minutes=4))
+    assert counts == {"memory: buyer note ended": 1}, counts  # 26 Nov: a checkbox's value is no note (and ends one)
     assert not [f for f in store.memory_facts(key, (now + timedelta(minutes=5)).isoformat()) if f["kind"] == "buyer_note"]
     store.close()
 

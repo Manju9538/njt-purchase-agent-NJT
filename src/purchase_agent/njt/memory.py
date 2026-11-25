@@ -247,7 +247,7 @@ def card(store, key: str, chat_id: str, now: datetime, cfg: dict) -> str:
     """The trader's memory as the reader sees it: valid facts newest first, each with its date; the last offer;
     what waits on NJT. At most memory.card_max_chars."""
     lines = [f"- {_fact_line(f, masked=True)}" for f in sorted(store.memory_facts(key, now.isoformat()),
-                                                               key=lambda f: f["said_at"], reverse=True)]
+                                                               key=lambda f: _dt(f["said_at"]), reverse=True)]
     last, recent = store.offer_activity(chat_id, (now - timedelta(days=30)).isoformat())
     if last:
         lines.append(f"- Last offer: {_day(last)}; offers in the last 30 days: {recent}")
@@ -367,7 +367,7 @@ def summary(store, key: str, now: datetime, limit: int = 500) -> str:
     """The Traders tab's memory cell: what the trader told us that still holds, newest first, one line each (buyers'
     own notes are in their column)."""
     text = ""
-    for f in sorted(store.memory_facts(key, now.isoformat()), key=lambda f: f["said_at"], reverse=True):
+    for f in sorted(store.memory_facts(key, now.isoformat()), key=lambda f: _dt(f["said_at"]), reverse=True):
         if f["kind"] == "buyer_note":
             continue
         line = _fact_line(f)
@@ -387,7 +387,9 @@ def sync_buyer_notes(store, rows: list[dict], now: datetime) -> Counter:
         if not key:
             continue
         note = " ".join(str(row.get("memory_notes") or "").split())[:1000]
-        current = [f for f in store.memory_facts(key, now_iso) if f["kind"] == "buyer_note"]
+        if note.upper() in ("TRUE", "FALSE"):  # a checkbox's value (the tab's checkboxes reached the column): no note
+            note = ""
+        current =[f for f in store.memory_facts(key, now_iso) if f["kind"] == "buyer_note"]
         if [f["value"] for f in current] == ([note] if note else []):
             continue
         for f in current:
