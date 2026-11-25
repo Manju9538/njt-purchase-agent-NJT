@@ -100,7 +100,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | See that it is running | the Control tab's `last_job_run` is updated at least every 5 minutes and shows the `pipeline_version`; `systemctl status njt-purchase-agent`; `curl http://127.0.0.1:8000/health` on the server, or `https://13-203-52-185.sslip.io/purchase-agent/health` from anywhere |
 | Restart it | `sudo systemctl restart njt-purchase-agent` (a pass in progress finishes first) |
 | See OpenAI spend | `uv run python -m purchase_agent.core.llm` |
-| Find a backup | `data/backups/`: a copy of the database every day, the last 14 kept |
+| Find a backup | `data/backups/`: a copy of the database every day, the last 14 kept on the server; the last 2 days' copies also in the data capture's bucket under `backups/` (gzipped; `capture.backup_days`), deleted there after 2 days by the bucket's lifecycle rule |
 | See the data capture | the records under `data/capture/YYYY/MM/DD/` (one file per hour and process, never deleted or changed); what was uploaded, in `data/capture/manifest.jsonl`; the night's tables under `data/capture/shaped/`. A warning on the Control tab when files wait too long to upload, the disk runs low, or records can't be written |
 | Stop uploading to a bucket | `enabled: false` on that destination under `capture.destinations` in `config/njt.yaml`, then restart: the records stay on the disk. The bucket's owner can also close it from their side: the agent says so once in its log, keeps the files and tries again every 6 hours |
 | Stop the data capture | `capture.enabled: false`, then restart |

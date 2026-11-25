@@ -13,6 +13,10 @@ Each object goes once, under governance-mode retention for `capture.retention_ye
 counts as shipped only when the bucket reports it at its size; then a line goes into `<capture.dir>/manifest.jsonl`.
 Nothing local is ever deleted.
 
+Also (26 Nov) the database's daily copy (`serve.backup_dir`) of the last `capture.backup_days` days, gzipped, to
+`backups/<file>.gz`, with no retention: the bucket's lifecycle rule on `backups/` deletes each after that many days
+(the key can't delete). A backup that fails is noted and tried again on the next run; it never holds up the capture.
+
 A failed upload backs off 1, 2, 4 … minutes, at most 60. A destination that refuses the key (its owner closed it, or
 the key lost a permission) is noted once and tried again every 6 hours. The control of a bucket stays with its owner.
 """
@@ -70,11 +74,15 @@ class ShipError(RuntimeError):
 
 class Shipper:
     def __init__(self, settings, client_for: Callable[[dict], object] | None = None, root: Path | None = None,
-                 media_dir: Path | None = None) -> None:
+                 media_dir: Path | None = None, backups_dir: Path | None = None) -> None:
         from purchase_agent.config import ROOT
         cfg = getattr(settings, "capture", None) or {}
         media = getattr(settings, "media", None) or {}
+        serve = getattr(settings, "serve", None) or {}
         self.cfg = cfg
+        self.backups = Path(backups_dir) if backups_dir else ROOT / str(serve.get("backup_dir") or "data/backups")
+        self.backup_days = float(cfg.get("backup_days") or 0)  # 0: the database's copies stay on the server only
+        self._backup_error = ""
         self.data = ROOT / "data"
         self.root = Path(root) if root else ROOT / str(cfg.get("dir") or "data/capture")
         self.media_dir = Path(media_dir) if media_dir else ROOT / str(media.get("local_dir") or "data/media")
@@ -118,6 +126,18 @@ class Shipper:
                 if name in self._closed:
                     self._closed.discard(name)
                     print(f"capture: {name} takes uploads again", flush=True)
+        for dest in self.dests if self.backup_days else []:  # after the capture, and never in its way
+            if dest["name"] in self._closed or (dest["name"] in self._next_try and now < self._next_try[dest["name"]]):
+                continue
+            try:
+                report.shipped += self._ship_backups(self._client(dest), dest, now, done)
+                self._backup_error = ""
+            except Exception as e:
+                error = f"{dest['name']}: backups: {_code(e) or type(e).__name__}"
+                report.failed.append(error)
+                if error != self._backup_error:  # once, not every run
+                    print(f"capture: the database's backup couldn't be uploaded ({error}); tried again next run", flush=True)
+                self._backup_error = error
         report.closed = sorted(self._closed)
         waiting = [i for i in items if any((d["name"], i.rel, i.ident) not in done
                                            for d in self.dests if d["name"] not in self._closed)]
@@ -205,6 +225,46 @@ class Shipper:
         self.manifest.parent.mkdir(parents=True, exist_ok=True)
         with self.manifest.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+    def _ship_backups(self, client, dest: dict, now: datetime, done: set) -> int:
+        """The database's daily copies from the last capture.backup_days days, each once, gzipped, to backups/ with no
+        retention (the bucket's lifecycle rule deletes them). A copy still being written (changed in the last 10
+        minutes) waits for the next run. Returns how many went."""
+        sent = 0
+        for f in sorted(self.backups.glob("*.db")) if self.backups.exists() else []:
+            st = f.stat()
+            age = now - datetime.fromtimestamp(st.st_mtime, timezone.utc)
+            rel, ident = _rel(f, self.data), str(st.st_size)
+            if age > timedelta(days=self.backup_days) or age < timedelta(minutes=10) or (dest["name"], rel, ident) in done:
+                continue
+            key = (dest.get("prefix") or "") + f"backups/{f.name}.gz"
+            tmp = self.backups / ".upload" / f"{f.name}.gz"
+            tmp.parent.mkdir(exist_ok=True)
+            try:
+                with f.open("rb") as src, gzip.open(tmp, "wb", compresslevel=6) as out:
+                    shutil.copyfileobj(src, out)
+                size = tmp.stat().st_size
+                client.upload_file(str(tmp), dest["bucket"], key,
+                                   ExtraArgs={"ContentType": "application/gzip", "ChecksumAlgorithm": "SHA256"})
+            finally:
+                tmp.unlink(missing_ok=True)
+            verified = True
+            try:
+                head = client.head_object(Bucket=dest["bucket"], Key=key)
+            except Exception as e:  # the key can't read back (a 403): S3 took the upload
+                if _code(e) not in CLOSED_CODES | {"403", "Forbidden"}:
+                    raise
+                verified, head = False, None
+            if head is not None and int(head.get("ContentLength", -1)) != size:
+                raise ShipError(f"{key}: the bucket holds {head.get('ContentLength')} bytes, {size} were sent")
+            line = {"file": rel, "destination": dest["name"], "key": key, "size": size, "local_size": st.st_size,
+                    "ident": ident, "kind": "backup", "verified": verified, "at": now.isoformat(timespec="seconds")}
+            self.manifest.parent.mkdir(parents=True, exist_ok=True)
+            with self.manifest.open("a", encoding="utf-8") as m:
+                m.write(json.dumps(line, ensure_ascii=False) + "\n")
+            done.add((dest["name"], rel, ident))
+            sent += 1
+        return sent
 
     def _failed(self, dest: dict, e: Exception, now: datetime, report: ShipReport) -> None:
         name, code = dest["name"], _code(e)

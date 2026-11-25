@@ -1086,10 +1086,17 @@ SHIP_AT = datetime(2026, 11, 24, 6, 0, tzinfo=timezone.utc)
 
 
 class _Bucket:
-    """A stand-in for one S3 bucket: what was put, by key. fail: every upload raises."""
+    """A stand-in for one S3 bucket: what was put, by key. fail: every upload raises; fail_files: only whole-file
+    uploads (the database's backups) do."""
 
-    def __init__(self, fail: bool = False):
-        self.fail, self.objects, self.puts = fail, {}, []
+    def __init__(self, fail: bool = False, fail_files: bool = False):
+        self.fail, self.fail_files, self.objects, self.puts, self.files = fail, fail_files, {}, [], []
+
+    def upload_file(self, Filename, Bucket, Key, ExtraArgs=None):
+        if self.fail or self.fail_files:
+            raise ConnectionError("invented network failure")
+        self.files.append(Key)
+        self.objects[Key] = {"Body": Path(Filename).read_bytes(), **(ExtraArgs or {})}
 
     def put_object(self, **kw):
         if self.fail:
@@ -1107,7 +1114,8 @@ def _shipper(tmp_path, bucket):
     s = get_settings()
     dest = {"name": "vero", "bucket": "invented-bucket", "region": "ap-south-1", "prefix": "", "enabled": True}
     s = s.model_copy(update={"capture": {**s.capture, "destinations": [dest]}})
-    return Shipper(s, lambda d: bucket, root=tmp_path / "capture", media_dir=tmp_path / "media")
+    return Shipper(s, lambda d: bucket, root=tmp_path / "capture", media_dir=tmp_path / "media",
+                   backups_dir=tmp_path / "backups")
 
 
 def _closed_hour(tmp_path):
@@ -1143,6 +1151,32 @@ def test_shipping_twice_uploads_once(tmp_path):
     assert len(bucket.puts) == 2 == len(set(bucket.puts)), bucket.puts
     assert "media/2026-11/list.pdf" in bucket.puts, bucket.puts
     assert all(o["ObjectLockMode"] == "GOVERNANCE" and o["ChecksumAlgorithm"] == "SHA256" for o in bucket.objects.values())
+
+
+def test_the_database_backup_goes_to_the_bucket_for_two_days(tmp_path):
+    """26 Nov: the database's daily copy from the last capture.backup_days (2) days goes to backups/, gzipped, once,
+    with no retention (the bucket's lifecycle rule deletes it); a copy still being written waits; a backup that fails
+    never holds up the capture's own files."""
+    import gzip
+    import os
+    _closed_hour(tmp_path)
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    for name, age in (("live-a.db", timedelta(hours=1)), ("live-b.db", timedelta(days=4)), ("live-c.db", timedelta(minutes=2))):
+        (folder / name).write_bytes(b"SQLite format 3 invented " + name.encode())  # fresh, too old, still being written
+        os.utime(folder / name, ((SHIP_AT - age).timestamp(),) * 2)
+    broken = _Bucket(fail_files=True)
+    report = _shipper(tmp_path, broken).ship_once(SHIP_AT)
+    assert broken.puts and report.shipped == 1 and report.failed == ["vero: backups: ConnectionError"], report
+    bucket = _Bucket()
+    ship = _shipper(tmp_path, bucket)
+    ship.ship_once(SHIP_AT + timedelta(minutes=5))
+    assert bucket.files == ["backups/live-a.db.gz"], bucket.files  # not the old one, nor the one being written
+    ship.ship_once(SHIP_AT + timedelta(minutes=10))
+    assert bucket.files == ["backups/live-a.db.gz", "backups/live-c.db.gz"], bucket.files  # settled now; each once
+    copy = bucket.objects["backups/live-a.db.gz"]
+    assert "ObjectLockMode" not in copy and gzip.decompress(copy["Body"]) == (folder / "live-a.db").read_bytes()
+    assert (folder / "live-a.db").exists() and not (folder / ".upload" / "live-a.db.gz").exists()  # nothing local lost
 
 
 # --- the daily tables (logging design 5.5) ---------------------------------------------------------------------------

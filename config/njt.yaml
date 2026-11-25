@@ -447,6 +447,7 @@ capture:                              # the data capture (logging design, 23 Nov
   destinations:                       # the buckets the shipper uploads to; enabled: false stops one (its files stay local)
     - {name: vero, bucket: vero-njt-capture, region: ap-south-1, prefix: "", enabled: true}  # Vero's bucket
   ship_every_seconds: 300
+  backup_days: 2                      # Vishal, 26 Nov: the database's daily copy (serve.backup_dir) also to each destination's backups/, gzipped, with no retention; the bucket's lifecycle rule on backups/ deletes each after 2 days (the key can't delete). 0: the copies stay on the server only
   backlog_warn_hours: 3               # a warning when the oldest file not yet shipped is older
   disk_warn_gb: 2                     # a warning when free disk drops below
   shape_at: "02:00"                   # India time: the daily tables
