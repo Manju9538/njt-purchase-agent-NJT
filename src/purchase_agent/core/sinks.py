@@ -47,6 +47,15 @@ def _filled(row: Sequence[str]) -> bool:
     return any(v and v != "FALSE" for v in row)
 
 
+def _plain(sheet_id: int, header_row: int, start: int, end: int) -> dict:
+    """Columns start..end (0-based, end excluded) made plain below the header: Sheets copies the last column's values,
+    format and checkboxes into columns added at a tab's end (26 Nov: the Traders tab's memory columns came out as
+    unticked checkboxes, read as notes saying FALSE)."""
+    return {"updateCells": {"range": {"sheetId": sheet_id, "startRowIndex": header_row, "startColumnIndex": start,
+                                      "endColumnIndex": end},
+                            "fields": "userEnteredValue,userEnteredFormat,dataValidation"}}
+
+
 def _next_row(values: list[list[str]]) -> int:
     """The row after the last filled one (checkbox-only rows below it don't count)."""
     return max((n for n, row in enumerate(values, start=1) if _filled(row)), default=1) + 1
@@ -132,8 +141,10 @@ class GoogleSheet:
         if not any(current):
             ws.update([list(header)], f"A{self.h}")
         elif lacking := [c for c in header if c not in current]:
-            if len(current) + len(lacking) > ws.col_count:
-                ws.add_cols(len(current) + len(lacking) - ws.col_count)
+            if (grow := len(current) + len(lacking) - ws.col_count) > 0:
+                old = ws.col_count
+                ws.add_cols(grow)
+                self.book.batch_update({"requests": [_plain(ws.id, self.h, old, old + grow)]})
             ws.update([lacking], rowcol_to_a1(self.h, len(current) + 1))
         self._ensured.add(tab)
 
@@ -230,8 +241,10 @@ class GoogleSheet:
                 while current and not current[-1]:
                     current.pop()
                 if lacking := [c for c in header if c not in current]:
-                    if len(current) + len(lacking) > ws.col_count:
-                        ws.add_cols(len(current) + len(lacking) - ws.col_count)
+                    if (grow := len(current) + len(lacking) - ws.col_count) > 0:
+                        old = ws.col_count
+                        ws.add_cols(grow)
+                        requests.append(_plain(ws.id, h, old, old + grow))  # before this tab's checkboxes are set
                     ws.update([lacking], rowcol_to_a1(h, len(current) + 1))
                     current += lacking
                     done.append(f"{tab}: added {', '.join(lacking)}")
