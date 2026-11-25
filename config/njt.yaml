@@ -377,7 +377,7 @@ extraction:
 
 timezone: Asia/Kolkata
 holidays:                             # Karnataka's bank holidays as published (NJT is in Bengaluru; Vishal, 25 Nov): no promise reminders on these days
-  # 2026: Ujjivan Small Finance Bank's Karnataka list and Canara Bank's 2026 holiday list (checked 25 Nov 2026). Add 2027's when published.
+  # 2026: Ujjivan Small Finance Bank's Karnataka bank holiday list; 27 Nov also on officeholidays.com (checked 25 Nov 2026). Add 2027's when published.
   "2026-01-15": Makara Sankranti
   "2026-01-26": Republic Day
   "2026-02-15": Maha Shivratri
