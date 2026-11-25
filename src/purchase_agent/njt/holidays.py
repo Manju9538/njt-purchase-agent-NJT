@@ -67,6 +67,9 @@ def fetch(year: int, office: str = "Bengaluru") -> dict[str, str]:
                        re.findall(r'<option[^>]*value="([^"]*)"[^>]*>([^<]*)</option>', select.group(1) if select else ""))
         if office not in offices:
             raise ValueError(f"RBI's page lists no regional office {office!r}")
+        years = re.search(r'<select[^>]*name="drYear"[^>]*>(.*?)</select>', page, re.S)
+        if str(year) not in re.findall(r'<option[^>]*value="(\d{4})"', years.group(1) if years else ""):
+            return {}  # RBI hasn't published that year's list yet
         r = c.post(URL, data={**hidden, "drYear": str(year), "drMonth": "0", "drRegionalOffice": offices[office],
                               "btnGo": "GO"})
         r.raise_for_status()
