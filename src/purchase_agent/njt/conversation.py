@@ -1653,8 +1653,11 @@ class Conversation:
         if not (c.get("enabled") and c.get("reminders")):
             return
         due = memory.reminders_due(self.store, now, self.s.conversation["window_hours"],
-                                   (self.s.alerts or {}).get("quiet_hours"), c)
-        for batch in memory.reminder_batches(due):  # one message names everything due in the chat
+                                   (self.s.alerts or {}).get("quiet_hours"), c, getattr(self.s, "holidays", None))
+        for d in [d for d in due if d["late"]]:  # days past its time (sending was off): skipped, never sent stale
+            self.store.mark_reminded(d["fact"]["fact_id"], now.isoformat(), "skipped, late")
+            self._count("promise reminder: skipped, late")
+        for batch in memory.reminder_batches([d for d in due if not d["late"]]):  # one message names everything due in the chat
             chat, facts = batch["chat_id"], batch["facts"]
             until = self.store.takeover_until(chat)
             if until and datetime.fromisoformat(until) > now:

@@ -1542,11 +1542,14 @@ def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
                                                    due="2026-11-25", quote="kal list bhejta hu")], [m1], said, cfg)
 
+    holidays = {"2026-11-27": "Kanakadasa Jayanti"}
+
     def due_at(day, hour, minute=0):
-        return memory.reminders_due(store, datetime(2026, 11, day, hour, minute, tzinfo=IST_TZ), 24, quiet, cfg)
+        return memory.reminders_due(store, datetime(2026, 11, day, hour, minute, tzinfo=IST_TZ), 24, quiet, cfg, holidays)
 
     assert due_at(26, 10) == []  # the first reminder comes 2 days after its time (Fri 27 Nov 18:00)
-    assert due_at(27, 22) == []  # due, but night
+    assert due_at(27, 19) == []  # due, but a bank holiday in Karnataka
+    assert due_at(27, 22) == []  # and night
     first = due_at(28, 10)
     assert [d["number"] for d in first] == [1] and first[0]["inside"] is False, first  # their last message 4 days ago
     store.add_message(_msg("m2", "inbound", "hello sir", datetime(2026, 11, 28, 6, 30, tzinfo=IST_TZ)))
@@ -1558,11 +1561,12 @@ def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     assert due_at(28, 10) == []  # NJT owes them an answer first
     store.db.execute("UPDATE asks SET status = 'answered'")
     store.mark_reminded(first[0]["fact"]["fact_id"], datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ).isoformat(), "sent")
-    assert due_at(28, 12) == []  # the second comes 2 days after the first's time (Sun 29 Nov 18:00)
-    assert due_at(29, 19) == []  # due, but a Sunday: it waits for Monday
-    second = due_at(30, 9)
-    assert [d["number"] for d in second] == [2], second
-    store.mark_reminded(second[0]["fact"]["fact_id"], datetime(2026, 11, 30, 9, 0, tzinfo=IST_TZ).isoformat(), "sent")
+    assert due_at(28, 12) == []  # the second: 2 days after the first's time (Sun 29 Nov 18:00) ...
+    assert due_at(29, 19) == []  # ... a Sunday, so Monday ...
+    assert due_at(30, 9) == []  # ... and never sooner than 2 days after the first went (Mon 10:00)
+    second = due_at(30, 11)
+    assert [(d["number"], d["late"]) for d in second] == [(2, False)], second
+    store.mark_reminded(second[0]["fact"]["fact_id"], datetime(2026, 11, 30, 11, 0, tzinfo=IST_TZ).isoformat(), "sent")
     assert due_at(30, 16) == []  # no third
     gone = datetime(2026, 12, 1, 19, 0, tzinfo=IST_TZ)
     assert memory.reminders_due(store, gone, 24, quiet, cfg) == []
@@ -1652,3 +1656,42 @@ def test_buyer_notes_feed_memory_and_the_summary_keeps_them_apart(tmp_path):
     memory.sync_buyer_notes(store, [{**row, "memory_notes": ""}], now + timedelta(minutes=4))
     assert not [f for f in store.memory_facts(key, (now + timedelta(minutes=5)).isoformat()) if f["kind"] == "buyer_note"]
     store.close()
+
+
+def test_a_reminder_days_late_is_skipped_not_sent_stale(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    cfg = {"reminder_after_days": 2, "reminders_max": 2, "reminder_late_days": 3, "reminder_hold_hours": 3}
+    said = datetime(2026, 11, 24, 11, 0, tzinfo=IST_TZ)
+    m1 = _msg("m1", "inbound", "kal list bhejta hu", said)
+    store.add_message(m1)
+    store.set_memory_run(key, said.isoformat(), said.isoformat())
+    memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
+                                                   due="2026-11-25", quote="kal list bhejta hu")], [m1], said, cfg)
+    on_time = memory.reminders_due(store, datetime(2026, 11, 28, 10, 0, tzinfo=IST_TZ), 24, None, cfg)
+    assert [d["late"] for d in on_time] == [False], on_time
+    after_days_off = memory.reminders_due(store, datetime(2026, 12, 1, 10, 0, tzinfo=IST_TZ), 24, None, cfg)
+    assert [d["late"] for d in after_days_off] == [True], after_days_off  # sending was off for days: skipped
+    store.close()
+
+
+def test_a_promise_time_before_the_message_is_a_misread(tmp_path):
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    said = datetime(2026, 11, 24, 23, 50, tzinfo=IST_TZ)  # read by memory after midnight
+    m1 = _msg("m1", "inbound", "kal list bhejta hu", said)
+    counts = memory.apply_changes(store, key, key, [_change(kind="promise", subject="stock list", value=None, scope=None,
+                                                            due="2026-11-20", quote="kal list bhejta hu")], [m1],
+                                  said + timedelta(minutes=20), {})
+    assert counts["memory change dropped: due before it was said"] == 1, counts
+    assert "Tue 24 Nov 2026 23:50" in memory.render_input([m1], [], said + timedelta(minutes=20))  # the message's own day
+    store.close()
+
+
+def test_a_remembered_term_never_sends_a_counter_alone():
+    from purchase_agent.njt import guardrails
+    record = {"flags": "gst_terms_from_memory, condition_from_memory", "llm_confidence": "high", "ratio": 1.1,
+              "their_price_inr": 18000, "qty": 10}
+    reasons = guardrails.counter_gates(record, 0, {"auto_counter": "TRUE"}, get_settings())
+    said = [r for r in reasons if "assumed or unusual" in r]
+    assert said and "GST terms from what the trader said earlier" in said[0] and "grade from what" in said[0], reasons

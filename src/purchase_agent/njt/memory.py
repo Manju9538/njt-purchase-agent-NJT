@@ -90,7 +90,7 @@ def render_input(messages: list[Message], facts: list[dict], now: datetime, desc
         who = "TRADER" if from_trader(m) else "NJT"
         text = (m.text or "").strip() or f"({m.attachment_kind or m.msg_type})"
         what = describe_message(m) if describe_message and who == "TRADER" else ""
-        lines.append(f"[{m.message_id}] {_aware(m.sent_at).astimezone(IST):%d %b %H:%M} {who}: {_flat(text)}"
+        lines.append(f"[{m.message_id}] {_aware(m.sent_at).astimezone(IST):%a %d %b %Y %H:%M} {who}: {_flat(text)}"
                      + (f" {what}" if what else ""))
     return (f"TODAY: {local:%a %d %b %Y, %H:%M} (India time)\n\nKNOWN ABOUT THIS TRADER:\n{known}\n\n"
             f"OPEN PROMISES:\n{promises}\n\nNEW MESSAGES (oldest first):\n" + "\n".join(lines))
@@ -147,6 +147,8 @@ def check(change, by_id: dict[str, Message]) -> str | None:
         return "money in a fact"
     if change.due and _due(change.due) is None:
         return "due time unreadable"
+    if change.due and _due(change.due) < _aware(m.sent_at) - timedelta(hours=1):
+        return "due before it was said"
     return None
 
 
@@ -221,21 +223,25 @@ def standing_terms(store, key: str, now: datetime) -> dict:
 
 
 def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None,
-                  cfg: dict | None = None) -> list[dict]:
+                  cfg: dict | None = None, holidays=None) -> list[dict]:
     """The promises whose next reminder has come (Vishal, 24 Nov): the first memory.reminder_after_days after the
     promised time (or after it was said, when it had none), the next as long after, at most memory.reminders_max;
     as long after the last, the promise expires (dropped). Each: {fact, chat_id, inside, number} (inside: the
-    trader's 24 hours are open, so plain text can go). Nothing in quiet hours (India time) or on a Sunday."""
+    trader's 24 hours are open, so plain text can go; late: more than memory.reminder_late_days past its time, so
+    skipped rather than sent stale). The next reminder never comes sooner than memory.reminder_after_days after the
+    last one went. Nothing in quiet hours (India time), on a Sunday or on a holiday (config holidays)."""
     cfg = cfg or {}
     local = now.astimezone(IST)
-    if local.weekday() == 6 or _in_quiet(local, quiet_hours):
+    if local.weekday() == 6 or _in_quiet(local, quiet_hours) or local.date().isoformat() in (holidays or {}):
         return []
+    late_after = timedelta(days=float(cfg.get("reminder_late_days", 3)))
     gap, most = _reminder_gap(cfg), int(cfg.get("reminders_max", 2))
     hold = timedelta(hours=float(cfg.get("reminder_hold_hours", 3)))
     out = []
     for f in store.open_promises(now.isoformat()):
         done = f.get("reminders") or 0
-        if done >= most or now < _promise_base(f) + gap * (done + 1):
+        next_at = max(_promise_base(f) + gap * (done + 1), (_dt(f.get("reminded_at")) or _promise_base(f)) + gap)
+        if done >= most or now < next_at:
             continue
         m = store.get_message(f["source_message_id"]) if f["source_message_id"] else None
         if m is None:
@@ -249,7 +255,8 @@ def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[s
         if store.waiting_on_us(m.chat_id):
             continue  # NJT owes them an answer first
         inside = bool(last) and now - last < timedelta(hours=window_hours)
-        out.append({"fact": f, "chat_id": m.chat_id, "inside": inside, "number": done + 1})
+        out.append({"fact": f, "chat_id": m.chat_id, "inside": inside, "number": done + 1,
+                    "late": now - next_at > late_after})
     return out
 
 

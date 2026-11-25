@@ -376,6 +376,33 @@ extraction:
   parallel_reads: 4                   # DEC-059: a jobs pass reads up to this many new messages at once, each its own LLM call with only its own chat as context; filing and replies stay one at a time, in order. 1: one by one
 
 timezone: Asia/Kolkata
+holidays:                             # Karnataka's bank holidays as published (NJT is in Bengaluru; Vishal, 25 Nov): no promise reminders on these days
+  # 2026: Ujjivan Small Finance Bank's Karnataka list and Canara Bank's 2026 holiday list (checked 25 Nov 2026). Add 2027's when published.
+  "2026-01-15": Makara Sankranti
+  "2026-01-26": Republic Day
+  "2026-02-15": Maha Shivratri
+  "2026-03-19": Ugadi
+  "2026-03-21": Ramadan
+  "2026-03-30": Mahavir Jayanti
+  "2026-04-03": Good Friday
+  "2026-04-14": Dr. B.R. Ambedkar Jayanti
+  "2026-04-20": Basava Jayanti / Akshaya Tritiya
+  "2026-05-01": May Day / Buddha Purnima
+  "2026-05-28": Bakri Eid
+  "2026-06-26": Muharram
+  "2026-08-15": Independence Day
+  "2026-08-26": Prophet Muhammad's Birthday
+  "2026-09-14": Ganesh Chaturthi
+  "2026-10-02": Gandhi Jayanti
+  "2026-10-10": Mahalaya Amavasya
+  "2026-10-20": Maha Navami
+  "2026-10-21": Vijaya Dashami
+  "2026-10-25": Maharshi Valmiki Jayanti
+  "2026-11-01": Kannada Rajyotsava
+  "2026-11-08": Diwali
+  "2026-11-10": Balipadyami / Deepavali
+  "2026-11-27": Kanakadasa Jayanti
+  "2026-12-25": Christmas Day
 
 outputs:
   db_path: data/processed/njt.db
@@ -431,6 +458,7 @@ memory:                               # per-trader memory (design 24 Nov 2026): 
   reminders_max: 2                    # reminders per promise, postponements included; as long after the last with nothing, the promise is dropped
   postponements_max: 2                # a promise given a new time twice at most; the third time it is dropped (Vishal, 24 Nov)
   reminder_hold_hours: 3              # no reminder within this long of the trader's last message (they are writing)
+  reminder_late_days: 3               # a reminder this late (the sending switch was off for days) is skipped, never sent stale
   reminder_template: null             # outside the trader's 24 hours: this template once Meta approves it (njt_promise_followup); null: a Trader Questions row
   card_max_chars: 1600                # the card the reader sees (about 400 tokens)
   context_hours: 48                   # phase 2: the reader sees this much of the chat

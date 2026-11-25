@@ -39,6 +39,6 @@ Kinds, subjects and values
   - "will check and update" (no time) → subject "update", due null
 
 Times
-- due is a date (YYYY-MM-DD) or a date and time (YYYY-MM-DDTHH:MM), worked out from TODAY in India time; null when they gave no time. "kal" or "tomorrow" is the next day; "evening" is 18:00; "next week" is next Monday.
+- due is a date (YYYY-MM-DD) or a date and time (YYYY-MM-DDTHH:MM), worked out from the day the trader's message was sent (shown with it), not from TODAY: memory may read a message hours or a day later. India time; null when they gave no time. "kal" or "tomorrow" is the day after that message; "evening" is 18:00; "next week" is the Monday after it.
 
 Output: changes, each with action (add / replace / expire / done), kind, subject, value, scope (terms only, else null), due (null unless stock arriving or promise), source_message_id, quote.
