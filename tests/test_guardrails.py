@@ -418,7 +418,7 @@ def test_a_long_text_list_is_a_lot(monkeypatch, tmp_path, items, price, kind, li
                 condition_raw=None, condition_norm="as_is", battery_raw=None, display_raw=None, paint_raw=None,
                 gpu_gb=None, paint_check=None, screen_check=None, battery_check=None, qty=50 if items == 1 else 10,
                 price_text=price, price_kind=kind, gst_terms="cash", location=None, llm_confidence="high")
-    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None: SimpleNamespace(
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
         parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(item_index=i, **item) for i in range(items)], asks=[]),
         from_cache=True, model="stub", prompt_version="stub", usage=None))
     stub = SimpleNamespace(sheet_hash="stub", price=lambda query: PriceResult(status="incomplete"))

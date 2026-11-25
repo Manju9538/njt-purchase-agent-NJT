@@ -255,7 +255,7 @@ media:
   real_data_folder_id: "1j-u3e1qXOVblMCDXJUosvQskOg3QJzj-"  # DEC-103: the same folder. NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
 
 pushes:                               # requirement pushes
-  enabled: false                      # DEC-160 (24 Nov): paused until per-trader memory is built; true: requirement messages go on the timing below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
+  enabled: true                       # DEC-164 (Vishal, 25 Nov): back on with memory (paused since 24 Nov, DEC-160); true: requirement messages go on the timing below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
   every_days: 3                       # DEC-163 (NJT agreed, 25 Nov; was daily at 10:00, DEC-148): a trader gets the list at most once in this many days, counted from the last list they got (one they asked for too); after a pause the first round is spread over these days; none on Sundays and the holidays below (DEC-158: the next working day). 0: only by the command
   deal_hold_hours: 48                 # DEC-163, one deal at a time: no list while an offer of theirs still under way (open, Winning awaiting NJT, or with a person) had a message in this time
   default_hour: 10                    # DEC-163, at their time: India time, the hour a trader's list goes until their own is known
@@ -453,7 +453,7 @@ capture:                              # the data capture (logging design, 23 Nov
   reshape_days: 7                     # the tables are rebuilt this many days back, for late statuses and edits
 
 memory:                               # per-trader memory (design 24 Nov 2026): what a trader told us that matters later, dated, from the message it came from
-  enabled: false                      # on: updated after each quiet chat, read by the reader and the drafted replies
+  enabled: true                       # DEC-164 (Vishal, 25 Nov): on: updated after each quiet chat, read by the reader and the drafted replies
   model: gpt-6-luna                   # the writer's model: 15/15 invented scenarios right, as llm.model (eval/memory_eval.py, 25 Nov)
   quiet_minutes: 10                   # a chat is updated once the trader has been quiet this long, after the agent's replies
   per_pass: 6                         # at most this many chats updated in one pass (their AI calls in parallel)
@@ -464,7 +464,7 @@ memory:                               # per-trader memory (design 24 Nov 2026): 
   postponements_max: 2                # a promise given a new time twice at most; the third time it is dropped (Vishal, 24 Nov)
   reminder_hold_hours: 3              # no reminder within this long of the trader's last message (they are writing)
   reminder_late_days: 3               # a reminder this late (the sending switch was off for days) is skipped, never sent stale
-  reminder_template: null             # outside the trader's 24 hours: this template once Meta approves it (njt_promise_followup); null: a Trader Questions row
+  reminder_template: njt_promise_followup  # outside the trader's 24 hours (Meta approved it and its _hi, utility, by 25 Nov); null: a Trader Questions row
   card_max_chars: 1600                # the card the reader sees (about 400 tokens)
   context_hours: 48                   # phase 2: the reader sees this much of the chat
   context_max: 50                     # traders often answer in a word: up to 50 messages of the two days (Vishal, 24 Nov)
@@ -482,4 +482,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.89.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.90.0"               # on every record, with the model, prompt version and config hash
