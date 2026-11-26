@@ -2429,6 +2429,108 @@ def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch)
     assert len(channel.sent) == 1, channel.sent  # once in the 3 days
 
 
+def test_a_trader_a_buyer_has_hears_nothing_until_their_note_says_the_offers_are_done(tmp_path):
+    """26 Nov, the Traders tab's buyer_has_it: ticked, the trader's open offer is the buyer's and nothing goes to them
+    (their question waits for a person), a buyer's later reply never cuts the hold short. Unticked, the buyer's note
+    (memory_notes) is read first: it doesn't say the offer is done, so Trader Questions asks and the trader still hears
+    nothing (the same note isn't read twice); once a note says it is done, the agent takes their new messages, and the
+    old offer stays the buyer's."""
+    from types import SimpleNamespace
+
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    c.talk.sheet_read = True
+    c.says("o1", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.talk.traders = {c.chat: {**ENABLED, "buyer_has_it": "TRUE"}}
+    held_at = c.start + timedelta(minutes=1)
+    c.talk.buyer_holds(held_at)
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling"]
+    c.talk.on_echo(Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="NJT", sender_role="staff",
+                           direction="echo", sent_at=held_at, text="ok sir", msg_type="text"), held_at)
+    assert datetime.fromisoformat(c.store.takeover_until(c.chat)) > held_at + timedelta(days=30)  # not cut to an hour
+    c.says("q1", 5, "aapka office kahan hai?", asks=("other",))
+    assert [r for r in c.step(6) if r["status"] != "cancelled"] == []  # nothing goes
+    assert [a["status"] for a in c.store.asks(c.chat, ("needs_reply",))] == ["needs_reply"]  # their question: a person's
+
+    reads = []
+    c.talk.note_reader = lambda text: reads.append(text) or SimpleNamespace(offers_closed="unclear", why="only where he is")
+    c.talk.traders = {c.chat: {**ENABLED, "buyer_has_it": "FALSE", "memory_notes": "He is in Pune now."}}
+    c.talk.buyer_holds(held_at + timedelta(minutes=10))
+    c.talk.buyer_holds(held_at + timedelta(minutes=11))  # the same note: not read again
+    [hold] = [a for a in c.store.asks(c.chat, ("needs_reply",)) if a["kind"] == "buyer_hold"]
+    assert len(reads) == 1 and "5490" in reads[0] and "He is in Pune now." in reads[0], reads
+    assert "memory_notes" in hold["summary"] and "sends this trader nothing" in hold["action"], hold
+    assert datetime.fromisoformat(c.store.takeover_until(c.chat)) > held_at + timedelta(days=30)  # still the buyer's
+
+    c.talk.note_reader = lambda text: SimpleNamespace(offers_closed="yes", why="deal closed")
+    c.talk.traders = {c.chat: {**ENABLED, "memory_notes": "He is in Pune now. 5490 deal closed on call."}}
+    back = held_at + timedelta(minutes=20)
+    c.talk.buyer_holds(back)
+    assert datetime.fromisoformat(c.store.takeover_until(c.chat)) <= back
+    assert [a["status"] for a in c.store.asks(c.chat, ("buyer_replied",)) if a["kind"] == "buyer_hold"] == ["buyer_replied"]
+    c.says("o2", 30, "HP 840 G5 i5 8th 8/256 10 pcs 16k cash", [item(**{**OTHER, "model_raw": "840 G5"})])
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling", "open"]
+
+
+def test_a_call_puts_the_offers_with_a_person(tmp_path):
+    """26 Nov: Meta reports no WhatsApp call made from the Business app, so the words around one are what the agent
+    sees. The trader saying it was discussed on a call ("call pe baat hui"): the chat's open offers go to a person,
+    their drafts cancelled, and Trader Questions asks what was agreed. A trader asking for a call: the same for the
+    offers. A buyer's "as discussed on call" in a chat with nothing open (no takeover before, DEC-099) takes it over."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt import replies
+
+    c = Chat(tmp_path / "said")
+    c.says("o1", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.step(2)
+    c.says("c1", 10, "jo call pe baat hui uske hisaab se bhej dunga", asks=("other",))
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling"]
+    assert all(r["status"] == "cancelled" for r in c.store.outgoing(("waiting",), c.chat)) or not c.store.outgoing(("waiting",), c.chat)
+    kinds = {a["kind"]: a for a in c.store.asks(c.chat, ("needs_reply",))}
+    assert "call_discussed" in kinds and kinds["other"]["action"] == "discussed on a call: a person's", kinds
+
+    c = Chat(tmp_path / "asked")
+    c.says("o1", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    c.says("c1", 3, "please call me sir")
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling"]
+    [ask] = c.store.asks(c.chat, ("needs_reply",))
+    assert ask["kind"] == "call_request" and "1 open offer moved to a person" in ask["action"], ask
+
+    c = Chat(tmp_path / "buyer")
+    at = c.start + timedelta(days=3)  # the trader hasn't written for days: a buyer's hello wouldn't take over
+    c.talk.on_echo(Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="NJT", sender_role="staff",
+                           direction="echo", sent_at=at, text="As discussed on call, please send the photos", msg_type="text"), at)
+    assert c.store.takeover_until(c.chat) and datetime.fromisoformat(c.store.takeover_until(c.chat)) > at
+    for said in ("baat ho gayi thi call pe", "As per our call", "phone pe bataya tha", "spoke on the phone"):
+        assert replies.CALL_HAPPENED.search(said), said
+    for said in ("call me", "koi baat nahi", "5490 i5 8th 19k", "phone number bhejo"):
+        assert not replies.CALL_HAPPENED.search(said), said
+
+
+def test_an_faq_row_answers_in_njts_own_words(tmp_path):
+    """26 Nov, the FAQ tab: the model only picks the row; the agent drafts NJT's answer word for word for a buyer's
+    tick (autonomy.faq_reply approve), times like "10 am" being no price. An answer the guardrails stop (it says
+    "payment") goes to a person saying why, never to the trader; no row: as before (a person)."""
+    c = Chat(tmp_path)
+    c.talk.faqs = [{"question": "What are your working hours?", "answer": "We work 10 am to 7 pm, Monday to Saturday.",
+                    "answer_hinglish": "", "active": "TRUE"},
+                   {"question": "When do you pay?", "answer": "Payment within 2 days of pickup.", "active": "TRUE"}]
+    picks, asked = iter([0, 1, None]), []
+    c.talk.faq_picker = lambda m, summary, questions: asked.append(questions) or next(picks)
+    c.says("q1", 0, "office timing kya hai?", asks=("other",))
+    [faq] = [r for r in c.step(2) if r["action"] == "faq_reply"]
+    assert (faq["text"], faq["mode"], faq["status"]) == ("We work 10 am to 7 pm, Monday to Saturday.", "approve", "waiting"), faq
+    assert asked[0] == ["What are your working hours?", "When do you pay?"]
+    c.says("q2", 5, "payment kab karoge?", asks=("payment_pickup_po",))
+    assert not [r for r in c.step(7) if r["action"] == "faq_reply" and r["reply_to"] == "q2"]
+    stopped = next(a for a in c.store.asks(c.chat, ("needs_reply",)) if a["message_id"] == "q2")
+    assert "can't go" in stopped["action"] and "payment" in stopped["action"], stopped
+    c.says("q3", 10, "aapke paas godown hai?", asks=("other",))
+    c.step(12)
+    assert next(a for a in c.store.asks(c.chat, ("needs_reply",)) if a["message_id"] == "q3")  # no row: a person
+
+
 def test_requirement_messages_one_deal_at_a_time_relevant_only_at_their_time(tmp_path, monkeypatch):
     """DEC-163 (NJT agreed, 25 Nov): no list while an offer of the trader's is under way (a message about it in the
     last 48 hours); only what's relevant (memory: not dealt in, or none this week, covering the whole line); at the

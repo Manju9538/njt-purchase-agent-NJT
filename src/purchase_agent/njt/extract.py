@@ -340,6 +340,40 @@ def read_memory(llm: LLM, text: str, model: str | None = None) -> LLMResult[Memo
                      prompt_version=MEMORY_PROMPT_VERSION, model=model, purpose="memory")
 
 
+NOTE_PROMPT_VERSION = "buyer_note_v1"  # 26 Nov: a buyer hands a trader back (buyer_has_it unticked): are their offers done?
+NOTE_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{NOTE_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class NoteVerdict(BaseModel):
+    offers_closed: Literal["yes", "no", "unclear"]  # yes: every offer the buyer had is finished, the agent may go on
+    why: str  # a few words from the note that say so
+
+
+def read_buyer_note(llm: LLM, text: str) -> LLMResult[NoteVerdict]:
+    """The buyer's note (the Traders tab's memory_notes) read once they untick buyer_has_it: whether the offers they
+    had are finished. It only decides whether the agent may talk to the trader again; nothing in it is ever sent or
+    priced (code decides, njt/conversation.py)."""
+    return llm.parse(instructions=NOTE_INSTRUCTIONS, input=text, schema=NoteVerdict, prompt_version=NOTE_PROMPT_VERSION,
+                     purpose="buyer note")
+
+
+FAQ_PROMPT_VERSION = "faq_v1"  # 26 Nov: which of NJT's FAQ rows answers a trader's question
+FAQ_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{FAQ_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class FaqPick(BaseModel):
+    faq: int | None  # the number of the FAQ question that answers it, as listed; null when none does
+
+
+def pick_faq(llm: LLM, message: Message, context: list[Message], asked: str, questions: list[str]) -> LLMResult[FaqPick]:
+    """Which FAQ row answers a trader's question (the FAQ tab, written by NJT). The model only picks; the agent sends
+    NJT's own answer, word for word, through the guardrails (njt/conversation.py)."""
+    listed = "\n".join(f"{n}. {' '.join(q.split())}" for n, q in enumerate(questions, start=1))
+    return llm.parse(instructions=FAQ_INSTRUCTIONS,
+                     input=f"{render(message, context, None, None)}\n\nTHE QUESTION, IN SHORT: {asked}\n\nFAQ QUESTIONS:\n{listed}",
+                     schema=FaqPick, prompt_version=FAQ_PROMPT_VERSION, purpose="faq")
+
+
 def draft_reply(llm: LLM, message: Message, context: list[Message], background: str | None = None) -> LLMResult[DraftReply]:
     """A short reply to a trader's plain question (DEC-046): a draft, checked by njt/guardrails.py (no digits, no
     banned phrases) and approved by a buyer while autonomy.llm_reply is approve. Never a price."""

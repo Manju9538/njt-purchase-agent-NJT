@@ -324,6 +324,9 @@ class Pushes:
             chat = self._chat(trader)
             if self._send_hour(hours.get(chat)) != local.hour or not self._due(chat, today, last, start, every):
                 continue
+            if (until := self.store.takeover_until(chat)) and datetime.fromisoformat(until) > now:
+                self._count("requirement message held: a buyer has this chat")  # buyer_has_it, or a buyer's reply
+                continue
             if self._in_deal(chat, now):  # one deal at a time
                 self._count("requirement message held: an offer under way (DEC-163)")
                 continue

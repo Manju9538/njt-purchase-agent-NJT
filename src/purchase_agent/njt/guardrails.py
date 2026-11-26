@@ -31,8 +31,9 @@ _GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d,])")
 _BARE = re.compile(r"(?<![\d./])(?<!\d,)(?<!qty )(?<!qty)(?<!qty: )\d{4,}(?![\d]|,\d|/\d|\s*(?:series|pcs?\b|pieces?|nos\b|units?|qty))")  # 17500, 17500/-, 17500/pc; not 16/1000 or 17,500
 # trade shorthand without the k (glossary: "17.5" is ₹17,500): a number below 1000 that isn't RAM, storage, a
 # quantity, a generation, a screen, hours or a share
-_SMALL = re.compile(r"(?<![\w.,/])(?<!ryzen )(?<!ryzen)(\d{1,3}(?:\.\d+)?)(?!\d|[.,]\d|\s*-?\s*(?:k\b|lakh|lac|%|\"|''|inch|in\b|gb|tb|pcs?\b|pieces?|"
-                    r"nos\b|units?|qty|gen\b|st\b|nd\b|rd\b|th\b|hours?|hrs?|days?|mins?|minutes?|x\b|/\d|-\d|series|more\b))")
+_SMALL = re.compile(r"(?<![\w.,/:])(?<!ryzen )(?<!ryzen)(\d{1,3}(?:\.\d+)?)(?!\d|[.,]\d|\s*-?\s*(?:k\b|lakh|lac|%|\"|''|inch|in\b|gb|tb|pcs?\b|pieces?|"
+                    r"nos\b|units?|qty|gen\b|st\b|nd\b|rd\b|th\b|hours?|hrs?|days?|mins?|minutes?|x\b|/\d|-\d|series|more\b"
+                    r"|am\b|pm\b|a\.m|p\.m|baje|:\d|weeks?|months?|years?|yrs?|kms?\b))")  # 26 Nov: "10 am to 7 pm" (FAQ)
 
 
 WRITTEN_BY_LLM = {"llm_reply"}  # actions whose text the LLM drafts (DEC-046); every other message is a template
@@ -159,6 +160,13 @@ def problems(o: Outgoing, c: Context) -> list[str]:
         out.append("the trader hasn't written in 24 hours, so WhatsApp allows only an approved template")
     if o.template and not (c.trader and _yes(c.trader.get("opted_in"))):
         out.append("this trader hasn't agreed to get our messages (Traders tab)")
+    return out + content_problems(o, c)
+
+
+def content_problems(o: Outgoing, c: Context) -> list[str]:
+    """What the words themselves can't say, wherever they go: a commitment, a number in the LLM's own words, a price
+    outside a counter or above the walk-away."""
+    out = []
     if hits := _banned(o.text, c.banned):
         out.append(f"it reads like NJT committing to something: {', '.join(hits)}")
     if o.action in WRITTEN_BY_LLM:  # DEC-046: no number of any kind in a reply the LLM wrote, nothing like a promise, short

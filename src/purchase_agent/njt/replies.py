@@ -193,6 +193,16 @@ CALL_ME = re.compile(
     r"\b(call\s*me|pls\s*call|plz\s*call|please\s*(do\s*)?call|do\s*call|call\s*back|callback|give\s*(me\s*)?a\s*call"
     r"|call\s*(karo|kariye|karein|kar\s*do|kar\s*lo|karna)|phone\s*(karo|kariye|kar\s*do)|ring\s*me|call\s*for\s*(more\s*)?details)\b",
     re.IGNORECASE)
+# 26 Nov: a call already happened (the trader's or a buyer's words): the offers discussed are a person's. Meta reports
+# no call made from the WhatsApp Business app, so these words are what the agent can see of one
+CALL_HAPPENED = re.compile(
+    r"\b(as\s+discussed|as\s+per\s+(our|the)\s+(call|talk|discussion|conversation)|after\s+(our|the)\s+call"
+    r"|(discussed|spoke|spoken|talked|told\s+you)\s+(on|over)\s+(the\s+)?(call|phone)|we\s+(spoke|talked)\b"
+    r"|(i|you)\s+called\s+(you|me)|you\s+called|i\s+called"
+    r"|(call|phone)\s+(pe|par|pr|me|mein|mai)\s+(baat|bola|bataya|batay[ae]|discuss|confirm|tay)\w*"
+    r"|baat\s+(ho\s+)?(gayi|gai|gyi|ho\s+chuki|hui|huyi)|(call|phone)\s+(kiya|kia)\s+(tha|thha)"
+    r"|(call|phone)\s+aaya\s+tha|jaisa\s+(call|phone)\s+(pe|par)|jo\s+(call|phone)\s+(pe|par))",
+    re.IGNORECASE)
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")  # an Indian mobile number
 CONTACT_WORDS = re.compile(r"\b(message|msg|whats\s*app|whatsapp|contact|ping|bhejo|bhej|dalo|daalo|send|call|connect|baat)\b",
                            re.IGNORECASE)

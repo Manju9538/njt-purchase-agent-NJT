@@ -128,6 +128,15 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
     "Traders": {
         "name": "The trader's name.",
         "phone": "Their WhatsApp number, with the country code (+91...).",
+        "buyer_has_it": "Tick while you handle this trader yourself (on a call, or from the WhatsApp app): the agent "
+                        "sends them nothing and their open offers are yours; everything is still recorded. Untick to "
+                        "hand them back: the agent reads memory_notes first and carries on only if it says the offers "
+                        "you handled are done (closed, bought, dropped); if not, Trader Questions asks you.",
+        "memory_notes": "Your notes about this trader: what was agreed on a call, how they like to deal. The agent "
+                        "reads them with the trader's messages (amounts in them are hidden from it, and it never acts "
+                        "on them), and checks them before it takes a trader back from buyer_has_it.",
+        "memory": "What the agent remembers about this trader, written by the agent (their terms, what they deal in, "
+                  "stock, promises). Don't edit: write in memory_notes instead.",
         "opted_in": "Tick when they've agreed to get NJT's requirement messages on WhatsApp. Requirement messages go only to traders ticked here.",
         "opted_in_at": "When they opted in.",
         "pilot": "Tick to let the agent reply to them during the pilot.",
@@ -213,5 +222,12 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "goods_status": "Goods on time, late or overdue.",
         "status_now": "The row's status in To Purchase now.",
         "flags": "Anything unusual about the row.",
+    },
+    "FAQ": {
+        "question": "The question as a trader might ask it. Several ways of asking can go in one cell.",
+        "answer": "NJT's answer, sent to the trader word for word. Never a price, payment, PO or delivery promise.",
+        "answer_hinglish": "The same answer in Hinglish, for traders the agent writes to in Hinglish. Blank: the "
+                           "English answer goes.",
+        "active": "Tick for the agent to use this row.",
     },
 }

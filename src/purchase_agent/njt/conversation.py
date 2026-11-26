@@ -120,6 +120,12 @@ _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already reco
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
+BUYER_HOLD_UNTIL = "9999-12-31T23:59:00+05:30"  # 26 Nov: buyer_has_it: the chat is the buyer's until it is unticked
+FAQ_ASKS = {"other", "payment_pickup_po", "photos_inspection"}  # 26 Nov: what NJT's FAQ tab may answer (never a price)
+
+
+def _day(text: str | None) -> str:
+    return f"{datetime.fromisoformat(text).astimezone(IST):%d %b}" if text else "?"
 APPROVAL = "Needs your approval"  # how a counter's detail in Approve Replies starts when a buyer must approve it
 STAGES = {"escalated": "With a person: see Escalations", "human_handling": "A buyer is handling this chat",
           "superseded": "Replaced by a newer message"}  # the Offers Log's status for an offer the agent no longer holds
@@ -354,6 +360,9 @@ class Conversation:
         self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
         self.carry = None  # (message, record, the offer's record) → the record laid over the offer, or None (DEC-060)
         self.assume = None  # (record, details) → the record priced on what is assumed for them, or None (DEC-117)
+        self.note_reader = None  # (the buyer's note, the offers they had) → NoteVerdict: set by the jobs (26 Nov)
+        self.faqs: list[dict] = []  # the FAQ tab's active rows, as this pass read them (26 Nov)
+        self.faq_picker = None  # (message, the question in short, FAQ questions) → the row's index or None: set by the jobs
         self._closing: dict[str, list[tuple[dict, str | None]]] = {}  # offers handed over this pass, by chat (DEC-118)
         self.counts: dict[str, int] = {}
         ask_order = s.decide["ask_order"]
@@ -511,6 +520,16 @@ class Conversation:
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
+        called = bool(replies.CALL_HAPPENED.search(m.text or ""))  # 26 Nov: "as discussed on call", "call pe baat hui"
+        moved = 0
+        if called or (contact and contact[0] == "call"):  # the deal moves to a call: its open offers are a person's
+            moved = self._to_buyer(m.chat_id, "discussed on a call" if called else "the trader asked for a call")
+        if called:
+            self.store.add_ask(m.message_id, m.chat_id, "call_discussed",
+                               "says it was discussed on a call: what was agreed? Note it in memory_notes (Traders tab)",
+                               m.sent_at.isoformat(), status="needs_reply",
+                               action=f"{moved} open offer{'s' if moved != 1 else ''} moved to a person; the agent "
+                                      f"stays out of them")
         if contact:  # DEC-153: on Trader Questions for a person, and the trader hears it (unless a person is in the chat)
             kind, number = contact
             stop = kind == "referral" and not m.chat_id.startswith(guardrails.GROUP)  # DEC-155: the list stops here
@@ -520,6 +539,8 @@ class Conversation:
                        else f"gives another number to contact: {number}"
                        + (". Requirement messages to this number stopped" if stop else ""))
             action = CONTACT_ACTION[kind] if free else "a person is handling this chat"
+            if kind == "call" and moved:
+                action += f"; {moved} open offer{'s' if moved != 1 else ''} moved to a person"
             if stop:
                 told = replies.REFERRAL_REPLY["en"][0]
                 action = (f"told \"{told}\": " if free else "a person is handling this chat; ") + REFERRAL_STOPPED
@@ -555,9 +576,10 @@ class Conversation:
         # or, after the second, by a person (DEC-068)
         negotiating = any(r.get("intent") in LINKED_INTENTS and st.get("counters") for r, st in filed)
         for a in asks:
-            if until and datetime.fromisoformat(until) > m.sent_at:  # a person is in the chat: theirs to answer
+            if called or (until and datetime.fromisoformat(until) > m.sent_at):  # a person is in the chat: theirs
                 self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
-                                   status="needs_reply", action="a person is handling this chat", about=about)
+                                   status="needs_reply", about=about,
+                                   action="discussed on a call: a person's" if called else "a person is handling this chat")
             elif negotiating and a["kind"] in NEGOTIATION_ASKS:
                 self.store.add_ask(m.message_id, m.chat_id, a["kind"], a.get("summary") or "", m.sent_at.isoformat(),
                                    status="with_offer", action="part of the negotiation: our counter, or a person after "
@@ -876,13 +898,16 @@ class Conversation:
         chat = m.chat_id or ("*" if self.s.conversation["unknown_echo"] == "pause_all" else "")
         if not chat:
             return
-        if chat != "*" and not self._live(chat, now):  # DEC-099: an intro or a check-in, not a buyer taking over
+        called = bool(replies.CALL_HAPPENED.search(m.text or ""))  # 26 Nov: "as discussed on call": a deal, not an intro
+        if chat != "*" and not self._live(chat, now) and not called:  # DEC-099: an intro or a check-in, not a takeover
             self._count("buyer messages to a quiet chat: no takeover")
             telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=False, why="quiet chat")
             return
         telemetry.emit("takeover", chat=telemetry.chat_key(chat if chat != "*" else None), taken=True,
-                       why="every chat: the echo named none" if chat == "*" else "live chat")
-        self.store.set_takeover(chat, (now + timedelta(hours=self.s.guardrails["takeover_pause_hours"])).isoformat())
+                       why="every chat: the echo named none" if chat == "*" else "a call" if called else "live chat")
+        until, current = now + timedelta(hours=self.s.guardrails["takeover_pause_hours"]), self.store.takeover_until(chat)
+        if not current or datetime.fromisoformat(current) < until:  # never shortens a longer pause (buyer_has_it)
+            self.store.set_takeover(chat, until.isoformat())
         self.store.clear_holds(None if chat == "*" else chat)  # the buyer answers instead
         self._cancel(None if chat == "*" else chat, "a person took over the chat", everything=True)
         for offer in self.store.offers(None if chat == "*" else chat, ACTIVE):
@@ -893,6 +918,91 @@ class Conversation:
             else:
                 self.store.update_ask(a["ask_id"], status="buyer_replied", action="a buyer replied")
         self._count("takeovers")
+
+    def buyer_holds(self, now: datetime) -> None:
+        """26 Nov, the Traders tab's buyer_has_it: a person has this trader (on a call, or in the app). Ticked: the chat
+        is the buyer's until it is unticked: drafts cancelled, offers to the buyer, nothing sent (no questions,
+        counters, reminders or requirement messages), everything still recorded. Unticked: the buyer's note
+        (memory_notes) is read first. The offers they had are done: the agent takes the trader's new messages (those
+        offers stay the buyer's). Not said: Trader Questions asks the buyer to write how they ended, and the trader
+        stays with the buyer until a note says they are done. Only on a pass that read the Traders tab."""
+        if not self.sheet_read:
+            return
+        held = self.store.buyer_holds()
+        for chat, trader in self.traders.items():
+            row, ticked = held.get(chat), guardrails._yes(trader.get("buyer_has_it"))
+            state = (row or {}).get("state")
+            if ticked and state != "held":
+                self._take_for_buyer(chat, now)
+            elif not ticked and state in ("held", "asked"):
+                self._hand_back(chat, row, " ".join(str(trader.get("memory_notes") or "").split())[:1000], now)
+
+    def _take_for_buyer(self, chat: str, now: datetime) -> None:
+        why = "a buyer has this trader (buyer_has_it, Traders tab)"
+        self.store.set_takeover(chat, BUYER_HOLD_UNTIL)
+        self.store.clear_holds(chat)
+        self._cancel(chat, why, everything=True)
+        for offer in self.store.offers(chat, ACTIVE):
+            self._save(offer, HUMAN)
+        for a in self.store.asks(chat, ("open",)):
+            self.store.update_ask(a["ask_id"], status="needs_reply", action=why)
+        self.store.set_buyer_hold(chat, "held", now.isoformat(), now.isoformat())
+        telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=True, why="buyer_has_it")
+        self._count("buyer_has_it: a buyer took the trader")
+
+    def _hand_back(self, chat: str, row: dict, note: str, now: datetime) -> None:
+        """buyer_has_it unticked: the agent carries on only when the buyer's note says the offers they had are done."""
+        if row["state"] == "asked" and note == (row.get("note") or ""):
+            return  # the same note that didn't say: still waiting for the buyer
+        had = [o for o in self.store.offers(chat, (*ACTIVE, HUMAN, ESCALATED))][-10:]
+        verdict, why = "unclear", "no note"
+        if note and self.note_reader:
+            offers = "\n".join(f"- {replies.label(o['record'])} ({STAGES.get(o['status'], o['status'])}, offered "
+                               f"{_day(o['record'].get('sent_at'))})" for o in had) or "(none recorded)"
+            text = (f"TODAY: {now.astimezone(IST):%d %b %Y %H:%M}\nTHE BUYER TOOK THE TRADER ON: {_day(row['since'])}\n"
+                    f"OFFERS THE BUYER HAD:\n{offers}\n\nTHE BUYER'S NOTE:\n{note}")
+            try:
+                v = self.note_reader(text)
+                verdict, why = v.offers_closed, " ".join((v.why or "").split())[:200]
+            except Exception as e:
+                verdict, why = "unclear", f"the note couldn't be read ({type(e).__name__})"
+        ask_id = f"{chat}:buyer_hold:{row['since'][:16]}"
+        if verdict == "yes":
+            for o in self.store.offers(chat, ACTIVE):  # what came in meanwhile was the buyer's too
+                self._save(o, HUMAN)
+            self.store.set_takeover(chat, now.isoformat())
+            self.store.set_buyer_hold(chat, "released", row["since"], now.isoformat(), note, f"yes: {why}")
+            self.store.update_ask(ask_id, status="buyer_replied", action=f"the buyer's note says the offers are done "
+                                                                           f"({why}): the agent takes new messages")
+            telemetry.emit("release", chat=telemetry.chat_key(chat), why="buyer_has_it unticked, offers done")
+            self._count("buyer_has_it unticked: the note says done, the agent carries on")
+            return
+        last = next((m for m in reversed(self.store.chat_messages(chat, now + timedelta(seconds=1), 20))
+                     if m.direction == "inbound"), None)
+        action = (f"buyer_has_it unticked, but {'there is no note' if not note else 'the note does not say they are done: ' + why}"
+                  f". The agent sends this trader nothing until memory_notes says how the offers ended (e.g. \"all "
+                  f"closed\", \"bought\", \"dropped\")")
+        self.store.add_ask(last.message_id if last else ask_id, chat, "buyer_hold",
+                           "how did the offers you handled end? Write it in memory_notes on the Traders tab",
+                           now.isoformat(), status="needs_reply", action=action, ask_id=ask_id)
+        self.store.update_ask(ask_id, status="needs_reply", action=action)
+        self.store.set_buyer_hold(chat, "asked", row["since"], now.isoformat(), note, f"{verdict}: {why}")
+        self._count("buyer_has_it unticked: the note doesn't say, a buyer is asked")
+
+    def _to_buyer(self, chat: str, why: str) -> int:
+        """26 Nov: the chat's open offers are a person's (a call happened, or the trader asked for one): their unsent
+        drafts cancelled; the agent never comes back to them. How many moved."""
+        offers = self.store.offers(chat, ACTIVE)
+        ids = {o["thread_id"] for o in offers}
+        for row in self.store.outgoing(UNSENT, chat):
+            if ids & set(row["offer_ids"] or []):
+                self.store.update_outgoing(row["reply_id"], status="cancelled", detail=why)
+                self._release(row)
+        for o in offers:
+            self._save(o, HUMAN)
+        if offers:
+            self._count(f"offers to a person: {why}")
+        return len(offers)
 
     def _group_buyer(self, m: Message, now: datetime) -> None:
         """DEC-125: an NJT member wrote in a trader's group. Not a takeover of the group: the agent only holds its
@@ -1414,6 +1524,8 @@ class Conversation:
             kind = a["kind"]
             if now - datetime.fromisoformat(a["created_at"]) > window:
                 self._needs_reply(a, "too late for the agent to answer: WhatsApp's 24 hours since their message have passed", now, hold=False)
+            elif kind in FAQ_ASKS and self._faq(chat, a, now):
+                pass  # NJT's own answer, from the FAQ tab
             elif kind in LIST_ASKS:  # njt/pushes.py made the list when the message came in, unless one went today
                 lists = [r for r in self.store.outgoing(EVERY_SEND, chat)
                          if r["action"] == "requirement_list"
@@ -1510,6 +1622,39 @@ class Conversation:
         """DEC-127: the trader's price is what it was at our last counter (they pushed without a new number)."""
         before = o["state"].get("their_at_counter")
         return before is None or abs(self._comparable(o) - before) < 0.5
+
+    def _faq(self, chat: str, a: dict, now: datetime) -> bool:
+        """26 Nov: a question one of NJT's FAQ rows answers: the model picks the row, the agent sends NJT's own answer
+        word for word (in Hinglish when the row has one and the trader writes so), a buyer's tick first while
+        autonomy.faq_reply is approve. An answer the guardrails stop (it names a price, or reads like a commitment:
+        payment, PO…) goes to a person, saying why, so NJT can reword it. False when no row answers it."""
+        if not (self.faqs and self.faq_picker) or mode(self.s, "faq_reply") == "off":
+            return False
+        m = self.store.get_message(a["message_id"])
+        if m is None:
+            return False
+        try:
+            pick = self.faq_picker(m, a.get("summary") or "", [f["question"] for f in self.faqs])
+        except Exception as e:
+            self._count(f"faq: couldn't pick ({type(e).__name__})")
+            return False
+        if pick is None or not 0 <= pick < len(self.faqs):
+            return False
+        faq, lang = self.faqs[pick], self.lang(chat, now)
+        text = " ".join((faq.get("answer_hinglish") if lang == "hi" and faq.get("answer_hinglish") else faq["answer"]).split())
+        if blocked := guardrails.content_problems(guardrails.Outgoing(guardrails.address(chat), text, "faq_reply"),
+                                                  self._context(chat, now)):
+            self._needs_reply(a, f"NJT's FAQ answer to \"{faq['question'][:80]}\" can't go ({blocked[0]}); reword it on "
+                                 f"the FAQ tab", now)
+            return True
+        rid = self._out(chat, [], "faq_reply", None, text, now, detail=f"FAQ: {faq['question']}"[:200],
+                        reply_to=a["message_id"])
+        if rid:
+            self._replying(a, rid, f"NJT's FAQ answer ({plain.mode(mode(self.s, 'faq_reply')).lower()})")
+        else:
+            self._needs_reply(a, "NJT's FAQ answer couldn't be made", now)
+        self._count("faq answers")
+        return True
 
     def _llm_reply(self, chat: str, a: dict, now: datetime) -> None:
         if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):

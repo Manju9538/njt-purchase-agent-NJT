@@ -80,7 +80,7 @@ LOST = {"trader_declined": "Trader declined", "no_reply": "No reply after our co
         "price_above_band": "Their price stayed above ours"}
 ACTIONS = {
     "ask_missing": "Question", "grade_a_check": "Grade A check", "counter_at_target": "Counter",
-    "llm_reply": "Reply to their question", "ask_best_price": "Asked for their best price",
+    "llm_reply": "Reply to their question", "faq_reply": "NJT's FAQ answer", "ask_best_price": "Asked for their best price",
     "escalation_hold": "Holding reply", "offer_hold": "Holding reply", "list_hold": "Holding reply",
     "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Recap",
     "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "lot_quote": "Our offer for a lot", "handover_reply": "Closing message (to a person)", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation", "who_reply": "Who we are", "stock_reply": "Asked which models they have", "lot_ack": "Noted (lot details)", "call_reply": "We'll call you", "referral_reply": "Noted (another number)",

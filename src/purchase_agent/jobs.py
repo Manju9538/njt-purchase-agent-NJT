@@ -57,10 +57,11 @@ from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
-from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, WINNING, GROUP_UNLISTED, LOTS, NEEDS_REPLY, NOTES,
+from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, FAQ_COLUMNS, FAQ_TAB, WINNING, GROUP_UNLISTED, LOTS,
+                                       NEEDS_REPLY, NOTES,
                                        PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
-from purchase_agent.njt.extract import draft_reply, interpret, read_memory, read_profile
+from purchase_agent.njt.extract import draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_profile
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.pushes import Pushes
@@ -149,6 +150,8 @@ class Jobs:
         self.talk.drafter = lambda m, context: draft_reply(  # plain questions (DEC-046); with memory on, the card too
             self.pipe.llm, m, context, **({"background": bg} if (bg := self._background(m)) is not None else {}))
         self.talk.interpreter = lambda question, fields, said: interpret(self.pipe.llm, question, fields, said)  # DEC-076
+        self.talk.note_reader = lambda text: read_buyer_note(self.pipe.llm, text).parsed  # buyer_has_it unticked (26 Nov)
+        self.talk.faq_picker = self._pick_faq  # the FAQ tab (26 Nov): which row answers a question, if any
         self.talk.newer = lambda chat: chat in self._busy(count=False)  # right before each send (DEC-132)
         self.pushes = Pushes(s, store, ch, self.talk)
         self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
@@ -194,6 +197,7 @@ class Jobs:
         now = given or datetime.now(IST)
         self.talk.busy = self._busy()
         self.talk.drafts(self._sheet(), now)
+        self.talk.buyer_holds(now)  # buyer_has_it ticked or unticked on the Traders tab (26 Nov), before anything goes
         self.talk.step(now)
         if self.talk.sheet_read:  # without the Traders tab and kill switch a follow-up would only be blocked, and used up
             self.pushes.follow_ups(now)
@@ -516,6 +520,11 @@ class Jobs:
             self.counts["quotations copied to NJ Quotations"] += 1
             updated.append(Record(**{**r, "lot": {**r["lot"], "quotation": link, "quotation_file": name}}))
         return self._save(updated)
+
+    def _pick_faq(self, m: Message, asked: str, questions: list[str]) -> int | None:
+        """The FAQ row (its position in `questions`) that answers the trader's question, or None (26 Nov)."""
+        n = pick_faq(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), asked, questions).parsed.faq
+        return n - 1 if n and 1 <= n <= len(questions) else None
 
     def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
         """DEC-060: the conversation linked r, an answer or revision, to this offer: r laid over the offer as it was
@@ -861,12 +870,13 @@ def _groups_on() -> bool:
 def fetch_sheet(sheet: GoogleSheet) -> dict[str, list[dict]]:
     """The tabs a pass needs from the buyers. Nothing else is touched, so run_once reads them while the messages
     are read (DEC-070). The Trader Groups tab only with groups.enabled (DEC-125)."""
-    sheet.ensure("Traders", _traders_header())
+    sheet.ensure("Traders", TRADERS)
+    sheet.ensure(FAQ_TAB, FAQ_COLUMNS)  # 26 Nov: NJT's own answers
     groups = [TRADER_GROUPS_TAB] if _groups_on() else []
     if groups:
         sheet.ensure(TRADER_GROUPS_TAB, TRADER_GROUPS)
     watched = [ESCALATIONS, WINNING, NEEDS_REPLY.name] if capture.active() else []  # buyers' edits, for the capture
-    return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS, *watched])  # one read (Sheets' quota)
+    return sheet.rows_of(["Traders", *groups, CONTROL.name, PENDING_REPLIES.name, LOTS, FAQ_TAB, *watched])  # one read
 
 
 def _buyers(name: str) -> set[str]:
@@ -937,17 +947,9 @@ def _capture_sheet_edits(tabs: dict[str, list[dict]]) -> None:
         capture.record("error", payload={"where": "buyers' edits", "error": f"{type(e).__name__}: {str(e)[:500]}"})
 
 
-MEMORY_TRADER_COLUMNS = ("memory", "memory_notes")  # memory: the agent's summary; a buyer's notes, which feed memory
-
-
 def _memory_on() -> bool:
     c = getattr(get_settings(), "memory", None)
     return isinstance(c, dict) and bool(c.get("enabled"))
-
-
-def _traders_header() -> tuple[str, ...]:
-    """The Traders tab's columns: with memory on, its two columns at the end (added to NJT's tab only then)."""
-    return (*TRADERS, *MEMORY_TRADER_COLUMNS) if _memory_on() else TRADERS
 
 
 def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
@@ -964,6 +966,8 @@ def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
     talk.traders.update({f"{GROUP}{str(r['group_id']).strip()}": r for r in groups})
     talk.group_members = {f"{GROUP}{str(r['group_id']).strip()}": trader_groups.members(r, "njt_members") for r in groups}
+    talk.faqs = [r for r in tabs.get(FAQ_TAB) or []  # 26 Nov: the rows NJT ticked active, with a question and an answer
+                 if guardrails._yes(r.get("active")) and str(r.get("question") or "").strip() and str(r.get("answer") or "").strip()]
     talk.lot_offers = {r["lot_id"]: str(r["our_offer"]) for r in tabs.get(LOTS) or []  # DEC-116
                        if r.get("lot_id") and str(r.get("our_offer") or "").strip()}
     control, approvals = tabs[CONTROL.name], tabs[PENDING_REPLIES.name]
@@ -983,6 +987,7 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
             (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
             (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
             ("Traders", TRADERS, False, TRADER_TICKS),
+            (FAQ_TAB, FAQ_COLUMNS, False, ("active",)),
             *([(TRADER_GROUPS_TAB, TRADER_GROUPS, False, TRADER_GROUP_TICKS)] if _groups_on() else []),
             (PUSHES.name, PUSHES.columns, True, ()),
             (AUTONOMY.name, AUTONOMY.columns, True, ()),
@@ -1018,7 +1023,8 @@ ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT 
              "photos_inspection": "Photos or inspection", "other": "General question",
              "call_request": "Asks for a call", "referral": "Another number to contact",
              "promise_due": "Promised something, no word yet",
-             "promise_due_2": "Promised something, reminded once, no word yet"}  # DEC-153
+             "promise_due_2": "Promised something, reminded once, no word yet",  # DEC-153
+             "call_discussed": "Discussed on a call", "buyer_hold": "Handed back by a buyer: how did it end?"}  # 26 Nov
 WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
                  "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
 SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")

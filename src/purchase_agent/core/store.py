@@ -216,6 +216,14 @@ CREATE TABLE IF NOT EXISTS memory_runs (
     updated_at TEXT NOT NULL,
     failures INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS buyer_holds (
+    chat_id TEXT PRIMARY KEY,          -- a person has this chat's trader (26 Nov: the Traders tab's buyer_has_it)
+    state TEXT NOT NULL,               -- held (ticked) / asked (unticked, the buyer's note not clear yet) / released
+    since TEXT NOT NULL,               -- when it was ticked
+    note TEXT,                         -- the buyer's note last read for the release, and what it said
+    verdict TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 MEMORY_COLUMNS = ("fact_id", "trader_key", "kind", "subject", "value", "scope", "said_at", "source_message_id", "quote",
                   "origin", "due_at", "expires_at", "ended_at", "ended_by", "created_at", "reminders", "postponements",
@@ -563,6 +571,18 @@ class Store:
                         "(chat_id) DO UPDATE SET takeover_until = excluded.takeover_until, updated_at = excluded.updated_at",
                         (chat_id, until, _now()))
         capture.record("takeover", ids={"chat_id": chat_id}, payload={"until": until})
+
+    def buyer_holds(self) -> dict[str, dict]:
+        """Every chat a person has had (buyer_has_it), by chat: its state, since, the note last read and its verdict."""
+        return {r["chat_id"]: dict(r) for r in self.db.execute("SELECT * FROM buyer_holds")}
+
+    def set_buyer_hold(self, chat_id: str, state: str, since: str, at: str, note: str | None = None,
+                       verdict: str | None = None) -> None:
+        self.db.execute("INSERT INTO buyer_holds (chat_id, state, since, note, verdict, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT (chat_id) DO UPDATE SET state = excluded.state, since = excluded.since, "
+                        "note = excluded.note, verdict = excluded.verdict, updated_at = excluded.updated_at",
+                        (chat_id, state, since, note, verdict, at))
+        capture.record("buyer_hold", ids={"chat_id": chat_id}, payload={"state": state, "since": since, "verdict": verdict})
 
     def set_quiet(self, chat_id: str, seconds: int) -> None:
         """How long the trader must be quiet before the agent answers this chat, decided from their newest message."""

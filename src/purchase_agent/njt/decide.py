@@ -143,9 +143,14 @@ NOTES = {
                        "if you like). A suggestion is for you to send yourself from the WhatsApp Business app.",
     "Trader Questions": "Questions from traders that only a person can answer. The agent has told the trader you'll get "
                         "back; reply from the WhatsApp Business app, then tick handled.",
-    "Traders": "NJT's traders. The agent messages only traders ticked opted_in, pilot and agent_enabled. auto_counter: "
-               "counters may go without approval; lot_seller: every counter waits for approval; language: english or "
-               "hinglish (blank follows the trader).",
+    "Traders": "NJT's traders. Day to day: tick buyer_has_it while you handle a trader yourself (a call, the app), and "
+               "write in memory_notes what was agreed; untick it to hand them back. memory is what the agent remembers. "
+               "The agent messages only traders ticked opted_in, pilot and agent_enabled. auto_counter: counters may go "
+               "without approval; lot_seller: every counter waits for approval; language: english or hinglish (blank "
+               "follows the trader).",
+    "FAQ": "NJT's frequently asked questions. When a trader asks one of these, the agent sends the answer as written "
+           "here (a buyer approves it first while the FAQ answers are on approval). Tick active for a row to be used. "
+           "Never a price, payment, PO or anything that commits NJT: such an answer is stopped and goes to a person.",
     "Trader Groups": "One row per trader's WhatsApp group (DEC-125). The agent writes in a group only when its row is "
                      "ticked agent_enabled and pilot; njt_members: NJT people in the group, numbers separated by "
                      "commas: their messages are a buyer's, never the trader's. trader_numbers: the trader's side. "
@@ -161,11 +166,16 @@ NOTES = {
     "Control": "The agent's switch. Untick sending_enabled to stop every message at once; last_job_run shows the agent "
                "is running (updated at least every 5 minutes).",
 }
-TRADERS = ("name", "phone", "opted_in", "opted_in_at", "pilot", "agent_enabled", "lot_seller", "notes",
-           "auto_counter", "language", "laptop", "desktop", "mac", "chromebook", "aio")  # people keep it; auto_counter: this trader's counters may go on their own
-# (DEC-046); language: english or hinglish fixes the replies' language for this trader, blank follows them (DEC-056)
 ITEM_GROUPS = ("laptop", "desktop", "mac", "chromebook", "aio")  # DEC-096: what a trader deals in, for requirement messages
-TRADER_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
+# people keep it, in the order buyers use it (26 Nov): who; day to day (buyer_has_it: a person has the trader; their
+# note; what the agent remembers, DEC-164); the switches, set once (auto_counter: this trader's counters may go on their
+# own, DEC-046; language: english or hinglish fixes the replies' language, blank follows them, DEC-056); what they deal
+# in; the agent's own log. The agent finds columns by name, never by position
+TRADERS = ("name", "phone", "buyer_has_it", "memory_notes", "memory", "agent_enabled", "opted_in", "auto_counter",
+           "lot_seller", "language", *ITEM_GROUPS, "notes", "opted_in_at", "pilot")
+TRADER_TICKS = ("buyer_has_it", "opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
+FAQ_TAB = "FAQ"  # 26 Nov: NJT's own questions and answers; the agent sends an answer word for word when a row answers a trader
+FAQ_COLUMNS = ("question", "answer", "answer_hinglish", "active")
 TRADER_DROPDOWNS = {"language": ["english", "hinglish"]}  # DEC-096: picked, not typed
 TRADER_GROUPS_TAB = "Trader Groups"  # DEC-125: one row per trader's group; made only with groups.enabled
 TRADER_GROUPS = ("group_name", "group_id", "trader", "trader_numbers", "invite_link", "members_joined", "njt_members", "opted_in",
