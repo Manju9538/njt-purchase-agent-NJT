@@ -1,6 +1,6 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code deployed on 25 Nov (`pipeline_version` 0.90.1). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip); since 25 Nov the server is reached through AWS Session Manager in the browser (section 7). Section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code as committed that day (`pipeline_version` 0.91.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip); since 25 Nov the server is reached through AWS Session Manager in the browser (section 7). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 
@@ -95,6 +95,8 @@ The settings file holds every rule and switch; each setting's comment says what 
 |---|---|
 | Stop all sending at once | untick `sending_enabled` on the Control tab (the agent keeps recording); or set `AGENT_SENDING_ENABLED=false` in `.env` and restart the service |
 | Take over a chat | reply to the trader from the WhatsApp Business app on the purchase number: when the trader wrote in the last 24 hours, or has an offer or question open, the agent steps back from that chat for 1 hour (`conversation.echo_takeover_hours`, `guardrails.takeover_pause_hours`; DEC-159). Replies from WhatsApp for Windows or WearOS don't reach the agent (Meta doesn't pass them on), so use the phone, WhatsApp Web or another linked app. To keep the agent out of a chat for good, untick `agent_enabled` for that trader |
+| Handle a trader yourself for longer (a call, a deal by phone) | tick `buyer_has_it` on the Traders tab: the agent sends them nothing until you untick it. Write what was agreed in `memory_notes`; when you untick, the agent carries on only if the note says the offers you handled are done, else it asks you on Trader Questions (`HANDOVER.md` section 2c) |
+| Answer traders' common questions | the FAQ tab: a question, NJT's answer (and a Hinglish one), tick `active`. The agent drafts that answer, word for word, for a buyer's tick in Approve Replies (`HANDOVER.md` section 2d) |
 | Approve a counter or a lot's offer | tick `approve` on Approve Replies; to change the wording first, type it in `edited_text` (a lot's offer can't go above the drafted amount). It goes within a few seconds |
 | Make a lot's offer | type it in `our_offer` on the lot's row of the Lots tab (lakhs, in the trader's terms); it is drafted in Approve Replies for a tick |
 | See that it is running | the Control tab's `last_job_run` is updated at least every 5 minutes and shows the `pipeline_version`; `systemctl status njt-purchase-agent`; `curl http://127.0.0.1:8000/health` on the server, or `https://13-203-52-185.sslip.io/purchase-agent/health` from anywhere |

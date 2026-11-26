@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 26 Nov 2026 for the code deployed on 25 Nov (`pipeline_version` 0.90.1, 527 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 26 Nov 2026 for the code as committed that day (`pipeline_version` 0.91.0, 531 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -62,6 +62,18 @@ Agreed with NJT on 25 Nov (they were one a day at 10:00 before):
 
 The message itself is unchanged: up to 7 numbered lines, urgent rows first and marked (Urgent); outside the 24-hour window the approved template `njt_requirement_list_<n>`, inside it the same words as text. A trader who asks for the list ("LIST", or what NJT is buying) gets it at any time.
 
+## 2c. When a buyer handles a trader (calls, buyer_has_it)
+
+Meta reports no WhatsApp call made from the WhatsApp Business app (and a phone call never reaches WhatsApp), so the agent can't see a call itself. What it does instead:
+- **A buyer's message from the app** takes the chat over for an hour and makes every open offer the buyer's; the agent never comes back to those offers. A buyer's message about a call ("As discussed on call, …") does so even in a chat that was quiet.
+- **Words about a call** from the trader ("call pe baat hui", "as discussed", "phone kiya tha"): the chat's open offers go to a person, their drafts are cancelled, and Trader Questions asks what was agreed. A trader asking for a call ("please call me") moves the open offers to a person too.
+- **`buyer_has_it`** on the Traders tab: tick it while you handle a trader yourself. The agent sends them nothing (questions, counters, reminders, requirement messages), their open offers are yours, everything is still recorded; a buyer's 1-hour pause never cuts it short. Write what was agreed in `memory_notes`.
+- **Unticking it** hands the trader back. The agent first reads `memory_notes` (prompt `buyer_note_v1`): when it says the offers you handled are done (bought, dropped, closed, "agent can continue"), the agent takes the trader's new messages, and those offers stay yours. When it doesn't say, a row on Trader Questions asks you to write how they ended, and the trader still hears nothing until a note says they are done.
+
+## 2d. NJT's FAQ
+
+The FAQ tab holds NJT's own questions and answers (`question`, `answer`, `answer_hinglish`, ticked `active`). When a trader asks something the agent has no fixed answer for (a general question, pickup or inspection), the model only picks the FAQ row that answers it, or none (prompt `faq_v1`); the agent then drafts NJT's answer word for word, in Hinglish when the row has one and the trader writes so, for a buyer's tick in Approve Replies (`autonomy.faq_reply`: approve; auto once NJT trusts it). An answer naming a price, or reading like a commitment (payment, PO, advance, confirmed), never goes: the question goes to Trader Questions saying why, so NJT can reword the row. No row answers it: as before, a person.
+
 ## 3. Running it
 
 On NJT's server the agent is the systemd service `njt-purchase-agent`, run from `~/njt-purchase-agent-NJT` and restarted automatically if it stops; nginx passes Meta's calls to it. Installing and updating: `DEPLOYMENT.md`.
@@ -103,7 +115,8 @@ What the log tells you:
 | Lots | every lot (a stock list sent as a file or a picture, a message listing more than 15 items, or one price for the whole batch), one row per lot, quoted as a whole: NJT's quote As Is (GST included), its cash equivalent and the Grade A quote, in lakhs. Its quotation is NJT's own quotation template filled with the lot, filed in the Quotations folder of NJT's shared drive and linked on the row (`file_link`): Summary columns A-P are the quote (the part to share with a seller, after hiding or deleting column R onward), R onward the template's own formulas over the Assumptions sheet, which holds the numbers the agent priced with (the master's selling prices, RAM and storage rates, K, C and GST); a line's processor, RAM, storage, touch, working and grade have drop-downs and it recalculates; beside each line the agent's quotes and a Check (0 while the line is as the agent priced it); then Details (a row per unit) and the seller's original sheets. Every unit of the list is in the quotation: monitors, printers and other non-computers as lines with no price, to price by hand. An inspection (QC) sheet in the file is joined to the list by serial number, and what it found (RAM, storage, not working) prices those units. A row giving only its model gets its processor from NJT's model table (`lots.model_cpu`) or a guess flagged for the buyer to check, its brand from the model family (or none: still priced), and RAM and storage from the base config (8 GB, 256 GB SSD). As NJT's own lot quotations do: a storage size the pricing sheet lacks adds nothing, an SSD of 240-270 GB counts as 256, a size with no type counts as a hard disk, and the device type comes from the model's name (a laptop when the name doesn't tell). The same file or picture sent again is the same lot; a price for the whole list sent just after it ("full lot 12 lakh") goes on its row, as does what the trader says next about the lot (their price, GST terms, full lot or part). **The lot's offer:** a buyer enters `our_offer` (lakhs, in the trader's terms), or, when every unit is priced, NJT's As Is quote is drafted; either waits in Approve Replies and reaches the trader only when a buyer ticks approve, never above the drafted amount | buyers fill in decision, our_offer and notes |
 | Approve Replies | counters and lot offers waiting for a buyer's tick (every counter while `pricing.rules_confirmed` is off, and any counter with an assumed detail), and suggested questions for list items | buyers tick `approve`, may edit (a lot's offer never above the drafted amount) |
 | Trader Questions | traders' questions the agent couldn't answer, calls they asked for, and other numbers they gave to contact | buyers: reply or call, then tick handled |
-| Traders | who the agent may talk to: `agent_enabled`, `pilot`, `opted_in`, lot seller, auto-counter, language (a dropdown), and the item groups each trader deals in (laptop, desktop, mac, chromebook, aio; none ticked: all). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`). At the end, `memory`: what the agent remembers about the trader (written by the agent), and `memory_notes`: a buyer's own note, which the agent reads (section 2a) | NJT; buyers may type in `memory_notes` |
+| Traders | one row per trader, in the order buyers use it (name and phone stay in view): **day to day** `buyer_has_it` (tick while you handle the trader yourself, section 2c), `memory_notes` (your note, read by the agent) and `memory` (what the agent remembers, written by it, section 2a); **switches** `agent_enabled`, `opted_in`, auto-counter, lot seller, language (a dropdown); **deals in** the item groups (laptop, desktop, mac, chromebook, aio; none ticked: all); **the agent's log** `notes`, `opted_in_at` and `pilot` (hidden: unused while every trader is live). When a trader says they don't, only or also deal in a group, or have left the business, the agent changes the ticks (or unticks agent_enabled) and adds a dated note (prompt `trader_profile_v1`, `pushes.profile_updates`). The agent finds columns by name, so they may be moved | NJT; buyers tick `buyer_has_it` and type in `memory_notes` |
+| FAQ | NJT's questions and answers, sent word for word when a row answers a trader (section 2d) | NJT |
 | Pushes | requirement messages sent (section 2b): each trader at most once in 3 days, at their hour, urgent rows first and marked (Urgent) | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
@@ -137,7 +150,7 @@ Every rule is a setting, with a comment saying what it does.
 | `specs.enabled`, `specs.recheck`, `specs.lots` | on, on, off | the web spec check for text offers, and the trader asked once to recheck a mismatch; not for a lot's rows |
 | `lots.check_generation`, `lots.model_cpu` | on; NJT's model table | a lot row's processor from its model, and a stated generation checked against it |
 | `documents.image_enabled`, `llm.image_detail` | on, high | a trader's picture is read: a list or table written out (a screenshot, a photo of a printed or handwritten list) becomes a lot, as a file does; a photo of the laptops gives no rows and is linked for a person. Each picture costs one reading |
-| `autonomy.*` | see file | per message kind: off, suggest, approve or auto (`lot_quote`: approve; `handover_reply`: auto) |
+| `autonomy.*` | see file | per message kind: off, suggest, approve or auto (`lot_quote`: approve; `handover_reply`: auto; `faq_reply`: approve) |
 | `llm.model`, `llm.reasoning_effort`, `llm.store` | gpt-6.1-sol, low, on | the OpenAI model; `store` keeps calls in OpenAI's dashboard logs |
 | `media.store`, `media.gdrive_folder_id`, `lots.quotation_folder_id` | gdrive; the Media and Quotations folders in NJT's shared drive "NJT Quotations" | photos, files and lot quotations are copied there and linked in the sheet (the service account is a member of the shared drive: it may add files and move them to the bin, not delete them) |
 | `pushes.enabled`, `alerts.enabled` | on, off | requirement messages on the rules in section 2b (back on 25 Nov with memory, DEC-164, after a pause from 24 Nov); alerts off |
@@ -154,7 +167,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
-| `versions.pipeline_version` | 0.90.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.91.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -197,7 +210,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 527 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 531 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 

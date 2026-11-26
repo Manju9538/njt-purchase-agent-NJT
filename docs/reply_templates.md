@@ -133,6 +133,10 @@ A trader's group gets its own words, as its text-only templates have them (DEC-1
 
 Hinglish: "Abhi humein ye chahiye: … Model, config, condition (Grade A ya as-is), qty aur rate bhejiye."
 
+## NJT's FAQ answer (`faq_reply`, autonomy: approve)
+
+When a row of the FAQ tab answers a trader's question (a general one, pickup or inspection; never a price): NJT's own `answer`, word for word (`answer_hinglish` for a trader the agent writes to in Hinglish, when filled), for a buyer's tick in Approve Replies. The model only picks the row (prompt `faq_v1`). The guardrails check it as every message: an answer naming a price or reading like a commitment ("payment", "PO", "advance", "confirmed"…) never goes; the question goes to Trader Questions saying why.
+
 ## Promise reminder (memory, `promise_reminder`; auto)
 
 When something a trader said they would send or do falls due (memory: up to two reminders, 2 days apart), and their last message was within 24 hours. It names everything due in the chat at once, in a few words, never a quantity or a price:
