@@ -176,6 +176,11 @@ class Secrets(BaseSettings):
     capture_aws_secret_access_key: SecretStr | None = None
     capture_ship_enabled: bool = False  # serve uploads the capture only where this is true (the agent's server):
     # a laptop's or a test number's runs record locally and never reach the bucket
+    erp_url: str | None = None  # 26 Nov: NJT's ERP (Frappe), for reading only (njt/erp.py); an API key and secret, or a login
+    erp_api_key: SecretStr | None = None
+    erp_api_secret: SecretStr | None = None
+    erp_username: SecretStr | None = None
+    erp_password: SecretStr | None = None
 
 
 @lru_cache(maxsize=1)
