@@ -358,7 +358,7 @@ def generation_check(table: dict[str, str], brand: str | None, model: str | None
 
 # Phase 2: the lot's own facts, asked once with the list's holding reply, and what a trader says about the lot later
 FACTS = ("gst", "location", "full_lot")  # asked in this order
-_GST = re.compile(r"\b(cash|gst|bill|billing|tax\s*paid|taxpaid|invoice)\b", re.I)
+_GST = re.compile(r"\b(cash|gst|bill|billing|tax\s*paid|taxpaid|tax|invoice)\b", re.I)  # a price "+ tax" (DEC-180)
 _CASH = re.compile(r"\b(cash|without\s+gst|no\s+gst|bina\s+gst)\b", re.I)
 _FULL = re.compile(r"\b(full\s*lot|whole\s*lot|complete\s*lot|pura\s*lot|poora\s*lot|one\s*shot|all\s+together)\b", re.I)
 _PART = re.compile(r"\b(part|partial|partly|some\s+of|few\s+models|selected)\b", re.I)

@@ -359,7 +359,9 @@ GATES = [
 
 
 @pytest.mark.parametrize("name, trader, change, counter, escalated, hold", [
-    ("a lot seller's offer priced per piece: a counter, for a buyer", {**ENABLED, "lot_seller": "TRUE"}, {}, True, False, None),
+    # DEC-177 (28 Nov): a counter waiting for a buyer's tick: the trader hears "noted, will check" meanwhile
+    ("a lot seller's offer priced per piece: a counter, for a buyer", {**ENABLED, "lot_seller": "TRUE"}, {}, True, False,
+     "offer_hold"),
     ("one price for the whole batch: a lot", ENABLED, {"extracted": {"price_kind": "lot"}}, False, True, "offer_hold"),
 ], ids=["lot seller, per piece", "lot price"])  # a list pasted as text is a lot whose rows are never offers (DEC-094)
 def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, escalated, hold):
@@ -715,8 +717,8 @@ def test_messages_quote_what_they_are_about(tmp_path):
     asked = c.step(5)[-1]
     assert asked["action"] == "ask_missing" and asked["reply_to"] == "offer", asked
     c.says("as-is", 6, "as is", [item("details_answer")])
-    counter = c.step(8)[-1]
-    assert counter["action"] == "counter_at_target" and counter["reply_to"] == "offer", counter
+    counter = next(r for r in reversed(c.step(8)) if r["action"] == "counter_at_target")  # DEC-177: a "noted" beside it
+    assert counter["reply_to"] == "offer", counter
 
     g = Chat(tmp_path / "grade")
     g.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash", [item(outcome="incomplete", missing="condition, touch", condition=None)])
@@ -1544,15 +1546,17 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
     c.sent(3)
     c.says("no-touch", 30, "no touch", [item("details_answer")])  # complete and above the band: a counter
     before = len(c.store.outgoing(EVERY_SEND, c.chat))
-    assert [r["action"] for r in c.step(31)[before:]] == ["counter_at_target"]
+    assert [r["action"] for r in c.step(31)[before:]] == ["counter_at_target", "offer_hold"]  # DEC-177
     c.says("later", 300, "Dell 7490 i5 8th 8/256 10 pcs 21k cash",
            [item(item="Dell 7490 i5-8 8/256 14\"", extracted={**item()["extracted"], "model_raw": "7490"})])
     before = len(c.store.outgoing(EVERY_SEND, c.chat))
     new = c.step(301)[before:]  # 4.5 hours after "no touch"
-    assert [(r["action"], r["mode"], r["text"][:10]) for r in new] == [("counter_at_target", "approve", "Our rates,")], new
+    # the counter waits for a buyer; the holding reply goes now (DEC-177), the greeting just before it (DEC-132)
+    assert [(r["action"], r["mode"], r["text"][:10]) for r in new] == [
+        ("counter_at_target", "approve", "Our rates,"), ("greeting", "auto", "Hello sir!"), ("offer_hold", "auto", "Noted sir,")], new
     c.talk.drafts([{"reply_id": new[0]["reply_id"], "approve": "TRUE"}], c.start + timedelta(minutes=305))  # approved
-    assert [(r["action"], r["text"]) for r in c.store.outgoing(EVERY_SEND, c.chat)[before:]] == [
-        ("counter_at_target", new[0]["text"]), ("greeting", "Hello sir!")]  # the greeting went just before it
+    after = c.store.outgoing(EVERY_SEND, c.chat)[before:]
+    assert [r["action"] for r in after] == ["counter_at_target", "greeting", "offer_hold"], after  # greeted once
 
 
 def test_no_reply_to_the_deal_breakers_ends_the_rest_with_them(tmp_path):
@@ -1643,7 +1647,7 @@ def test_a_trader_asking_for_our_rate_is_part_of_the_offer(tmp_path, price_first
     assert not c.store.asks(c.chat, ("needs_reply",)) and not [r for r in out if r["action"] == "escalation_hold"], out
     actions = [r["action"] for r in out]
     if price_first == "when_asked":
-        assert "counter_at_target" in actions and "15.2k" in out[-1]["text"], out
+        assert "15.2k" in next(r for r in out if r["action"] == "counter_at_target")["text"], out
     else:
         assert "counter_at_target" not in actions and _asks_for("price", out[-1]["text"]), out
 
@@ -1664,7 +1668,8 @@ def test_asked_for_our_rate_the_agent_still_asks_what_else_it_needs(tmp_path):
     c.sent(6)
     c.says("touch", 8, "non touch", [item("details_answer", missing="price", **bare)])
     out = c.step(10)
-    assert out[-1]["action"] == "counter_at_target" and "15.2k" in out[-1]["text"], out
+    assert "15.2k" in next(r for r in out if r["action"] == "counter_at_target")["text"], out
+    assert out[-1]["action"] == "offer_hold", out  # DEC-177: the trader hears "noted" while a buyer decides
 
 
 def test_an_offer_goes_to_a_person_once_with_what_the_agent_collected(tmp_path):
@@ -1709,7 +1714,7 @@ def test_a_new_price_with_a_question_is_one_negotiation(tmp_path):
                  extracted={"brand": "Dell", "model_raw": "5490", "price_text": "15k", "gst_terms": "incl_gst",
                             "price_kind": "per_unit"})], asks=("other",))
     actions = [r["action"] for r in c.step(7)]
-    assert actions == ["counter_at_target"], actions
+    assert actions == ["counter_at_target", "offer_hold"], actions  # DEC-177
     assert [a["status"] for a in c.store.asks(c.chat, ("open", "needs_reply", "with_offer", "replying", "answered"))] \
         == ["with_offer"]
 
@@ -2275,12 +2280,15 @@ def test_the_greeting_goes_with_a_message_and_a_requirement_message_counts_as_on
     c = Chat(tmp_path, greetings=True, start=datetime(2026, 11, 17, 17, 10, tzinfo=ist))
     c.talk.drafter = lambda m, context: SimpleNamespace(parsed=SimpleNamespace(can_answer=True, text="We buy used laptops."))
     c.says("q", 0, "what do you buy?", _not_an_offer(), asks=("other",))
-    assert [(r["action"], r["mode"]) for r in c.step(1)] == [("llm_reply", "approve")]  # no greeting ahead of it
+    # the draft waits for a buyer; the holding reply goes now (DEC-177), and the greeting with it, never with the draft
+    assert [(r["action"], r["mode"]) for r in c.step(1)] == [("llm_reply", "approve"), ("greeting", "auto"),
+                                                             ("escalation_hold", "auto")]
+    c = Chat(tmp_path / "second", greetings=True, start=datetime(2026, 11, 17, 17, 10, tzinfo=ist))
     c.store.add_push({"push_id": "p", "chat_id": c.chat, "trader": "t", "req_ids": [], "summary": "Dell i5 8th 50 pcs",
                       "more": 0, "template": "njt_new_requirements", "category": None, "status": "sent",
                       "created_at": (c.start - timedelta(minutes=10)).isoformat()})
     c.says("offer", 2, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="touch")])
-    assert [r["action"] for r in c.step(3)][1:] == ["ask_missing"]  # the 17:00 message greeted them already
+    assert [r["action"] for r in c.step(3)] == ["ask_missing"]  # the 17:00 message greeted them already
 
 
 def test_nothing_goes_while_a_newer_message_from_the_trader_is_unread(tmp_path):
@@ -2798,14 +2806,20 @@ def test_an_offer_the_agents_own_repricing_sends_to_a_person_is_told(tmp_path, o
     assert [r["action"] for r in out if r["action"] in ("offer_hold", "handover_reply")] == [says], out
 
 
-@pytest.mark.parametrize("text, out", [
-    ("This isn't Ramesh's number, don't message me", True), ("wrong number", True), ("message mat karo", True),
-    ("not available", False), ("do not have 5490 now", False),
+@pytest.mark.parametrize("text, summary, out", [
+    ("This isn't Ramesh's number, don't message me", "asks something", True), ("wrong number", "asks something", True),
+    ("message mat karo", "asks something", True), ("not available", "asks something", False),
+    ("do not have 5490 now", "asks something", False),
+    ("pls dont share me these sir, you have the wrong person", "asks something", True),  # DEC-179
+    ("sir pls ignore this", "asks to stop sending messages to this number", True),  # the reading's summary (DEC-179)
+    ("stop asking robot questions", "asks NJT to stop sending automated questions", False),  # a complaint, not one
 ])
-def test_asking_not_to_be_messaged_is_an_opt_out(tmp_path, text, out):
+def test_asking_not_to_be_messaged_is_an_opt_out(tmp_path, text, summary, out):
     """DEC-150 (20 Nov): "this isn't X's number, don't message me" got an answer drafted for a buyer, which expired,
     and the person kept getting requirement messages. Asking not to be messaged, anywhere in a message, is an
-    opt-out like STOP: the confirmation only, and no more requirement messages."""
+    opt-out like STOP: the confirmation only, and no more requirement messages. DEC-179 (28 Nov: a trader who wrote
+    that we had the wrong person kept getting them): more wordings, and the reading's own summary of the
+    question; a complaint about the agent's questions isn't one. Invented phrasings."""
     from purchase_agent.core.message import Message
     from purchase_agent.njt.pushes import Pushes
 
@@ -2814,13 +2828,113 @@ def test_asking_not_to_be_messaged_is_an_opt_out(tmp_path, text, out):
                 direction="inbound", sent_at=c.start, text=text, msg_type="text")
     c.store.add_message(m)
     rows = [{"record_id": "m", "message_id": "m", "item_index": None, "intent": "other", "outcome": "not_an_offer",
-             "tab": "Offers Log", "asks": [{"kind": "other", "summary": "asks something"}]}]
+             "tab": "Offers Log", "asks": [{"kind": "other", "summary": summary}]}]
     c.talk.take(m, Pushes(c.s, c.store, None, c.talk).on_message(m, rows, None, m.sent_at))
     c.step(2)
     actions = [r["action"] for r in c.store.outgoing(EVERY_SEND, c.chat)]
     assert ("opt_out_confirmation" in actions) == out, actions
     if out:
         assert actions == ["opt_out_confirmation"] and c.talk.traders[c.chat]["opted_in"] == "FALSE"
+
+
+@pytest.mark.parametrize("device, words, asked", [
+    ("laptop", "Dell 5490", {"paint", "display", "battery"}), ("aio", "HP 200 G4 all in one", {"paint", "display"}),
+    ("desktop", "HP 600 G4 SFF", {"paint"}), ("desktop", "HP ProOne 400 AIO", {"paint", "display"}),
+])
+def test_the_grade_a_checks_ask_only_what_the_item_has(tmp_path, device, words, asked):
+    """DEC-182 (20 Nov: an all-in-one's seller was asked about battery backup twice, an SFF desktop about screen marks):
+    DEC-027's three checks for a Grade A offer, less what the item doesn't have: no battery on a desktop or an
+    all-in-one, no screen on a desktop. Invented offers."""
+    c = Chat(tmp_path)
+    x = {**item()["extracted"], "device_type": device, "model_raw": words}
+    c.says("offer", 0, f"{words} i5 8th 8/256 20 pcs 15k cash, grade A",
+           [item(item=words, outcome="incomplete", missing="", condition="grade_a", extracted=x)])
+    text = c.step(2)[-1]["text"]
+    assert {k for k in ("paint", "display", "battery") if _asks_for(k, text)} == asked, text
+
+
+def test_the_agents_own_messages_wait_for_the_morning(tmp_path):
+    """DEC-178 (17 messages the agent started itself went 21:00-08:00, 18-27 Nov): at night a message the agent
+    starts waits; answering a trader who just wrote goes as ever; the held one goes in the morning, while WhatsApp's
+    24 hours last. Invented messages."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    c = Chat(tmp_path, start=datetime(2026, 11, 20, 20, 30, tzinfo=ist))
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", missing="price", their_price_inr=None)])
+    assert c.step(1)[-1]["status"] != "waiting"  # 20:31: daytime, an answer
+    late = c.start + timedelta(hours=3)  # 23:30, the trader quiet for 3 hours: the agent's own message
+    rid = c.talk._out(c.chat, [], "escalation_hold", None, "Sure sir, will check and get back to you.", late)
+    assert c.store.outgoing_by_id(rid)["status"] == "waiting" and c.talk.counts.get(
+        "held: night (the agent's own message waits for the morning)")
+    c.says("hi", 240, "sir rate?", _not_an_offer())  # 00:30: they write; the answer goes at once
+    awake = c.talk._out(c.chat, [], "escalation_hold", None, "Sure sir, will check and get back to you.",
+                        c.start + timedelta(minutes=241))
+    assert c.store.outgoing_by_id(awake)["status"] != "waiting"
+    c.talk.drafts([], c.start + timedelta(hours=11, minutes=35))  # 08:05
+    assert c.store.outgoing_by_id(rid)["status"] != "waiting"
+
+
+def test_a_large_lots_facts_are_asked_once_and_never_what_it_said(tmp_path):
+    """DEC-180 (23 Nov: a price "+ tax", then "Cash or with GST bill?"; 20-21 Nov the same facts asked twice): a large
+    lot's message asks only what none of its messages gave ("+ tax" is GST terms), and a fact once asked isn't asked
+    again when the trader writes about the lot again. Invented messages."""
+    from purchase_agent.njt.replies import LOT_FACTS
+
+    c = Chat(tmp_path)
+    x = {**item()["extracted"], "brand": "HP", "model_raw": "840 G7", "price_text": "14k", "gst_terms": "unknown"}
+    c.says("lot", 0, "HP 840 G7 i5 10th 600 pcs 14k + tax", [item(outcome="large_lot", tab="Escalations", qty=600,
+                                                                 their_price_inr=14000.0, extracted=x)])
+    [hold] = [r for r in c.step(2) if r["action"] == "offer_hold"]
+    assert not any(LOT_FACTS["gst"][lang] in hold["text"] for lang in ("en", "hi")), hold["text"]  # "+ tax" said it
+    assert LOT_FACTS["location"]["en"] in hold["text"], hold["text"]
+    c.sent(2)
+    c.says("again", 30, "HP 840 G7 600 pcs, all working", [item(outcome="large_lot", tab="Escalations", qty=600,
+                                                                their_price_inr=14000.0, extracted=x)])
+    again = [r for r in c.step(32) if r["action"] == "offer_hold"][1:]
+    assert not any(LOT_FACTS[f]["en"] in r["text"] for r in again for f in LOT_FACTS), again  # asked once
+
+
+def test_small_repeats_go_once(tmp_path):
+    """28 Nov: "we don't need this right now" went twice when the trader said the item again; "Stock hai" read as
+    unclear got "noted" and the models question. Each goes once. Invented messages."""
+    c = Chat(tmp_path)
+    unwanted = item(item="Dell 7430 i7 12th 16/256", outcome="not_in_demand", extracted={**item()["extracted"], "model_raw": "7430"})
+    c.says("offer", 0, "Dell 7430 i7 12th 16/256 3 pcs 33k", [unwanted])
+    c.step(2)
+    c.sent(2)
+    c.says("again", 40, "7430 is painted", [{**unwanted, "intent": "details_answer"}])
+    told = [r for r in c.step(42) if r["action"] == "not_needed"]
+    assert len(told) == 1, told
+    d = Chat(tmp_path / "stock")
+    d.says("stock", 0, "Stock hai", [{"item_index": None, "intent": "other", "outcome": "needs_human", "tab": "Escalations"}])
+    assert [r["action"] for r in d.step(2)] == ["stock_reply"], d.store.outgoing(EVERY_SEND, d.chat)
+
+
+@pytest.mark.parametrize("flag, reply", [("mail_sent", "MAIL_SENT_REPLY"), ("trader_email", "EMAIL_NOTED")])
+def test_a_mail_mention_hears_its_own_words(tmp_path, flag, reply):
+    """DEC-181 (28 Nov): a trader who sent something by email hears "Noted sir, will check the mail and get back to
+    you."; one who wrote their email address, "Noted sir, thanks." (DEC-176 puts both on Escalations)."""
+    c = Chat(tmp_path)
+    c.says("m", 0, "mail kar diya sir" if flag == "mail_sent" else "trader@example.com",
+           [{"item_index": None, "intent": "other", "outcome": "needs_human", "tab": "Escalations", "flags": flag}])
+    out, texts = c.step(2), getattr(replies, reply)
+    assert [r["action"] for r in out] == ["offer_hold"] and out[0]["text"] in texts["en"] + texts["hi"], out
+    assert not problems(msg(out[0]["text"], "offer_hold", walk=None), ctx()), out[0]["text"]
+
+
+def test_a_draft_waiting_for_a_buyer_has_the_trader_hear_noted_at_once_and_once(tmp_path):
+    """DEC-177 (11 drafts waited for a buyer's tick 18-27 Nov and none got it; the holding reply came only when one
+    expired, outside WhatsApp's 24 hours): the trader hears "will check" when the draft is made; if the draft then
+    expires, no second holding reply."""
+    from types import SimpleNamespace
+
+    c = Chat(tmp_path)
+    c.talk.drafter = lambda m, context: SimpleNamespace(parsed=SimpleNamespace(can_answer=True, text="We buy used laptops."))
+    c.says("q", 0, "what do you buy?", _not_an_offer(), asks=("other",))
+    assert [r["action"] for r in c.step(1)] == ["llm_reply", "escalation_hold"]
+    c.talk.drafts([], c.start + timedelta(hours=25))  # never approved: expired
+    c.step(25 * 60 + 1)
+    holds = [r for r in c.store.outgoing(EVERY_SEND, c.chat) if r["action"] == "escalation_hold"]
+    assert len(holds) == 1, holds
 
 
 def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_path):

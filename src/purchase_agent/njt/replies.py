@@ -116,6 +116,9 @@ BEST_PRICE = {"en": ["What's your best price?", "What's the best you can do?"], 
 ESCALATION_HOLD = {"en": ["Sure sir, will check and get back to you.", "Let me check with the team and get back to you, sir."],
                    "hi": ["Ji, check karke batate hain.", "Ji, team se check karke batate hain."]}
 OFFER_HOLD = {"en": ["Noted sir, will check and get back to you."], "hi": ["Note kar liya ji, check karke batate hain."]}
+# DEC-181: a trader who sent (or will send) something by email, and one who wrote their email address (DEC-176)
+MAIL_SENT_REPLY = {"en": ["Noted sir, will check the mail and get back to you."], "hi": ["Mail check karke batate hain ji."]}
+EMAIL_NOTED = {"en": ["Noted sir, thanks."], "hi": ["Note kar liya ji, thank you."]}
 LIST_HOLD = {"en": ["Got the list, thanks sir. Will check and get back to you."], "hi": ["List mil gayi ji, check karke batate hain."]}
 # DEC-116: NJT's price for a whole lot, sent only once a buyer ticks approve; the amount in lakhs, in the trader's terms
 LOT_QUOTE = {"en": "For your list of {units} pcs, our offer for the full lot is {amount} lakh, as is, {terms}, {confirmation}.",
@@ -188,7 +191,7 @@ EMAIL_ASKED = re.compile(
 # "your email" asks for it; "on your email", "to your mail" says something went there (DEC-176)
 EMAIL_YOURS = re.compile(rf"(?<!\bon )(?<!\bto )(?<!\bin )(?<!\bat )\b{_YOUR}\s*((e-?mail|mail|gmail)|(company\s*)?(details|detail))\b",
                          re.IGNORECASE)
-# an email address written out ("@ 18000", "@17.5k" are prices, not addresses)
+# an email address written out ("@ 15000", "@16.5k" are prices, not addresses)
 EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
 _MAIL = r"(e-?\s?mail|mail|gmail|inbox)"
 # DEC-176: a trader saying they sent, or will send, something by email ("mail kar diya", "sent on mail", "check mail")
@@ -245,9 +248,16 @@ STOCK = re.compile(
 OPT_OUT_ASKED = re.compile(
     r"\b((don'?t|do\s*not|pls\s*don'?t|please\s*don'?t)\s+(message|msg|text|contact|disturb)\b"
     r"|(don'?t|do\s*not)\s+send\s+(me|us|any|more|messages?|msgs?)\b|stop\s+(sending|messaging|messages|msgs|texting)\b"
-    r"|wrong\s+(number|num)\b|not\s+(my|his|her|\w+'?s?)\s+(number|num)\b|remove\s+(me|my\s+number|this\s+number)\b"
+    r"|wrong\s+(number|num|person|contact)\b|not\s+(my|his|her|\w+'?s?)\s+(number|num)\b|remove\s+(me|my\s+number|this\s+number)\b"
+    r"|(don'?t|do\s*not|pls\s*don'?t|please\s*don'?t)\s+(share|forward)\s+(me|to\s+me|my\s+number)\b"  # DEC-179
     r"|(message|msg|messages|msgs)\s+(mat|na|nahi|nhi)\s+(karo|bhejo|bhejna|karna|kare)\b|mat\s+bhej\w*|unsubscribe)",
     re.IGNORECASE)
+# DEC-179: the reading's own summary of a message asking not to be messaged, whatever the words ("asks to stop sending
+# messages to this number"); a complaint about the agent's questions ("stop sending AI-generated queries") isn't one
+OPT_OUT_SUMMARY = re.compile(
+    r"\bstop\s+(sending\s+(them\s+|him\s+|her\s+)?(messages|msgs|requirement\w*|lists?)|messaging|contacting)\b"
+    r"|\bnot\s+to\s+(message|contact)\b|\bwrong\s+(person|number|contact)\b|\bremove\s+(their|his|her|the)\s+(number|contact)\b"
+    r"|\bunsubscrib\w*", re.IGNORECASE)
 # DEC-153: a trader asking for a call, or giving another number to contact: a person (Trader Questions) and a reply
 CALL_ME = re.compile(
     r"\b(call\s*me|pls\s*call|plz\s*call|please\s*(do\s*)?call|do\s*call|call\s*back|callback|give\s*(me\s*)?a\s*call"

@@ -603,7 +603,9 @@ class Pushes:
     def on_message(self, m: Message, records: list[dict], demand: Demand | None, now: datetime) -> list[dict]:
         """A trader's message: STOP, LIST, or a reply to a push. Returns the records, matched to the push."""
         words = _words(m.text)
-        if words in {_words(w) for w in self.p["stop_words"]} or replies.OPT_OUT_ASKED.search(m.text or ""):  # DEC-150
+        summaries = [a.get("summary") or "" for r in records for a in r.get("asks") or [] if a.get("kind") == "other"]
+        if (words in {_words(w) for w in self.p["stop_words"]} or replies.OPT_OUT_ASKED.search(m.text or "")  # DEC-150
+                or any(replies.OPT_OUT_SUMMARY.search(x) for x in summaries)):  # DEC-179: the reading's own words too
             self._stop(m, now)  # the confirmation only: not read as a question too, nor greeted (DEC-136)
             return [{**r, "asks": []} if r.get("asks") else r for r in records]
         push = self.push_for(m)

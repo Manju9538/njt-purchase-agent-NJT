@@ -94,13 +94,13 @@ def test_every_inbound_message_gets_a_record(monkeypatch, failure):
 @pytest.mark.parametrize("text, items, kind", [
     ("mail kar diya sir, check kar lo", 0, "mail_sent"), ("abc.trader@example.com", 0, "trader_email"),
     ("5490 i5 8th 8/256 17k, full list sent on your mail", 1, "mail_sent"),
-    ("aapka email id kya hai", 0, None), ("Hp t640 Barebone @1770 tax paid", 0, None),
+    ("aapka email id kya hai", 0, None), ("HP T630 thin client @1650 tax paid", 0, None),
 ])
 def test_a_mail_mention_goes_to_escalations(monkeypatch, text, items, kind):
     """DEC-176 (28 Nov): a trader who writes an email address, or says they sent (or will send) something by
     email, gets a row on Escalations saying what to do (note the address; check the inbox), as well as the offer it
     came with; a message that is only that has it as its one record. Asking for our email isn't it (DEC-175 answers),
-    nor a price written "@1770". Invented messages."""
+    nor a price written "@1650". Invented messages."""
     from purchase_agent.njt.decide import ESCALATIONS, route
 
     def fake_extract(llm, message, context, per_call, asked=None, background=None):

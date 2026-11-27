@@ -146,6 +146,7 @@ Every rule is a setting, with a comment saying what it does.
 | `decide.large_lot_qty`, `large_lot_value_inr`, `large_lot_first` | 100, 500000, facts | a text offer over either goes to a buyer at once, the trader asked only the lot's facts (collect: asked everything first) |
 | `conversation.quiet_window_seconds`, `quiet_short_seconds`, `quiet_partial_seconds` | 30, 30, 30 | how long the trader must be quiet before the agent answers |
 | `conversation.photo_offer_minutes` | 30 | a photo or video sent within this long after an offer goes on that offer's row |
+| `conversation.night_hours`, `night_reply_minutes` | 21:00-08:00, 30 | at night a message the agent starts itself waits for the morning; an answer to a trader who wrote within 30 minutes goes |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |
 | `specs.enabled`, `specs.recheck`, `specs.lots` | on, on, off | the web spec check for text offers, and the trader asked once to recheck a mismatch; not for a lot's rows |
 | `lots.check_generation`, `lots.model_cpu` | on; NJT's model table | a lot row's processor from its model, and a stated generation checked against it |

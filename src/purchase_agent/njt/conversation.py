@@ -52,7 +52,7 @@ import json
 import math
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import get_args
 
@@ -110,13 +110,19 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "number": ("who_reply", replies.NUMBER_REPLY),  # "how did you get my number?": who we are, and from where (DEC-161)
          "email": ("who_reply", replies.EMAIL_REPLY),  # "your email id?", "your details": who we are and our email (DEC-175)
          "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
+         "mail": ("offer_hold", replies.MAIL_SENT_REPLY),  # sent by email: "will check the mail" (DEC-181)
+         "email_noted": ("offer_hold", replies.EMAIL_NOTED),  # their email address: "Noted sir, thanks." (DEC-181)
          "lot_answer": ("lot_ack", replies.LOT_ACK),  # their answers about a lot: "Noted sir, thanks" (DEC-151)
          "call": ("call_reply", replies.CALL_REPLY),  # "please call me": a person calls (DEC-153)
          "referral": ("referral_reply", replies.REFERRAL_REPLY),  # "message this number": a person (DEC-153); the
          "referral_group": ("referral_reply", replies.REFERRAL_NOTED)}  # list stops here (DEC-155), but not in a group
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
-HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "offer": 2, "question": 3}
+# "stock hai"'s models question before any "noted": it covers that (one reply, 28 Nov)
+HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "stock": 1, "offer": 2, "mail": 2, "email_noted": 2, "question": 3}
+MAIL_FLAGS = {"mail_sent": "mail", "trader_email": "email_noted"}  # DEC-176's records: their reply (DEC-181)
+# DEC-177: a draft left for a buyer's tick: the holding reply the trader hears meanwhile, by what the draft is
+AWAITED = {"llm_reply": "question", "counter_at_target": "offer"}
 WHO_KINDS = ("who", "number", "email")  # who we are, however asked: answered every time (DEC-144, DEC-161, DEC-175)
 _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
@@ -172,6 +178,24 @@ def _readiness(r: dict, st: dict) -> str:
 
 def _flags(record: dict) -> set[str]:
     return {f.strip() for f in (record.get("flags") or "").split(",") if f.strip()}
+
+
+AIO_WORDS = re.compile(r"\b(aio|all[\s-]*in[\s-]*one|chromebase|imac|one\s*desk)\b", re.IGNORECASE)
+
+
+def _check_fits(field: str, r: dict) -> bool:
+    """DEC-182 (20 Nov: an all-in-one's seller was asked about battery backup twice, an SFF desktop about screen marks):
+    DEC-027's checks the item has. No battery on a desktop or an all-in-one; no screen on a desktop (an all-in-one
+    has one)."""
+    x = r.get("extracted") or {}
+    device = x.get("device_type") or r.get("device_type") or ""
+    words = " ".join(str(v or "") for v in (r.get("item"), x.get("model_raw"), x.get("raw_span")))
+    aio = device == "aio" or bool(AIO_WORDS.search(words))
+    if field == "battery":
+        return device not in ("desktop", "aio") and not aio
+    if field == "display":
+        return device != "desktop" or aio
+    return True
 
 
 def _listed(o: dict) -> bool:
@@ -568,7 +592,11 @@ class Conversation:
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and (
                 a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)
                 or any(r.get("outcome") == "lot_note" or r.get("lot") for r in out)):  # a lot, or about one (DEC-091, DEC-094)
-            self.store.set_hold(m.chat_id, "list" if a_list or text_list else "offer",
+            # DEC-181: a person's row only for an email (DEC-176): its own words, not "will check and get back"
+            mailed = next((MAIL_FLAGS[f] for r in out for f in _flags(r) if f in MAIL_FLAGS), None)
+            mail_only = mailed and not any(r.get("outcome") == "lot_note" or r.get("lot") for r in out) and all(
+                set(_flags(r)) & set(MAIL_FLAGS) for r in out if r.get("tab") == ESCALATIONS)
+            self.store.set_hold(m.chat_id, "list" if a_list or text_list else mailed if mail_only else "offer",
                                 m.message_id)  # "noted" or "got the list": after the quiet window (step)
         elif not (until and datetime.fromisoformat(until) > m.sent_at) and not asks and replies.GREETING.match(m.text or "") \
                 and not any(r.get("item_index") is not None for r in out):
@@ -1610,8 +1638,10 @@ class Conversation:
                 status == "failed" and row["attempts"] >= self.s.conversation["send_retries"])
             if status == "sent":
                 self.store.update_ask(a["ask_id"], status="answered", action=f"{a['action']}: sent")
-            elif dead:
-                self._needs_reply(a, f"{a['action']}: {plain.send_status(status).lower()}", now)
+            elif dead:  # the holding reply went with the draft (DEC-177): not a second one
+                held = any(r["action"] in BURST_HOLDS and r["reply_to"] == a["message_id"] and r["status"] == "sent"
+                           for r in self.store.outgoing(EVERY_SEND, a["chat_id"]))
+                self._needs_reply(a, f"{a['action']}: {plain.send_status(status).lower()}", now, hold=not held)
 
     def _best_price(self, chat: str, now: datetime, reply_to: str | None = None) -> str | None:
         """After our counter, "thoda badhao": ask once for their best price, quoting their request (never a price)."""
@@ -1675,7 +1705,8 @@ class Conversation:
             return
         if not (draft.can_answer and draft.text):
             self._needs_reply(a, "it needs facts the agent doesn't have", now)
-        elif rid := self._out(chat, [], "llm_reply", None, draft.text.strip(), now, detail=f"answers: {a['summary']}"[:200]):
+        elif rid := self._out(chat, [], "llm_reply", None, draft.text.strip(), now, detail=f"answers: {a['summary']}"[:200],
+                              reply_to=a["message_id"]):
             self._replying(a, rid, f"a reply in the agent's own words ({plain.mode(mode(self.s, 'llm_reply')).lower()})")
         else:
             self._needs_reply(a, "the agent's own replies are switched off", now)
@@ -1695,7 +1726,11 @@ class Conversation:
         if kind == "not_needed":  # the offers of that message NJT doesn't need, named unless they were all of it
             items = [o for o in self.store.offers(chat, (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED))
                      if o["record"].get("message_id") == reply_to]
-            unwanted = [o["record"] for o in items if o["record"].get("outcome") == "not_in_demand"]
+            told = {r["reply_to"] for r in self.store.outgoing(EVERY_SEND, chat)
+                    if r["action"] == action and r["status"] in ("sent", "waiting", "sending") and r["reply_to"]}
+            # once per item (28 Nov): an item said again (its offer, or the same item read as a new one) isn't told twice
+            unwanted = [o["record"] for o in items if o["record"].get("outcome") == "not_in_demand"
+                        and not (self._said_in(chat, o) - {reply_to}) & told]
             if not unwanted:
                 return False
             text = replies.not_needed(unwanted, len(unwanted) == len(items), self.lang(chat, now), self._seed(chat))
@@ -1711,6 +1746,8 @@ class Conversation:
         within = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
         sent = self.store.outgoing(EVERY_SEND, chat)
         covering = BURST_HOLDS if action in BURST_HOLDS else {action}
+        if kind == "offer":  # "stock hai"'s models question just went: no "noted" as well (one reply, 28 Nov)
+            covering = covering | {"stock_reply"}
         last = next((r for r in reversed(sent) if r["action"] in covering
                      and now - datetime.fromisoformat(r["created_at"]) < within), None)
         if last and kind not in WHO_KINDS and not [r for r in sent if datetime.fromisoformat(r["created_at"])
@@ -1922,7 +1959,8 @@ class Conversation:
         keys: list[str] = []
         for field in self.order:
             if field in self.checks:
-                key = field if r.get("condition") == "grade_a" and not r.get(field) and field not in done else None
+                key = field if (r.get("condition") == "grade_a" and not r.get(field) and field not in done
+                                and _check_fits(field, r)) else None
             else:
                 key = self._ask_key(field, missing)
                 key = key if key not in asked else None
@@ -2058,13 +2096,36 @@ class Conversation:
         """DEC-143: the facts a message's large lots didn't give (the rate when any has none, then cash or GST bill,
         where the material is, full lot or part); None when the message offered no large lot."""
         everything = (OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, CLOSED)
-        big = [o["record"] for o in self.store.offers(chat, everything)
-               if o["record"].get("message_id") == reply_to and o["record"].get("outcome") == "large_lot"]
-        if not big:
+        offers = [o for o in self.store.offers(chat, everything)
+                  if o["record"].get("message_id") == reply_to and o["record"].get("outcome") == "large_lot"]
+        if not offers:
             return None
-        said = (self.store.get_message(reply_to) or Message.model_construct(text="")).text or ""
-        rate = ["rate"] if any(r.get("their_price_inr") is None for r in big) else []
-        return rate + [f for f in lots.FACTS if f not in lots.stated(said)]
+        big = [o["record"] for o in offers]
+        # DEC-180 (23 Nov: a price "+ tax", then "Cash or with GST bill?"; 20-21 Nov the same facts asked twice): what
+        # any message of the offer gave, or its record holds, isn't asked; a fact asked once for it isn't asked again
+        versions = [v for o in offers for v in self._versions(o)]
+        ids = set().union(*(self._said_in(chat, o) for o in offers)) | {reply_to}
+        said = " ".join(m.text or "" for i in ids if (m := self.store.get_message(i)))
+        known = lots.stated(said)
+        if any(((v.get("extracted") or {}).get("gst_terms") or v.get("gst_terms") or "unknown") != "unknown" for v in versions):
+            known.add("gst")  # as read from the trader's words (or remembered terms, DEC-164)
+        if any(v.get("location") or (v.get("extracted") or {}).get("location") for v in versions):
+            known.add("location")
+        asked = {f for r in self.store.outgoing(EVERY_SEND, chat) if r["reply_to"] in ids and r["action"] == "offer_hold"
+                 for f in (*lots.FACTS, "rate") if any(w and w in (r["text"] or "") for w in replies.LOT_FACTS[f].values())}
+        rate = ["rate"] if any(r.get("their_price_inr") is None for r in big) and "rate" not in asked else []
+        return rate + [f for f in lots.FACTS if f not in known and f not in asked]
+
+    def _said_in(self, chat: str, o: dict) -> set[str]:
+        """28 Nov: the messages an item was said in: its offer's versions, and any offer of the chat with the same
+        label (the item said again, read as a new offer), within lots.open_days."""
+        days = (getattr(self.s, "lots", None) or {}).get("open_days", 14)
+        since = (datetime.fromisoformat(o["record"]["sent_at"]) - timedelta(days=days)).isoformat() \
+            if o["record"].get("sent_at") else ""
+        name = replies.label(o["record"])
+        same = [x["record"] for x in self.store.offers(chat, EVERY)
+                if replies.label(x["record"]) == name and (x["record"].get("sent_at") or "") >= since]
+        return {r.get("message_id") for r in [*self._versions(o), *same] if r.get("message_id")}
 
     def _countered(self, chat: str, about: str | None = None) -> list[dict]:
         """The chat's offers we have countered and that are still above the band: a negotiation in progress. Only
@@ -2212,6 +2273,10 @@ class Conversation:
             for o in self.store.offers(chat, ACTIVE):  # as saved now: a send that went moved them on (_sent)
                 if o["state"]["reply_id"] == row["reply_id"] and o["state"]["waiting"] == "draft":
                     self._save(o)  # held by the guardrails: its status says so
+        elif how in ("approve", "suggest") and action in AWAITED and not any(_listed(o) for o in offers):
+            # DEC-177 (11 drafts waited for a buyer's tick 18-27 Nov, none got it; the holding reply came only once a draft
+            # expired, after WhatsApp's 24 hours, so it couldn't go either): the trader hears "will check" at once
+            self._hold(chat, now, row["reply_to"], AWAITED[action])
         return row["reply_id"]
 
     def _greet(self, chat: str, action: str, now: datetime) -> None:
@@ -2280,6 +2345,9 @@ class Conversation:
         if self._newer(row["chat_id"]):
             self._count("held: the trader wrote again")
             return False
+        if self._night(row, now):  # tried again each run: it goes at the night's end, while the 24 hours last
+            self._count("held: night (the agent's own message waits for the morning)")
+            return False
         self._greet(row["chat_id"], row["action"], now)
         offers = [o for o in self.store.offers(row["chat_id"], ACTIVE) if o["state"]["reply_id"] == row["reply_id"]]
         walk: dict[str, float] = {}
@@ -2322,6 +2390,22 @@ class Conversation:
             return False
         self._sent(row, text, provider_id, now)
         return True
+
+    def _night(self, row: dict, now: datetime) -> bool:
+        """DEC-178 (17 messages the agent started itself went 21:00-08:00 between 18 and 27 Nov: hand-overs at 02:18,
+        04:07, 04:26 and 05:11): in conversation.night_hours (India time), a message waits for the morning unless the
+        trader wrote within conversation.night_reply_minutes (they are awake: the agent answers). A buyer's approved
+        draft (their decision) and an opt-out's confirmation go whenever."""
+        hours = self.s.conversation.get("night_hours")
+        if not hours or row.get("mode") == "approve" or row["action"] == "opt_out_confirmation":
+            return False
+        start, end = (time.fromisoformat(h) for h in hours)
+        local = now.astimezone(IST).time()
+        if not (local >= start or local < end if start > end else start <= local < end):
+            return False
+        last = self.store.last_inbound_at(row["chat_id"])
+        awake = timedelta(minutes=self.s.conversation.get("night_reply_minutes", 30))
+        return not (last and now - datetime.fromisoformat(last) <= awake)
 
     def _sent(self, row: dict, text: str, provider_id: str, now: datetime) -> None:
         """What a sent message starts: the offers now wait on the trader's answer."""
