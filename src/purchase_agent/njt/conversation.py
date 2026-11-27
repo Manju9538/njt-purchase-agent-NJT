@@ -714,6 +714,11 @@ class Conversation:
             if reopened:
                 r = {**r, "flags": _with_flag(r.get("flags"), "reopened")}
             self._save(prev, SUPERSEDED)
+        x = r.get("extracted") or {}
+        hint = {k: v for k, v in (r.get("from_requirement") or {}).items() if x.get(k) in (None, "", "unknown")}
+        if not prev and self.carry and hint:  # DEC-192: what our list's line says of the item, for what they left out
+            r = self.carry(m, {**r, "extracted": {**x, **hint}}, r) or r
+            r = {**r, "flags": _with_flag(r.get("flags"), "item_from_our_list")}
         if not prev and self.carry and _named(r) and (loose := self._loose_detail(m)):
             # DEC-189 (25 Nov: "A grade", then the offer two minutes later, and the grade was asked again): a detail the
             # trader sent just before, naming no item, is this offer's; what the offer states wins (DEC-060)
@@ -1357,6 +1362,14 @@ class Conversation:
             return self._which(o, hours, now)
         if st["waiting"] == "ask":
             return self._answered(o, st, hours, now)
+        if st["waiting"] == "best":  # DEC-156: any reply ends the wait ("your price is high"); a new price is its own
+            if answered:
+                self._save(o, waiting=None)
+                return False
+            if hours > d["lost_after_hours"]:
+                self._lose(o, "no_reply")
+                return False
+            return True
         if st["waiting"] == "check":  # any reply settles a Grade A check; the answer is in the Offers Log
             if answered or hours > d["ask_timeout_hours"]:
                 self._save(o, waiting=None)
@@ -1393,7 +1406,9 @@ class Conversation:
         idle = 0 if len(left) < len(keys) else (st.get("idle") or 0) + 1
         times = st.get("ask_times") or {}
         stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
-        ended = [k for k in left if stuck or times.get(k, 0) >= d.get("max_asks", 2) or (k == "spec" and replied)
+        once = set(d.get("ask_once") or [])  # DEC-190: touch, graphics card, screen: asked once, then the default
+        ended = [k for k in left if stuck or times.get(k, 0) >= (1 if set(k.split("+")) <= once else d.get("max_asks", 2))
+                 or (k == "spec" and replied)
                  or (k == "price" and st.get("price_first"))]  # DEC-117: they asked for our rate instead
         rest = []  # DEC-154: no reply at all to the deal-breakers: the rest isn't asked either; it ends with them, as
         if not replied and self.first:  # before (one message held it all): assumed and priced, or a person
@@ -1517,6 +1532,11 @@ class Conversation:
             if not lacking:
                 continue
             keys = sorted(dict.fromkeys(k for o in lacking for k in needs[o["offer_id"]]), key=self._rank)
+            cap = self.s.decide.get("max_questions")  # DEC-190: at most this many in one message, the first in rank
+            if cap and len(keys) > cap:
+                keys = keys[:cap]
+                lacking = [o for o in lacking if set(needs[o["offer_id"]]) & set(keys)]
+                needs = {i: [k for k in ks if k in keys] for i, ks in needs.items()}
             questions = [(k, [o["record"] for o in lacking if k in needs[o["offer_id"]]]) for k in keys]
             checks = all(k in self.checks for k in keys)
             if self._out(chat, lacking, "grade_a_check" if checks else "ask_missing", None,
@@ -1541,6 +1561,19 @@ class Conversation:
                                      "price; a buyer counters", now)  # a list's items stay with its buyer
         above = [o for o in open_ if (o["record"].get("outcome") == "above_band" or self._names_price(o))
                  and o["status"] == OPEN and not self._lot(o)]  # DEC-117: and no price of theirs, ours first
+        # DEC-156 (NJT's feedback, 21 Nov): before our first counter, a price above our band hears "your price is
+        # high, please share your best price", once per offer: no number, so it goes on its own; their answer, or
+        # anything they write next, and the ladder goes on (DEC-083)
+        high = [o for o in above if o["record"].get("outcome") == "above_band" and not o["state"]["counters"]
+                and not o["state"].get("high_asked") and o["record"].get("their_price_inr")]
+        if high and mode(self.s, "price_high") != "off" and self._out(
+                chat, high, "price_high", ("best", None, None),
+                replies.price_high([o["record"] for o in high], self.lang(chat, now), self._seed(chat)), now,
+                label_models=[replies.label(o["record"]) for o in high], reply_to=self._counter_quote(high)):
+            for o in self.store.offers(chat, ACTIVE):
+                if o["offer_id"] in {h["offer_id"] for h in high}:
+                    self._save(o, high_asked=True)
+            return
         steps = {o["offer_id"]: self._step(o) for o in above}
         for o in [o for o in above if steps[o["offer_id"]][1] == "person" or o["state"]["counters"] >= cap]:
             del steps[o["offer_id"]]  # still pushing after our best, or after our holds (DEC-063, DEC-086)
@@ -1809,6 +1842,10 @@ class Conversation:
             said = " ".join(filter(None, [(self.store.get_message(reply_to) or Message.model_construct(text="")).text,
                                           lot["lot"].get("list_price")]))
             facts = [f for f in lots.FACTS if f not in lots.stated(said)]
+            # DEC-191 (NJT's feedback, G3): a list with no prices is asked the rate, and every list photos, once
+            if not lot["lot"].get("their_units") and not lot["lot"].get("list_price"):
+                facts = ["rate", *facts]
+            facts.append("list_photos")
             text = replies.lot_hold(facts, self.lang(chat, now), self._seed(chat), texts)
         elif kind == "offer" and reply_to and mode(self.s, "lot_facts") != "off" and self._large_first() \
                 and (big := self._large_lot_facts(chat, reply_to)) is not None:

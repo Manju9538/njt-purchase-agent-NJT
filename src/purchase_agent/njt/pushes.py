@@ -651,6 +651,15 @@ class Pushes:
             if hits:
                 r.update(requirement_ref=demand.ref(hits), requirements=demand.describe(hits), requirement_ids=", ".join(hits),
                          flags=", ".join(filter(None, [r.get("flags"), "matched_pushed_requirement"])))
+                # DEC-192 (24 Nov: a trader priced our list line by line and was asked "Laptop or desktop? Which brand?"):
+                # what our own line says of the item, for what the trader left out (the conversation lays it over)
+                reqs = [q for q in demand.active if q.req_id in hits]
+                devices = {q.device for q in reqs if q.device}
+                brands = {b for q in reqs for b in q.brands if b not in ("any", "")}
+                hint = {**({"device_type": next(iter(devices))} if len(devices) == 1 else {}),
+                        **({"brand": next(iter(brands)).title()} if len(brands) == 1 else {})}
+                if hint:
+                    r["from_requirement"] = hint
             out.append(r)
         return out
 

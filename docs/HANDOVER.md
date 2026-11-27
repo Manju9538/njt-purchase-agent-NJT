@@ -148,6 +148,8 @@ Every rule is a setting, with a comment saying what it does.
 | `conversation.photo_offer_minutes` | 30 | a photo or video sent within this long after an offer goes on that offer's row |
 | `conversation.echo_takeover_hours` | null | every buyer message from the Business app pauses the agent in that chat; a number: only in a chat the trader wrote in within that many hours |
 | `guardrails.buyer_active_hours` | 3 | a new offer in a chat a buyer wrote in within this many hours is the buyer's: the agent asks nothing about it |
+| `decide.max_questions`, `decide.ask_once` | 4; touch, graphics card, screen size | at most this many questions in one message; these details asked once, then the agreed default instead of a second ask |
+| `autonomy.price_high` | auto | a price above the band hears "your price is high, please share your best price" before the agent's first counter |
 | `conversation.loose_detail_minutes` | 10 | a detail sent on its own (the grade, GST terms, a quantity) this long before an offer is that offer's |
 | `conversation.night_hours`, `night_reply_minutes` | 21:00-08:00, 30 | at night a message the agent starts itself waits for the morning; an answer to a trader who wrote within 30 minutes goes |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |

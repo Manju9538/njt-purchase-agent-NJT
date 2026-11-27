@@ -86,6 +86,9 @@ CHECKS = {  # DEC-027: asked of Grade A offers once the grade is known, with the
 }
 LIST_NAMED = 3  # a question names at most this many items of a stock list
 YOUR_LIST = {"en": "(for the items in your list)", "hi": "(list ke items ke liye)"}
+# DEC-193 (20 Nov: "3080 | 5080 | 7080, i3 / i5" read as six offers, all six named in every question): more than
+# LIST_NAMED items of one message, named once as theirs; no count (a bare number could read as a price)
+YOUR_MESSAGE = {"en": "(for the models in your message)", "hi": "(aapke message ke models ke liye)"}
 GST_WORDS = {"en": {"plus_gst": " + GST", "incl_gst": " incl. GST", "cash": " cash"},
              "hi": {"plus_gst": " + GST", "incl_gst": " GST ke saath", "cash": " cash"}}
 CONDITIONS = {"grade_a": "Grade A", "as_is": "As Is"}  # in the item's name: a Grade A and an As Is item differ
@@ -279,7 +282,9 @@ CALL_HAPPENED = re.compile(
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")  # an Indian mobile number
 CONTACT_WORDS = re.compile(r"\b(message|msg|whats\s*app|whatsapp|contact|ping|bhejo|bhej|dalo|daalo|send|call|connect|baat)\b",
                            re.IGNORECASE)
-CALL_REPLY = {"en": ["Sure sir, our team will call you."], "hi": ["Ji, team aapko call karegi."]}
+# DEC-191 (NJT's feedback, G5, 21 Nov): a little time, then a person calls (was "our team will call you", DEC-153)
+CALL_REPLY = {"en": ["Sure sir, please allow us some time, we will connect with you shortly."],
+              "hi": ["Ji, thoda time dijiye, hum jaldi aapse connect karenge."]}
 REFERRAL_REPLY = {"en": ["Thanks sir, noted. We'll stop our messages on this number."],  # DEC-155: the list stops here
                   "hi": ["Thanks ji, note kar liya. Is number pe messages band kar rahe hain."]}
 REFERRAL_NOTED = {"en": ["Thanks sir, noted."], "hi": ["Thanks ji, note kar liya."]}  # in a group: nothing stops (DEC-153)
@@ -299,8 +304,9 @@ def contact_asked(text: str, own: str = "") -> tuple[str, str | None] | None:
 
 
 LOT_ACK = {"en": ["Noted sir, thanks."], "hi": ["Note kar liya ji, thanks."]}  # DEC-151: their answers about a lot
-STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity and rate."],
-               "hi": ["Thank you ji, kaun se models hain? Model, specs, quantity aur rate bhej dijiye."]}
+# DEC-191 (NJT's feedback, G1, 21 Nov): photos too
+STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity, rate and photos."],
+               "hi": ["Thank you ji, kaun se models hain? Model, specs, quantity, rate aur photos bhej dijiye."]}
 ACCEPTED = {"en": ["Thanks sir, will get back to you shortly."], "hi": ["Thanks ji, thodi der mein batate hain."]}
 DECLINED = {"en": ["No problem sir, do share if anything else comes up."], "hi": ["Koi baat nahi ji, aur kuch ho to bhejiye."]}
 ACKNOWLEDGE = "Thanks, we have noted your offer and will get back to you."  # off, not built
@@ -385,26 +391,40 @@ STILL_TO_CHECK = {"en": "Still to check: {what}.", "hi": "Abhi check karna hai: 
 STILL_TO_CHECK_SHORT = {"en": "still to check: {what}", "hi": "abhi check karna hai: {what}"}
 
 
+# DEC-194: an offer the agent couldn't name ("other 32/1000", "your item"): no line, just that we have it
+CLOSING_BARE = {"en": "Thanks sir, we have your offer. Our team will get back to you shortly.",
+                "hi": "Thanks ji, aapka offer humare paas hai. Team aapko jaldi batayegi."}
+
+
+def _named_line(text: str) -> str:
+    """DEC-194: a recap line without the placeholders an unnamed item leaves ("other", "your item")."""
+    text = re.sub(r"\bother\b\s*", "", text).strip(" ,")
+    return "" if not re.search(r"[A-Za-z]{2,}", text) or text.startswith("your item") else text  # "32/1000": no item
+
+
 def closing(records: list[dict], todo: dict[str, str], lang: str = "en") -> str:
-    """DEC-118: the closing message; todo, by record id: what each offer still has to check, in words."""
+    """DEC-118: the closing message. DEC-194 (28 Nov: up to ten "still to check" items, and placeholders): the offers
+    as the agent has them, nothing of what is still to check (the buyer sees it: todo is kept for them), never a
+    placeholder; an offer it couldn't name, just that we have it."""
     one, many = CLOSING.get(lang, CLOSING["en"])
     lang = lang if lang in STILL_TO_CHECK else "en"
 
     def line(r: dict) -> str:
         what = assumed(r, lang)
         return recap_line(r, price=False) + (f" ({ASSUMING_SHORT[lang]} {what})" if what else "")
-    if len(records) == 1:
-        left = todo.get(records[0]["record_id"])
-        return one.format(lines=line(records[0]), todo=f" {STILL_TO_CHECK[lang].format(what=left)}" if left else "")
-    return many.format(lines="\n".join(f"- {line(r)}" + (f" ({STILL_TO_CHECK_SHORT[lang].format(what=left)})"
-                                                          if (left := todo.get(r["record_id"])) else "") for r in records))
+    lines = [x for r in records if (x := _named_line(line(r)))]
+    if not lines:
+        return CLOSING_BARE[lang]
+    if len(lines) == 1:
+        return one.format(lines=lines[0], todo="")
+    return many.format(lines="\n".join(f"- {x}" for x in lines))
 
 
 # DEC-074: an offer not in NJT's To Purchase. "this" when the message had nothing else; else the items named
-NOT_NEEDED = {"en": ["Thanks sir, we don't need this right now. Will message you when we do."],
-              "hi": ["Thanks ji, abhi iski zarurat nahi hai. Zarurat hogi to message karenge."]}
-NOT_NEEDED_SOME = {"en": ["Thanks sir, we don't need the {items} right now. Will message you when we do."],
-                   "hi": ["Thanks ji, abhi {items} ki zarurat nahi hai. Zarurat hogi to message karenge."]}
+# DEC-157 (NJT's feedback, G6, 21 Nov; was DEC-075's "Thanks sir, we don't need this right now. Will message you when
+# we do."): NJT's own words, the door left open
+NOT_NEEDED = {"en": ["Ok sir, will be checking."], "hi": ["Ok ji, check karte hain."]}
+NOT_NEEDED_SOME = {"en": ["Ok sir, will be checking the {items}."], "hi": ["Ok ji, {items} check karte hain."]}
 
 
 def not_needed(records: list[dict], everything: bool, lang: str = "en", seed: int = 0) -> str:
@@ -435,6 +455,8 @@ def about(text: str, records: list[dict], lang: str) -> str:
     if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet", "photo")  # DEC-121
                                         or "text_stock_list" in (r.get("flags") or "") for r in records):  # DEC-061
         return f"{text}\n{YOUR_LIST.get(lang, YOUR_LIST['en'])}"
+    if len(labels) > LIST_NAMED and len({r.get("message_id") for r in records}) == 1:  # DEC-193
+        return f"{text}\n{YOUR_MESSAGE.get(lang, YOUR_MESSAGE['en'])}"
     return text + "".join(f"\n- {name}" for name in labels)
 
 
@@ -454,7 +476,9 @@ LOT_FACTS = {"rate": {"en": "What's your rate?", "hi": "Rate kya hai?"},  # DEC-
              "full_lot": {"en": "Full lot only, or can we take part of it?",
                           "hi": "Pura lot hi dena hai, ya kuch part bhi de sakte hain?"},
              # DEC-188 (NJT's feedback, 23 Nov: photos and the QC-done list for a large lot): a large lot's, last
-             "photos": {"en": "Please share photos and the QC list.", "hi": "Photos aur QC list bhej dijiye."}}  # never "done": a commitment word
+             "photos": {"en": "Please share photos and the QC list.", "hi": "Photos aur QC list bhej dijiye."},  # never "done": a commitment word
+             # DEC-191 (NJT's feedback, G3, 21 Nov): a list's, last
+             "list_photos": {"en": "Please share photos too.", "hi": "Photos bhi bhej dijiye."}}
 LOT_FACTS_HEAD = {"en": "Meanwhile, please share:", "hi": "Tab tak ye bata dijiye:"}
 
 
@@ -524,6 +548,15 @@ def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: in
 
 def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:
     return about(pick(BEST_PRICE, lang, seed), records, lang)
+
+
+# DEC-156 (NJT's feedback, 21 Nov): above our band, before any counter of ours: never a number
+PRICE_HIGH = {"en": ["Your price is high sir, please share your best price."],
+              "hi": ["Aapka rate high hai ji, apna best rate bataiye."]}
+
+
+def price_high(records: list[dict], lang: str = "en", seed: int = 0) -> str:
+    return about(pick(PRICE_HIGH, lang, seed), records, lang)
 
 
 # Which offer a new price is for. Never the price itself: the question quotes their message. One earlier offer

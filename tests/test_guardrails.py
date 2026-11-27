@@ -375,6 +375,7 @@ def test_a_lot_is_decided_by_the_offer(tmp_path, name, trader, change, counter, 
     from purchase_agent.njt.guardrails import _digits
 
     s = get_settings()
+    s = s.model_copy(update={"autonomy": {**s.autonomy, "price_high": "off"}})  # the counter itself (DEC-156 off)
     store = Store(tmp_path / "talk.db")
     talk = Conversation(s, store, None)
     chat = _digits(s.channel["allowed_test_recipients"][0])  # drafts may be made for it while live sending is off
@@ -454,13 +455,17 @@ class Chat:
     """One invented trader chat through the conversation layer, as the jobs drive it, with nothing sent: the
     drafts and holding replies the agent makes stay in the outbox (live sending is off)."""
 
-    def __init__(self, tmp_path, trader=ENABLED, greetings=False, start=None):
+    def __init__(self, tmp_path, trader=ENABLED, greetings=False, start=None, price_high=False, fewer=False):
         from purchase_agent.core.store import Store
         from purchase_agent.njt.conversation import Conversation
         from purchase_agent.njt.guardrails import _digits
 
         s = get_settings()  # greetings off unless asked: the other tests read the wording itself (DEC-067)
-        self.s = s.model_copy(update={"conversation": {**s.conversation, "greetings": greetings}})
+        # and DEC-156's "your price is high" off unless asked: the ladder's tests read the counters themselves
+        # and DEC-190's question cap and ask-once off unless asked: the asking's own tests read each round
+        self.s = s.model_copy(update={"conversation": {**s.conversation, "greetings": greetings},
+                                      "autonomy": {**s.autonomy, **({} if price_high else {"price_high": "off"})},
+                                      "decide": {**s.decide, **({} if fewer else {"max_questions": None, "ask_once": []})}})
         self.store = Store(tmp_path / "talk.db")
         self.talk = Conversation(self.s, self.store, None)
         self.chat = _digits(self.s.channel["allowed_test_recipients"][0])  # drafts may be made for it
@@ -529,7 +534,7 @@ def test_a_lot_asks_its_facts_once_and_what_follows_goes_on_its_row(tmp_path):
     hold = [r for r in c.step(2) if r["action"] == "list_hold"]
     assert len(hold) == 1 and "Cash or with GST bill?" in hold[0]["text"] and "Where is the material?" in hold[0]["text"]
     assert "Full lot only" not in hold[0]["text"] and "banned" not in (hold[0]["detail"] or ""), hold[0]["detail"]
-    assert c.store.records_for("lot")[0]["lot"]["asked"] == ["gst", "location"]
+    assert c.store.records_for("lot")[0]["lot"]["asked"] == ["rate", "gst", "location", "list_photos"]  # DEC-191: no prices in it, and photos
 
     c.sent(3)
     c.says("ask", 10, "49 laks cash. material in Bangalore", [item(intent="price_revision", their_price_inr=4900000.0,
@@ -1715,7 +1720,7 @@ def test_an_offer_goes_to_a_person_once_with_what_the_agent_collected(tmp_path):
     closing = [r for r in out if r["action"] == "handover_reply"]
     assert len(closing) == 1 and not [r for r in out if r["action"].endswith("_hold")], out
     text = closing[0]["text"]
-    assert "We have your offer as: Asus i5 8th 8/256" in text and "Still to check: price, grade" in text, text
+    assert "We have your offer as: Asus i5 8th 8/256" in text and "Still to check" not in text, text  # DEC-194: what is left is the buyer's (Escalations)
     assert not problems(msg(text, "handover_reply", walk=None), ctx(label_numbers=label_numbers(["Asus i5 8th 8/256"]))), text
 
 
@@ -2576,6 +2581,87 @@ def test_a_call_puts_the_offers_with_a_person(tmp_path):
         assert replies.CALL_HAPPENED.search(said), said
     for said in ("call me", "koi baat nahi", "5490 i5 8th 19k", "phone number bhejo", "talk to you later", "i will call you"):
         assert not replies.CALL_HAPPENED.search(said), said
+
+
+def test_many_models_of_one_message_are_named_once():
+    """DEC-193 (20 Nov: three models times two processors read as six offers, all six named in every question): more
+    than three items of one message are named once, as theirs, not listed; fewer are listed as before. Invented."""
+    recs = [item(item=f"Dell {m} {c} 10th", message_id="m1") for m in ("3080", "5080", "7080") for c in ("i3", "i5")]
+    text = replies.ask_many([("condition+working", recs), ("gst_terms", recs)])
+    assert replies.YOUR_MESSAGE["en"] in text and "\n- " not in text, text
+    assert not problems(msg(text, "ask_missing", walk=None), ctx()), text
+    few = replies.ask_many([("condition+working", recs[:2]), ("gst_terms", recs[:2])])
+    assert "\n- Dell 3080" in few and replies.YOUR_MESSAGE["en"] not in few, few
+
+
+def test_a_reply_to_our_list_takes_the_item_from_our_line(tmp_path):
+    """DEC-192 (24 Nov: a trader priced our requirement list line by line and was asked "Laptop or desktop? Which
+    brand?"): an item matched to a requirement we sent takes what our line says of it, the device and its one
+    brand, for what the trader left out; what they said wins. Invented requirements."""
+    from types import SimpleNamespace
+
+    from purchase_agent.njt.demand import Requirement
+    from purchase_agent.njt.pushes import Pushes, requirement_line
+
+    req = Requirement(req_id="7", type="b2b", device="laptop", brands=frozenset({"dell"}), processors=(), group="laptop",
+                      model_text="5430", qty=20)
+    demand = SimpleNamespace(active=[req], ref=lambda ids: "row 7", describe=lambda ids: requirement_line(req))
+    push = {"push_id": "p1", "lines": [requirement_line(req)]}
+    c = Chat(tmp_path)
+    rec = item(item="5430 i5 12th", requirement_ids="7", outcome="incomplete", missing="device_type, brand",
+               extracted={**item()["extracted"], "brand": None, "model_raw": "5430", "device_type": None})
+    [matched] = Pushes(c.s, c.store, None, c.talk).matched(push, [rec], demand)
+    assert matched["from_requirement"] == {"device_type": "laptop", "brand": "Dell"}, matched
+
+    def carry(m, r, before):  # as the pipeline lays a reading over another (DEC-060), priced again
+        left = [f for f in r["missing"].split(", ") if f and not r["extracted"].get(f)]
+        return {**r, "missing": ", ".join(left)}
+
+    c.talk.carry = carry
+    c.says("reply", 0, "3. 5430 i5 12th @ 25500", [matched])
+    now = c.store.offers(c.chat, ("open",))[-1]["record"]
+    assert now["extracted"]["device_type"] == "laptop" and "item_from_our_list" in now["flags"], now
+    assert not any(_asks_for("device_type", r["text"]) or _asks_for("brand", r["text"]) for r in c.step(2))
+
+
+def test_fewer_questions_and_the_small_details_asked_once(tmp_path):
+    """DEC-190 (18-27 Nov: follow-ups of 9 to 11 questions; traders wrote back about "AI questions" and "no meaning
+    questions"): at most decide.max_questions (4) in one message, deal-breakers first, the rest in the next; touch,
+    graphics card and screen size asked once, then DEC-117's default rather than a second ask. Invented messages."""
+    import re as _re
+
+    c = Chat(tmp_path, fewer=True)
+    c.says("offer", 0, "Lenovo laptop i5 8th 8/256 20 pcs 15k", [item(outcome="incomplete", condition=None,
+           missing="condition, working, gst_terms, touch, gpu_gb, screen_in")])
+    first = c.step(2)[-1]["text"]
+    assert 1 <= len(_re.findall(r"(?m)^\d+\. ", first)) <= 4, first
+    d = Chat(tmp_path / "once", fewer=True)
+    d.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash as is", [item(outcome="incomplete", missing="touch")])
+    assert _asks_for("touch", d.step(1)[-1]["text"])
+    d.sent(1)
+    d.says("other", 3, "sir payment kab hoga", [{"item_index": None, "intent": "other", "outcome": "not_an_offer",
+                                                "tab": "Offers Log"}])
+    d.says("again", 40, "ok", [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    later = d.step(42)
+    assert sum(_asks_for("touch", r["text"]) for r in later) == 1, [r["text"] for r in later]  # never a second time
+
+
+def test_a_price_above_our_band_first_hears_it_is_high(tmp_path):
+    """DEC-156 (NJT's feedback, 21 Nov; 18-27 Nov no counter reached a trader: each waited for a buyer's tick): a price
+    above our band first hears "Your price is high sir, please share your best price.", on its own (no number), once
+    per offer; their answer is judged as any new price, and still above the band the ladder goes on (DEC-083).
+    Invented messages."""
+    c = Chat(tmp_path, price_high=True)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()])
+    first = c.step(2)
+    assert [(r["action"], r["mode"]) for r in first] == [("price_high", "auto")], first
+    assert any(first[0]["text"].startswith(t) for t in replies.PRICE_HIGH["en"] + replies.PRICE_HIGH["hi"]), first[0]["text"]
+    assert not problems(msg(first[0]["text"], "price_high", walk=None), ctx())
+    c.sent(2)
+    c.says("rev", 5, "18.5k last", [item("price_revision", their_price_inr=18500.0, ratio=1.15,
+                                         extracted={**item()["extracted"], "price_text": "18.5k"})])
+    actions = [r["action"] for r in c.step(7)]
+    assert "counter_at_target" in actions and actions.count("price_high") == 1, actions
 
 
 def test_a_detail_sent_just_before_the_offer_is_its(tmp_path):
