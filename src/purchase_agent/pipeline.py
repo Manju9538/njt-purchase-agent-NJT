@@ -63,7 +63,7 @@ class Record(BaseModel):
     tab: str = ""  # where the record appears besides the Offers Log
     target_basis: str | None = None
     target_inr: float | None = None  # cash target: the comparison basis
-    target_grade_a_inr: float | None = None  # a stock list's row with no grade stated: both cash targets, shown to the
+    target_grade_a_inr: float | None = None  # every priced offer (DEC-174) and lot row: both cash targets, shown to the
     target_as_is_inr: float | None = None  # buyer only, never compared or sent (DEC-045)
     quote_inr: float | None = None  # the template's quote for that grade (GST-inclusive, P17)
     ratio: float | None = None
@@ -717,8 +717,9 @@ class Pipeline:
                     priced = again
         if priced.status == "priced":
             basis, target, tflags = target_for(priced, n.condition, cfg)
-            if listed:  # a lot's row: both grades, for the buyer only (DEC-045, DEC-090)
-                grades = _both_grades(priced, cfg)
+            # both grades, for the buyer only, never compared or sent (DEC-045, DEC-090): a lot's row, and since
+            # DEC-174 every offer, its grade stated or not (NJT's feedback, 26 Nov: the Grade A target in the Offers Log)
+            grades = _both_grades(priced, cfg)
             flags += tflags
             quote = priced.targets[basis].quote_inr if basis else None
             if target and PER_PIECE_IN_BAND in n.flags and (n.qty or 0) > 1 and n.unit_price_inr \

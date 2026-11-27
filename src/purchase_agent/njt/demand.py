@@ -31,8 +31,10 @@ DEVICES = {"laptops": "laptop", "desktops": "desktop", "laptop": "laptop", "desk
 # DEC-096: NJT renamed columns on 7 Nov ("Model" to "e.g Model", "Price Range" to "Purchase Price Range"): read either;
 # a Priority column, once NJT adds one, marks the requirements to send first (and in the midday messages)
 ALIASES = {"e.g model": "Model", "e.g. model": "Model", "eg model": "Model", "purchase price range": "Price Range",
-           "high priority": "Priority", "high_priority": "Priority", "priority": "Priority"}
+           "high priority": "Priority", "high_priority": "Priority", "priority": "Priority",
+           "priority ranking": "Rank", "priority rank": "Rank", "ranking": "Rank"}
 PRIORITY_YES = {"high", "yes", "y", "urgent", "true", "1", "high priority", "p1"}
+RANK = re.compile(r"^\s*p?\s*(\d+)\s*$", re.IGNORECASE)  # DEC-173: "Priority Ranking" (25 Nov): P1, P2, ...
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class Requirement:
     model_text: str = ""  # the Model cell as NJT wrote it, for push summaries
     group: str = ""  # DEC-096: laptop, desktop, mac, chromebook or aio: which traders its requirement message goes to
     priority: bool = False  # DEC-096: marked High Priority in To Purchase
+    rank: int | None = None  # DEC-173: the Priority Ranking column's P1, P2...; blank: after every ranked row
 
 
 class DemandMatch(NamedTuple):
@@ -99,6 +102,7 @@ def requirement(n: int, row: dict, model_sources: Iterable[str]) -> Requirement:
         model_text=_text(row.get("Model")).strip(),
         group=_group(DEVICES.get(clean(_text(row.get("Item_group")))), row),
         priority=clean(_text(row.get("Priority"))) in PRIORITY_YES,
+        rank=int(m[1]) if (m := RANK.match(_text(row.get("Rank")))) else None,
     )
 
 

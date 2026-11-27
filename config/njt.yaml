@@ -268,6 +268,7 @@ pushes:                               # requirement pushes
   new_only_priority: false            # true: the midday messages carry only High Priority requirements
   profile_updates: true               # DEC-098: a trader saying they don't deal in a group, or have left the business, updates the Traders tab with a dated note
   brands: []                          # only requirements for these brands; empty: every brand
+  rotate: true                        # DEC-173 (27 Nov): P1 rows first, then the rest by when the trader last saw each, so lines one list can't hold come round in the next; false: To Purchase's order (every list the same first rows)
   daily_cap: 1900                     # NJT (11 Nov): their messaging limit is not a problem. DEC-101: different traders sent a template in any 24 hours (Meta's messaging limit counts different people outside a customer-service window: 250 for a new business portfolio, then 2,000 and up; NJT's tier is in WhatsApp Manager). Set it above the number of traders: below it, the same traders keep the places, since the 10:00, 14:00 and 17:00 messages keep them in the rolling 24 hours
   follow_up_after_hours: 24
   max_follow_ups: 0                   # DEC-096: the next morning's list is the reminder
@@ -484,4 +485,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.91.0"               # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.92.0"              # on every record, with the model, prompt version and config hash

@@ -108,6 +108,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
          "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
          "number": ("who_reply", replies.NUMBER_REPLY),  # "how did you get my number?": who we are, and from where (DEC-161)
+         "email": ("who_reply", replies.EMAIL_REPLY),  # "your email id?", "your details": who we are and our email (DEC-175)
          "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
          "lot_answer": ("lot_ack", replies.LOT_ACK),  # their answers about a lot: "Noted sir, thanks" (DEC-151)
          "call": ("call_reply", replies.CALL_REPLY),  # "please call me": a person calls (DEC-153)
@@ -115,7 +116,8 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "referral_group": ("referral_reply", replies.REFERRAL_NOTED)}  # list stops here (DEC-155), but not in a group
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
-HOLD_ORDER = {"who": 0, "number": 0, "list": 1, "offer": 2, "question": 3}
+HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "offer": 2, "question": 3}
+WHO_KINDS = ("who", "number", "email")  # who we are, however asked: answered every time (DEC-144, DEC-161, DEC-175)
 _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
 LANGUAGES = {"english": "en", "hinglish": "hi"}
@@ -512,6 +514,11 @@ class Conversation:
         if who:  # NJT's fixed answer covers it: no reply in the agent's own words as well (DEC-133)
             gone = identity or (other if len(other) == 1 else [])  # another question in it still gets its answer
             asks = [a for a in asks if a not in gone]
+        mailing = [a for a in other if replies.EMAIL_SUMMARY.search(a.get("summary") or "")]
+        email = replies.email_asked(m.text or "") or bool(mailing)  # our email or details (DEC-175)
+        if email:  # its fixed answer covers it, as who we are does
+            gone = mailing or ([a for a in asks if a["kind"] == "other"] if len(other) == 1 else [])
+            asks = [a for a in asks if a not in gone]
         contact = replies.contact_asked(m.text or "", m.chat_id)  # a call, or another number (DEC-153)
         if contact:  # a person takes it: no reply in the agent's own words as well
             other = [a for a in asks if a["kind"] == "other"]
@@ -548,8 +555,8 @@ class Conversation:
                                m.sent_at.isoformat(), status="needs_reply", action=action)
             if free:
                 self.store.set_hold(m.chat_id, kind if kind == "call" or stop else "referral_group", m.message_id)
-        if free and who:
-            self.store.set_hold(m.chat_id, "number" if source else "who", m.message_id)
+        if free and (who or email):  # one answer: the email's says who we are too
+            self.store.set_hold(m.chat_id, "email" if email else "number" if source else "who", m.message_id)
         elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \
                 and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE):
             self.store.set_hold(m.chat_id, "stock", m.message_id)  # which models they have (DEC-134)
@@ -1706,7 +1713,7 @@ class Conversation:
         covering = BURST_HOLDS if action in BURST_HOLDS else {action}
         last = next((r for r in reversed(sent) if r["action"] in covering
                      and now - datetime.fromisoformat(r["created_at"]) < within), None)
-        if last and kind not in ("who", "number") and not [r for r in sent if datetime.fromisoformat(r["created_at"])
+        if last and kind not in WHO_KINDS and not [r for r in sent if datetime.fromisoformat(r["created_at"])
                                          > datetime.fromisoformat(last["created_at"])]:
             return False  # a burst: nothing went since that one, so it covers this one too (DEC-082); never who we
             # are: asked again, it is answered again (DEC-144)

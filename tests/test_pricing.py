@@ -301,6 +301,14 @@ def test_a_list_row_assumes_what_it_leaves_out(engine):
     assert full.status == "reference_priced" and full.ratio is None  # priced only by assuming: never compared
     text = pipe.item(m, "-1", item, versions)
     assert assumed <= set(text.missing.split(", ")) and text.target_grade_a_inr is None
+    # DEC-174 (NJT's feedback, 26 Nov: the Grade A target in the Offers Log): a text offer the engine can price shows both
+    # grades' targets, its grade stated or not; only the stated grade's is compared
+    specs = {"working": "working", "touch": False, "gpu_gb": 0, "screen_in": 14.0}
+    unstated = pipe.item(m, "-2", item.model_copy(update=specs), versions)
+    assert unstated.target_grade_a_inr and unstated.target_as_is_inr and unstated.target_inr is None, unstated
+    graded = pipe.item(m, "-3", item.model_copy(update={**specs, "condition_norm": "as_is", "price_text": "9000",
+                                                        "price_kind": "per_unit", "gst_terms": "cash"}), versions)
+    assert graded.target_inr == graded.target_as_is_inr and graded.target_grade_a_inr > graded.target_as_is_inr, graded
     # as asset lists write them: the maker's company name, and 1024 GB for 1 TB
     asset = item.model_copy(update={"brand": "Dell Inc.", "storage_gb": 1024, "storage_type": "ssd"})
     row = pipe.item(m, "-d3", asset, versions, listed=True)

@@ -22,7 +22,9 @@ DEC-127) sends only what each trader hasn't had today, High Priority first and m
 What goes. NJT's open requirements (To Purchase, through njt/sources.py; desktop rows only with
 demand.desktops_enabled; only pushes.brands when set), one line each ("Dell/HP/Lenovo i5 8th/10th, i7 8th,
 Ryzen 5 5000 series 60 pcs"), as many as fit pushes.max_requirements_per_push and summary_max_chars, then
-"+N more, reply LIST". One line with single spaces, as Meta requires of a template variable; never a price.
+"+N more, reply LIST". In what order (DEC-173, pushes.rotate): P1 rows of To Purchase's Priority Ranking (and High
+Priority) first; then the rest by when the trader last saw each line, never seen first, P2 before unranked; so what
+one list can't hold comes round in the next. One line with single spaces, as Meta requires of a template variable; never a price.
 DEC-142: each requirement on its own numbered line: outside the 24-hour window the template
 pushes.list_template_<n> (n the lines shown, its own text holding the numbers and line breaks a variable can't),
 inside it the same words as plain text (pushes.free_form_in_window), with no template to pay for.
@@ -103,7 +105,8 @@ def _cpus(cpus: tuple[Cpu, ...], unmapped: tuple[str, ...]) -> str:
     for name, gens in groups.items():
         named = "/".join(dict.fromkeys(g for g in gens if g))
         parts += ([name] if "" in gens else []) + ([f"{name} {named}"] if named else [])
-    return ", ".join(parts + [u.lower() for u in unmapped])
+    # "Any (Apple MacBook Air)" says nothing the model doesn't (DEC-173): left out
+    return ", ".join(parts + [u.lower() for u in unmapped if not clean(u).startswith("any")])
 
 
 def requirement_line(r: Requirement) -> str:
@@ -276,6 +279,22 @@ class Pushes:
                                  (phone, start))
         return {line for row in rows for line in row["lines"]}
 
+    def _last_shown(self, phone: str) -> dict[str, str]:
+        """Each requirement line this trader was shown, with when it last went (lines, not row ids: rows shift)."""
+        rows = self.store.pushes("chat_id = ? AND status IN ('sent', 'sending', 'unconfirmed')", (phone,))
+        return {line: row["created_at"] for row in rows for line in row["lines"]}  # oldest first: the latest wins
+
+    def _order(self, mine: list[Requirement], phone: str) -> list[Requirement]:
+        """DEC-173 (27 Nov; NJT's feedback: a MacBook Air requirement never reached anyone, as every list carried the
+        same first 7 rows): High Priority and P1 rows first, in the tab's order; then the rest by when this trader
+        last saw each (never first, then longest ago), P2 before P3 before unranked, then the tab's order. So the
+        lines a list can't hold come round in the next lists."""
+        shown = self._last_shown(phone)
+        first = [r for r in mine if r.priority or r.rank == 1]
+        rest = sorted((r for r in mine if r not in first),
+                      key=lambda r: (shown.get(requirement_line(r), ""), r.rank or 99))
+        return first + rest
+
     def _facts(self, chat: str, now: datetime) -> list[dict]:
         """What memory holds about the chat's trader (nothing while memory is off)."""
         return self.store.memory_facts(memory.trader_key(chat, self.talk.group_rows, self.store), now.isoformat())
@@ -294,7 +313,7 @@ class Pushes:
         kept = [r for r in mine if not left_out(r, facts)]
         if len(kept) < len(mine):
             self._count("requirement lines left out: not dealt in, or none this week (memory)")
-        mine = sorted(kept, key=lambda r: not r.priority)
+        mine = self._order(kept, self._chat(trader)) if self.p.get("rotate", True) else sorted(kept, key=lambda r: not r.priority)
         if kind == "new":
             seen = self._sent_today(self._chat(trader), now)
             mine = [r for r in mine if requirement_line(r) not in seen]

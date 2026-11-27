@@ -2363,6 +2363,45 @@ def test_an_item_restated_is_its_offer_never_a_second_one(tmp_path, answer_too):
     assert (latest["condition"], latest["their_price_inr"]) == ("grade_a", 21000.0), latest
 
 
+def test_the_requirement_list_puts_p1_first_and_brings_the_rest_round(tmp_path, monkeypatch):
+    """DEC-173 (NJT's feedback, 26 Nov: a MacBook Air requirement never reached traders, as every list carried To
+    Purchase's first 7 rows, so the 8th and later never went). P1 rows of the Priority Ranking column come first
+    in every list; the other lines go by when the trader last saw each, never seen first and P2 before unranked, so
+    the next list carries what the last one couldn't hold. Invented requirements and numbers."""
+    from types import SimpleNamespace
+
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.demand import RANK, Requirement
+    from purchase_agent.njt.pushes import Pushes
+
+    class Channel:
+        def send_template(self, to, template, language, placeholders, client_id=None):
+            return f"wamid.{client_id}"
+
+        def send_text(self, to, text, client_id=None, reply_to=None):
+            return f"wamid.{client_id}"
+
+    assert [int(m[1]) if (m := RANK.match(x)) else None for x in ("P1", "p2", " P3 ", "", "High")] == [1, 2, 3, None, None]
+    monkeypatch.setattr(conversation, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True))
+    c = Chat(tmp_path)
+    c.s = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True}})
+    c.talk.s, c.talk.sending_enabled = c.s, True
+    c.talk.traders = {c.chat: {**ENABLED, "name": "Invented Trader", "phone": f"+{c.chat}"}}
+    brands = ("dell", "hp", "lenovo")
+    demand = SimpleNamespace(active=[Requirement(req_id=str(n), type="replenishment", device="laptop", brands=frozenset({brands[n % 3]}),
+                                                 processors=(), group="laptop", qty=10 * n,
+                                                 rank={9: 1, 10: 2}.get(n))
+                                     for n in range(1, 11)])
+    pushes = Pushes(c.s, c.store, Channel(), c.talk)
+    [first] = pushes.push(demand, NOW, dry_run=False)
+    assert first["req_ids"] == ["9", "10", "1", "2", "3", "4", "5"] and first["more"] == 3, first
+    [second] = pushes.push(demand, NOW + timedelta(days=3), dry_run=False)
+    assert second["req_ids"] == ["9", "6", "7", "8", "10", "1", "2"], second  # P1 again, then the ones not yet seen
+    off = c.s.model_copy(update={"pushes": {**c.s.pushes, "enabled": True, "rotate": False}})
+    [plain] = Pushes(off, c.store, Channel(), c.talk).push(demand, NOW + timedelta(days=6), dry_run=True)
+    assert plain["req_ids"] == [str(n) for n in range(1, 8)], plain  # the switch off: To Purchase's order
+
+
 def test_the_requirement_list_goes_one_numbered_line_each(tmp_path, monkeypatch):
     """DEC-142 (NJT, 18 Nov): the list was one long line joined by "|", hard to read. A trader outside the 24-hour
     window gets njt_requirement_list_<n> (Meta-approved, n the lines shown), each requirement a variable on its own
@@ -2664,6 +2703,31 @@ def test_how_did_you_get_my_number_hears_where_it_came_from(tmp_path, text, asks
     expected = replies.NUMBER_REPLY if words == "number" else replies.WHO_REPLY
     assert out[0]["text"] in (expected["en"][0], expected["hi"][0]), out[0]["text"]
     assert "NewJaisa Technologies, Bangalore" in out[0]["text"]
+    assert not problems(msg(out[0]["text"], "who_reply", walk=None), ctx()), out[0]["text"]
+    assert not c.store.asks(c.chat, ("open", "needs_reply"))
+
+
+@pytest.mark.parametrize("text, asks, answered", [
+    ("sir aapka email id kya hai", None, True), ("share your company details pls", None, True),
+    ("email id?", None, True),
+    ("pehle ye batao", [{"kind": "other", "summary": "asks for NJT's email ID to send the list"}], True),
+    ("ok sir, list mail pe bhej diya", None, False), ("my email id is trader@example.com", None, False),
+    ("for your info 40 pcs ready", None, False),
+])
+def test_asked_for_our_email_the_trader_hears_it(tmp_path, text, asks, answered):
+    """DEC-175 (NJT's feedback, 26 Nov: share our email and details when asked): asked for our email or our
+    details, in English, Hinglish or words only the reading's summary knows, the trader hears who we are and NJT's
+    purchase email: fixed words, sent on their own, passing the guardrails, nothing left for a person. A trader
+    saying they sent it by mail, or giving their own email, isn't asking for ours. Invented phrasings."""
+    c = Chat(tmp_path)
+    c.says("m", 0, text, [{**_not_an_offer()[0], "asks": asks}] if asks else _not_an_offer(), asks=() if asks else ("other",))
+    out = [r for r in c.step(2) if r["action"] != "greeting"]
+    if not answered:
+        assert not any(replies.NJT_EMAIL in r["text"] for r in out), out
+        return
+    assert [r["action"] for r in out] == ["who_reply"], out
+    assert out[0]["text"] in (replies.EMAIL_REPLY["en"][0], replies.EMAIL_REPLY["hi"][0]), out[0]["text"]
+    assert replies.NJT_EMAIL in out[0]["text"] and "NewJaisa Technologies, Bangalore" in out[0]["text"]
     assert not problems(msg(out[0]["text"], "who_reply", walk=None), ctx()), out[0]["text"]
     assert not c.store.asks(c.chat, ("open", "needs_reply"))
 

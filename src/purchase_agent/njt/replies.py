@@ -174,6 +174,39 @@ NUMBER_REPLY = {"en": ["This is NewJaisa Technologies, Bangalore. We buy used la
                 "hi": ["Ye NewJaisa Technologies, Bangalore hai. Hum used laptops aur desktops bulk mein khareedte hain. "
                        "Aapka number NewJaisa ke supplier contacts se hai, aur ye hamara purchase number hai requirements "
                        "aur dealings ke liye."]}
+# DEC-175 (NJT's feedback, 26 Nov: share our email and details when a trader asks; the email given 27 Nov):
+# asked for our email or our details, in English, Hinglish or words only the reading's summary knows: who we are and the
+# purchase email. A trader saying they'll send something by mail, or giving their own details, isn't asking for ours
+NJT_EMAIL = "procurement@newjaisa.com"
+_YOUR = r"(your|ur|yr|aapka|apka|aap\s*ka|aapki|apki|aap\s*ki|company\s*ka|company\s*ki|official|purchase|njt|newjaisa)"
+EMAIL_ASKED = re.compile(
+    r"\b((e-?mail|mail|gmail)\s*(id|address|adress)"  # "email id", "mail id?", "email address"
+    rf"|{_YOUR}\s*(e-?mail|mail|gmail)\b"  # "your email", "aapka mail"
+    r"|(e-?mail|mail)\s*(kya|kaun\s*sa|konsa|batao|bataiye|btao)\b"  # "mail kya hai", "email batao"
+    rf"|{_YOUR}\s*(company\s*)?(details|detail)\b)"  # "your details", "aapki company details" (not "for your info")
+    r"|\b(e-?mail|mail)\s*\?", re.IGNORECASE)  # "email?"
+EMAIL_YOURS = re.compile(rf"\b{_YOUR}\s*((e-?mail|mail|gmail)|(company\s*)?(details|detail))\b", re.IGNORECASE)
+EMAIL_THEIRS = re.compile(r"@|\b(my|mera|meri|mere|hamara|hamari|humara|on|to|par|pe|in)\s*(e-?mail|mail|gmail)\b"
+                          r"|\b(e-?mail|mail|gmail)\s*(pe|par|se|kar|karunga|karta|kiya|bheja|sent)\b", re.IGNORECASE)
+
+
+def email_asked(text: str) -> bool:
+    """DEC-175: does the trader ask for our email or details? "your email" always; otherwise not when the words are
+    about their own mail ("my mail id is ...", "will send on mail", an address written out)."""
+    text = text or ""
+    if EMAIL_YOURS.search(text):
+        return True
+    return not EMAIL_THEIRS.search(text) and bool(EMAIL_ASKED.search(text))
+
+
+EMAIL_SUMMARY = re.compile(
+    r"\b(e-?mail|mail)\s+(id|address)\b"
+    r"|\b(our|njt'?s?|newjaisa'?s?|your|the\s+company'?s?|the\s+buyer'?s?)\s+(e-?mail|contact\s+details|company\s+details|details)\b"
+    r"|\bcompany\s+details\b", re.IGNORECASE)
+EMAIL_REPLY = {"en": [f"This is NewJaisa Technologies, Bangalore. Our email is {NJT_EMAIL}, and this is our purchase "
+                      "number for requirements and dealings."],
+               "hi": [f"Ye NewJaisa Technologies, Bangalore hai. Hamara email {NJT_EMAIL} hai, aur ye hamara purchase "
+                      "number hai requirements aur dealings ke liye."]}
 # DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
 # "Stock nahi hai" never matches: it gets nothing, as before
 STOCK = re.compile(
