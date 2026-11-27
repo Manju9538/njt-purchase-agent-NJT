@@ -122,6 +122,7 @@ negotiation:                          # TBC: all placeholders until NJT gives li
 
 conversation:                         # the per-chat state machine
   night_hours: ["21:00", "08:00"]     # DEC-178 (28 Nov): a message the agent starts itself waits for the morning in these hours (India time); null: none
+  loose_detail_minutes: 10           # DEC-189: a detail naming no item (the grade, GST terms, a quantity) sent this long before an offer is that offer's
   night_reply_minutes: 30             # DEC-178: ... unless the trader wrote within this many minutes (they are awake: the agent answers)
   finish_flow: true                   # DEC-085, DEC-117: an offer reaches a person once, when the agent has done all it can: details unanswered after the asks assumed (decide.assume_after_asks), its price named first (negotiation.price_first). false: a person after two asks, as DEC-078
   quiet_window_seconds: 30            # DEC-018, DEC-059: no outbound action until the trader has been silent this long, when more is likely coming (an offer without price or quantity, half an answer, a photo or file)
@@ -130,7 +131,7 @@ conversation:                         # the per-chat state machine
   quiet_partial_seconds: 30           # DEC-132 (18 Nov): 30 s in every case, as NJT asked (was 15, DEC-068: after half an answer to a joint question)
   quiet_short_seconds: 30           # DEC-132 (18 Nov): 30 s in every case, as NJT asked (was 5); DEC-066: after a complete message (a full answer, an offer with model, price and quantity, a new price after our counter, acceptance or decline, a greeting or a question) the agent answers once the trader has been quiet this long; reading takes ~4-6 s, so ~5-8 s in all
   unknown_echo: pause_all             # an echo whose chat can't be told (no trader number or id: Meta's echoes name one, DEC-126) pauses every chat for takeover_pause_hours
-  echo_takeover_hours: 24             # DEC-099: a buyer's message from the Business app takes a chat over only if the trader wrote there within this many hours, or has an offer or question open; null: every one takes over
+  echo_takeover_hours: null           # DEC-184 (28 Nov; was 24, DEC-099): every buyer message from the Business app takes the chat over (buyers now open deals from the app); a number: only if the trader wrote there within this many hours, or has an offer or question open
   window_hours: 24                    # WhatsApp's customer service window: free text only within it (Meta)
   send_retries: 3                     # a failed send is retried this many times, then the draft shows "failed"
   hold_same_kind_minutes: 10          # DEC-058: holding replies go by kind (question, offer or photo, list), each quoting its message; one of the same kind within this many minutes covers the next. Replaces DEC-046's one a day per chat
@@ -190,6 +191,7 @@ guardrails:
                    "confirm", "done", "chalega", "lelenge", "le lo", "delivery", "dispatch", "pick up", "pickup",
                    "le lete hain", "le lunga", "lelunga", "ho jayega", "ho jaega", "fix hai", "pakki", "manjoor", "manzoor"]  # matched as words, any case
   takeover_pause_hours: 1             # DEC-159 (24 Nov; NJT asked on 21 Nov): a buyer's reply from the Business app pauses the agent in that chat for this long (was 12)
+  buyer_active_hours: 3               # DEC-185 (28 Nov): a new offer in a chat a buyer wrote in within this many hours is the buyer's (no question from the agent); null: off
   llm_reply_banned: ["we'll take", "we will take", "will take", "accept", "agree", "agreed", "promise", "guarantee",
                      "order", "book", "booked", "reserve", "sure", "definitely", "final", "zaroor", "bilkul", "fix"]  # DEC-046: more for replies the LLM wrote
 
@@ -487,4 +489,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.94.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.95.0"             # on every record, with the model, prompt version and config hash

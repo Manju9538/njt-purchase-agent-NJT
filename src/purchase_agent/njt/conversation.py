@@ -91,8 +91,8 @@ ANSWERS = {
     "cpu_tier": ("cpu_tier", " | ".join(get_args(CpuTier))), "cpu_gen": ("cpu_gen", "the generation, a number"),
     "ram_gb": ("ram_gb", "GB, a number"), "ram_type": ("ram_type", "ddr3 | ddr4 | ddr5"),
     "storage_gb": ("storage_gb", "GB, a number (1 TB = 1000)"), "storage_type": ("storage_type", "ssd | nvme | hdd"),
-    "condition": ("condition_norm", "grade_a | grade_b | as_is"), "working": ("working", "working | not_working"),
-    "screen_in": ("screen_in", "inches, a number"), "touch": ("touch", "touch | non_touch"),
+    "condition": ("condition_norm", "grade_a | grade_b | as_is | mixed"), "working": ("working", "working | not_working"),
+    "screen_in": ("screen_in", "inches, a number"), "touch": ("touch", "touch | non_touch | mixed"),
     "gpu_gb": ("gpu_gb", "GB of dedicated graphics, a number; 0 = none"), "price_kind": ("price_kind", "per_unit | lot"),
     "gst_terms": ("gst_terms", "plus_gst | incl_gst | cash"), "qty": ("qty", "pieces, a whole number"),
     "price": ("price_text", "the price as written"),
@@ -178,6 +178,12 @@ def _readiness(r: dict, st: dict) -> str:
 
 def _flags(record: dict) -> set[str]:
     return {f.strip() for f in (record.get("flags") or "").split(",") if f.strip()}
+
+
+def _named(record: dict) -> bool:
+    """An item the record names: a brand, a model or a processor (DEC-189: not a detail sent on its own)."""
+    e = record.get("extracted") or {}
+    return any(e.get(k) for k in ("brand", "model_raw", "cpu_tier"))
 
 
 AIO_WORDS = re.compile(r"\b(aio|all[\s-]*in[\s-]*one|chromebase|imac|one\s*desk)\b", re.IGNORECASE)
@@ -357,8 +363,10 @@ def _meant(field: str, value: str | None):
         except ValueError:
             return None
         return None if n < 0 else int(n) if field in WHOLE else n
-    if field == "touch":
-        return {"touch": True, "non_touch": False}.get(text)
+    if field == "touch":  # DEC-187: "touch and non-touch mixed" settles it: priced non-touch (DEC-117), flagged
+        return {"touch": True, "non_touch": False, "mixed": False}.get(text)
+    if field == "condition" and text == "mixed":  # DEC-187: grades mixed: As Is, the lower target (DEC-119), flagged
+        return "as_is"
     allowed = [a.strip() for a in ANSWERS[field][1].split("|")]
     if len(allowed) > 1:
         return text if text in allowed else None
@@ -706,7 +714,17 @@ class Conversation:
             if reopened:
                 r = {**r, "flags": _with_flag(r.get("flags"), "reopened")}
             self._save(prev, SUPERSEDED)
+        if not prev and self.carry and _named(r) and (loose := self._loose_detail(m)):
+            # DEC-189 (25 Nov: "A grade", then the offer two minutes later, and the grade was asked again): a detail the
+            # trader sent just before, naming no item, is this offer's; what the offer states wins (DEC-060)
+            r = self.carry(m, r, loose["record"]) or r
+            r = {**r, "flags": _with_flag(r.get("flags"), "detail_from_previous_message")}
+            self._save(loose, SUPERSEDED)
         status = HUMAN if prev and prev["status"] == HUMAN else status_for(r)
+        if status == OPEN and not prev and not _listed({"record": r}) and self._buyer_active(m.chat_id, m.sent_at):
+            # DEC-185 (25-26 Nov: the agent asked about offers a buyer was negotiating, once its pause ended): the buyer's
+            status = HUMAN
+            r = {**r, "reason": "; ".join(filter(None, [r.get("reason"), "a buyer is handling this chat"]))}
         after = None
         if status == ESCALATED and self._collects_first(r, prev):  # asked first, a person at the end (DEC-118)
             after, status = {"outcome": r.get("outcome"), "reason": r.get("reason") or ""}, OPEN
@@ -720,6 +738,31 @@ class Conversation:
         self._save(offer, status, **({} if status in ACTIVE else {"waiting": None}))  # an ended thread waits on nothing
         out.append(offer["record"])
         filed.append((offer["record"], offer["state"]))
+
+    def _loose_detail(self, m: Message) -> dict | None:
+        """DEC-189: the chat's offer, from conversation.loose_detail_minutes before this message, that names no item
+        (no brand, model or processor) and holds only details: the grade, GST terms or a quantity."""
+        within = timedelta(minutes=self.s.conversation.get("loose_detail_minutes", 10))
+        for o in reversed(self.store.offers(m.chat_id, (OPEN, ESCALATED))):
+            x = o["record"]
+            if _named(x) or not x.get("sent_at") or x.get("message_id") == m.message_id:
+                continue
+            if not timedelta(0) <= m.sent_at - datetime.fromisoformat(x["sent_at"]) <= within:
+                continue
+            e = x.get("extracted") or {}
+            if (x.get("condition") not in (None, "unknown") or (e.get("gst_terms") or "unknown") != "unknown"
+                    or x.get("qty") or e.get("qty")):
+                return o
+        return None
+
+    def _buyer_active(self, chat: str, at: datetime) -> bool:
+        """DEC-185: a buyer wrote in this chat from the Business app within guardrails.buyer_active_hours."""
+        hours = self.s.guardrails.get("buyer_active_hours")
+        if not hours or chat.startswith(guardrails.GROUP):
+            return False
+        since = at - timedelta(hours=hours)
+        return any(x.direction == "echo" and x.sent_at >= since
+                   for x in self.store.chat_messages(chat, at + timedelta(seconds=1), 60))
 
     def _quiet_for(self, m: Message, filed: list[tuple[dict, dict]], out: list[dict], asks: list) -> int:
         """DEC-066: how long the trader must be quiet before the agent answers, decided from this message. Short
@@ -885,9 +928,10 @@ class Conversation:
             return False
         changes = {ANSWERS[a.field][0]: v for a in result.answers
                    if a.field in fields and (v := _meant(a.field, a.value)) is not None}
-        return bool(changes) and self._apply(o, replied[-1], changes)
+        mixed = [f"{a.field}_mixed" for a in result.answers if a.field in fields and str(a.value).strip().lower() == "mixed"]
+        return bool(changes) and self._apply(o, replied[-1], changes, mixed)
 
-    def _apply(self, o: dict, m: Message, changes: dict) -> bool:
+    def _apply(self, o: dict, m: Message, changes: dict, flags: list[str] = ()) -> bool:
         """What the reply meant, laid over the offer as an answer would be, and priced again (DEC-076)."""
         before = o["record"].get("extracted") or {}
         reading = {k: None for k in ExtractedItem.model_fields} | {k: before[k] for k in READING_KEYS if k in before} | changes
@@ -897,6 +941,8 @@ class Conversation:
         if not new:
             return False
         new = {**new, "thread_id": o["thread_id"], "flags": _with_flag(new.get("flags"), "reply_interpreted")}
+        for flag in flags:  # DEC-187: "touch_mixed", "condition_mixed": for the buyer, on the Offers Log
+            new["flags"] = _with_flag(new["flags"], flag)
         self._save(o, SUPERSEDED)
         version = {"offer_id": new["record_id"], "chat_id": o["chat_id"], "thread_id": o["thread_id"], "status": "",
                    "record": new, "state": {**o["state"], "waiting": None}}
@@ -2112,9 +2158,12 @@ class Conversation:
         if any(v.get("location") or (v.get("extracted") or {}).get("location") for v in versions):
             known.add("location")
         asked = {f for r in self.store.outgoing(EVERY_SEND, chat) if r["reply_to"] in ids and r["action"] == "offer_hold"
-                 for f in (*lots.FACTS, "rate") if any(w and w in (r["text"] or "") for w in replies.LOT_FACTS[f].values())}
+                 for f in (*lots.FACTS, "rate", "photos") if any(w and w in (r["text"] or "") for w in replies.LOT_FACTS[f].values())}
         rate = ["rate"] if any(r.get("their_price_inr") is None for r in big) and "rate" not in asked else []
-        return rate + [f for f in lots.FACTS if f not in known and f not in asked]
+        # DEC-188: photos and the QC-done list, unless the trader sent pictures of it already
+        photos = [] if "photos" in asked or any(
+            (m := self.store.get_message(i)) and m.msg_type in ("image", "video") for i in ids) else ["photos"]
+        return rate + [f for f in lots.FACTS if f not in known and f not in asked] + photos
 
     def _said_in(self, chat: str, o: dict) -> set[str]:
         """28 Nov: the messages an item was said in: its offer's versions, and any offer of the chat with the same

@@ -271,7 +271,10 @@ CALL_HAPPENED = re.compile(
     r"|(i|you)\s+called\s+(you|me)|you\s+called|i\s+called"
     r"|(call|phone)\s+(pe|par|pr|me|mein|mai)\s+(baat|bola|bataya|batay[ae]|discuss|confirm|tay)\w*"
     r"|baat\s+(ho\s+)?(gayi|gai|gyi|ho\s+chuki|hui|huyi)|(call|phone)\s+(kiya|kia)\s+(tha|thha)"
-    r"|(call|phone)\s+aaya\s+tha|jaisa\s+(call|phone)\s+(pe|par)|jo\s+(call|phone)\s+(pe|par))",
+    r"|(call|phone)\s+aaya\s+tha|jaisa\s+(call|phone)\s+(pe|par)|jo\s+(call|phone)\s+(pe|par)"
+    # DEC-186 (25 Nov: "as we have talk on ..." wasn't caught): talk/talked/spoke, on or over a call, said any way
+    r"|(talk|talks|talked|talking|spoke|speak|discuss)\s+(on|over|in)\s+(the\s+)?(call|phone)"
+    r"|as\s+(we|i)\s+(have\s+|had\s+)?(talk|talked|spoke|discussed|discuss)\b|as\s+per\s+(call|phone|talk|discussion))",
     re.IGNORECASE)
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")  # an Indian mobile number
 CONTACT_WORDS = re.compile(r"\b(message|msg|whats\s*app|whatsapp|contact|ping|bhejo|bhej|dalo|daalo|send|call|connect|baat)\b",
@@ -449,7 +452,9 @@ LOT_FACTS = {"rate": {"en": "What's your rate?", "hi": "Rate kya hai?"},  # DEC-
              "gst": {"en": "Cash or with GST bill?", "hi": "Cash ya GST bill ke saath?"},
              "location": {"en": "Where is the material?", "hi": "Maal kahan hai?"},
              "full_lot": {"en": "Full lot only, or can we take part of it?",
-                          "hi": "Pura lot hi dena hai, ya kuch part bhi de sakte hain?"}}
+                          "hi": "Pura lot hi dena hai, ya kuch part bhi de sakte hain?"},
+             # DEC-188 (NJT's feedback, 23 Nov: photos and the QC-done list for a large lot): a large lot's, last
+             "photos": {"en": "Please share photos and the QC list.", "hi": "Photos aur QC list bhej dijiye."}}  # never "done": a commitment word
 LOT_FACTS_HEAD = {"en": "Meanwhile, please share:", "hi": "Tab tak ye bata dijiye:"}
 
 

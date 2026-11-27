@@ -25,6 +25,8 @@ OUTCOMES = {
 }
 FLAGS = {
     "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176
+    "touch_mixed": "touch and non-touch mixed (priced as non-touch)",  # DEC-187
+    "condition_mixed": "grades mixed (priced as As Is)",
     "gst_terms_from_memory": "GST terms from what the trader said earlier for all their stock",  # memory (24 Nov)
     "condition_from_memory": "grade from what the trader said earlier for all their stock",
     "item_not_in_message": "an item not in this message (from the chat's history)",

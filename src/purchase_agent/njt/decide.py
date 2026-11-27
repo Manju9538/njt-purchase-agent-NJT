@@ -25,15 +25,22 @@ class Rules:
     tolerance_pct: float
     large_lot_qty: int
     large_lot_value_inr: float
+    large_first: bool = False  # DEC-188: decide.large_lot_first facts: a large lot before any question (rule 7)
 
     @classmethod
     def from_settings(cls, s) -> Rules:
-        return cls(s.pricing.tolerance_pct, s.decide["large_lot_qty"], s.decide["large_lot_value_inr"])
+        return cls(s.pricing.tolerance_pct, s.decide["large_lot_qty"], s.decide["large_lot_value_inr"],
+                   (s.decide.get("large_lot_first") or "collect") == "facts")
 
 
 class Decision(NamedTuple):
     outcome: str
     tab: str  # the tab besides the Offers Log; OFFERS_LOG when it appears there only
+
+
+def _large(qty, unit_price_inr, rules: Rules) -> bool:
+    """Spec §9 rule 9: over decide.large_lot_qty units or decide.large_lot_value_inr in value."""
+    return bool(qty) and (qty > rules.large_lot_qty or (unit_price_inr or 0) * qty > rules.large_lot_value_inr)
 
 
 def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | None = None,
@@ -66,13 +73,17 @@ def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | No
         return Decision("needs_human", ESCALATIONS)
     if demand_match == "none":  # rule 6: every requirement row rules it out; no reply (D4)
         return Decision("not_in_demand", OFFERS_LOG)
+    if rules.large_first and _large(qty, unit_price_inr, rules):
+        # DEC-188 (23 Nov: a 500-unit offer went through three rounds of questions before reaching a buyer): with
+        # large_lot_first facts (DEC-143), a large lot goes to a buyer before any question, priced or not
+        return Decision("large_lot", ESCALATIONS)
     if status == "incomplete" or missing:  # rule 7: the agent asks (B2)
         return Decision("incomplete", OFFERS_LOG)
     if status == "reference_priced":  # a list row priced only by assuming what it left out: shown, never compared
         return Decision("reference_target", OFFERS_LOG)
     if status != "priced" or ratio is None:  # nothing to compare a price with
         return Decision("needs_human", ESCALATIONS)
-    if qty and (qty > rules.large_lot_qty or (unit_price_inr or 0) * qty > rules.large_lot_value_inr):
+    if _large(qty, unit_price_inr, rules):
         return Decision("large_lot", ESCALATIONS)  # rule 9: still priced, for the buyer
     if ratio <= 1:
         return Decision("at_or_below_target", WINNING)  # rule 10

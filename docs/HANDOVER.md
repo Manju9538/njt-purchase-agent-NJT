@@ -146,6 +146,9 @@ Every rule is a setting, with a comment saying what it does.
 | `decide.large_lot_qty`, `large_lot_value_inr`, `large_lot_first` | 100, 500000, facts | a text offer over either goes to a buyer at once, the trader asked only the lot's facts (collect: asked everything first) |
 | `conversation.quiet_window_seconds`, `quiet_short_seconds`, `quiet_partial_seconds` | 30, 30, 30 | how long the trader must be quiet before the agent answers |
 | `conversation.photo_offer_minutes` | 30 | a photo or video sent within this long after an offer goes on that offer's row |
+| `conversation.echo_takeover_hours` | null | every buyer message from the Business app pauses the agent in that chat; a number: only in a chat the trader wrote in within that many hours |
+| `guardrails.buyer_active_hours` | 3 | a new offer in a chat a buyer wrote in within this many hours is the buyer's: the agent asks nothing about it |
+| `conversation.loose_detail_minutes` | 10 | a detail sent on its own (the grade, GST terms, a quantity) this long before an offer is that offer's |
 | `conversation.night_hours`, `night_reply_minutes` | 21:00-08:00, 30 | at night a message the agent starts itself waits for the morning; an answer to a trader who wrote within 30 minutes goes |
 | `pricing.device_from_model` | on | a laptop line's model is read as a laptop, flagged |
 | `specs.enabled`, `specs.recheck`, `specs.lots` | on, on, off | the web spec check for text offers, and the trader asked once to recheck a mismatch; not for a lot's rows |

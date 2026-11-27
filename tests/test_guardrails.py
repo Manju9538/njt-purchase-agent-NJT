@@ -1332,6 +1332,24 @@ def test_a_reply_the_words_dont_settle_is_read_for_its_meaning(tmp_path, said, s
     if settled:
         now = c.offer()
         assert now["record"]["extracted"]["gpu_gb"] == 0 and "reply_interpreted" in now["record"]["flags"], now["record"]
+def test_a_mixed_answer_settles_its_question(tmp_path):
+    """DEC-187 (23 Nov: "touch or non-touch?" asked again after the trader said both were in the lot): "mixed" is an
+    answer the meaning check may give for touch and for the grade; it settles the question, priced on the agreed
+    default (non-touch; As Is), flagged for the buyer, never asked again. Invented messages."""
+    c = Chat(tmp_path)
+    c.talk.interpreter = reader(mix=("touch", "mixed"))
+    c.talk.carry = lambda m, r, before: {**r, "missing": "", "outcome": "above_band"}  # priced again, as the jobs do
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 14 inch 20 pcs 19k cash as is", [item(outcome="incomplete", missing="touch")])
+    assert _asks_for("touch", c.step(1)[-1]["text"])
+    c.sent(1)
+    c.says("reply", 2, "touch non touch mix hai", [{"item_index": None, "intent": "other", "outcome": "not_an_offer",
+                                                   "tab": "Offers Log"}])
+    again = c.step(3)
+    now = c.offer()
+    assert now["record"]["extracted"]["touch"] is False and "touch_mixed" in now["record"]["flags"], now["record"]
+    assert not any(_asks_for("touch", r["text"]) for r in again[1:]), again
+
+
 HP = dict(item=OTHER["item"], target_inr=14000.0, extracted={"brand": "HP", "model_raw": "840 G5", "price_text": "18k",
                                                               "gst_terms": "cash", "price_kind": "per_unit"})
 
@@ -1827,18 +1845,22 @@ def test_alert_quiet_hours(at, inside):
     assert quiet(NOW.replace(hour=hours, minute=minutes), ["21:00", "08:00"]) == inside
 
 
-@pytest.mark.parametrize("name, wrote_hours_ago, open_offer, taken", [
-    ("a quiet chat: an intro from the app", None, False, False),
-    ("the trader wrote two days ago", 48, False, False),
-    ("the trader wrote two hours ago", 2, False, True),
-    ("an open offer from two days ago", 48, True, True),
+@pytest.mark.parametrize("name, wrote_hours_ago, open_offer, hours, taken", [
+    ("a quiet chat: a buyer opens a deal from the app", None, False, None, True),  # DEC-184: every message takes over
+    ("the trader wrote two days ago", 48, False, None, True),
+    ("DEC-099's switch: an intro to a quiet chat", None, False, 24, False),
+    ("DEC-099's switch: the trader wrote two days ago", 48, False, 24, False),
+    ("DEC-099's switch: the trader wrote two hours ago", 2, False, 24, True),
+    ("DEC-099's switch: an open offer from two days ago", 48, True, 24, True),
 ])
-def test_a_buyers_message_takes_over_only_a_live_chat(tmp_path, name, wrote_hours_ago, open_offer, taken):
-    """DEC-099 (7 Nov): a buyer's message from the Business app pauses the agent only in a live chat; an intro to a
-    quiet chat ("this is NJT's new number, please save it") leaves the agent working there."""
+def test_a_buyers_message_takes_over_the_chat(tmp_path, name, wrote_hours_ago, open_offer, hours, taken):
+    """DEC-184 (28 Nov; reverses DEC-099's default): buyers now open deals from the Business app, and in a quiet chat
+    the agent answered the trader over them (16 of 46 buyer messages on 27 Nov set no pause): every buyer message
+    takes the chat over. DEC-099 (7 Nov) stays a switch (conversation.echo_takeover_hours): set, only a live chat."""
     from purchase_agent.core.message import Message
 
     c = Chat(tmp_path)
+    c.talk.s = c.s = c.s.model_copy(update={"conversation": {**c.s.conversation, "echo_takeover_hours": hours}})
     if wrote_hours_ago is not None:
         c.says("t", -wrote_hours_ago * 60, *(("Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item()]) if open_offer else
                                              ("Hi sir", [{"item_index": None, "intent": "other", "outcome": "not_an_offer",
@@ -2549,10 +2571,51 @@ def test_a_call_puts_the_offers_with_a_person(tmp_path):
     c.talk.on_echo(Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="NJT", sender_role="staff",
                            direction="echo", sent_at=at, text="As discussed on call, please send the photos", msg_type="text"), at)
     assert c.store.takeover_until(c.chat) and datetime.fromisoformat(c.store.takeover_until(c.chat)) > at
-    for said in ("baat ho gayi thi call pe", "As per our call", "phone pe bataya tha", "spoke on the phone"):
+    for said in ("baat ho gayi thi call pe", "As per our call", "phone pe bataya tha", "spoke on the phone",
+                 "as we have talk over the phone", "as we talk on call", "as per call same rate"):  # DEC-186: the last three
         assert replies.CALL_HAPPENED.search(said), said
-    for said in ("call me", "koi baat nahi", "5490 i5 8th 19k", "phone number bhejo"):
+    for said in ("call me", "koi baat nahi", "5490 i5 8th 19k", "phone number bhejo", "talk to you later", "i will call you"):
         assert not replies.CALL_HAPPENED.search(said), said
+
+
+def test_a_detail_sent_just_before_the_offer_is_its(tmp_path):
+    """DEC-189 (25 Nov: the grade came two minutes before the offer, on its own, and was asked again): a detail naming
+    no item (here the grade), sent within conversation.loose_detail_minutes before an offer, is that offer's; what
+    the offer states wins. Invented messages."""
+    c = Chat(tmp_path)
+
+    def carry(m, r, before):  # as the pipeline lays a reading over another (DEC-060), priced again
+        cond = r.get("condition") or before.get("condition")
+        missing = [f for f in (r.get("missing") or "").split(", ") if f and not (f == "condition" and cond)]
+        return {**r, "condition": cond, "missing": ", ".join(missing), "outcome": "incomplete" if missing else "above_band"}
+
+    c.talk.carry = carry
+    c.says("grade", 0, "A grade", [item(item="", outcome="needs_human", tab="Escalations", missing="device_type, brand, price", condition="grade_a",
+                                        extracted={"brand": None, "model_raw": None, "price_text": None})])
+    c.says("offer", 2, "Dell 5430 i5 12th 20 pcs 24k", [item(outcome="incomplete", missing="condition, working",
+                                                             condition=None)])
+    now = c.store.offers(c.chat, ("open",))[-1]["record"]
+    assert now["condition"] == "grade_a" and "detail_from_previous_message" in now["flags"], now
+    assert not any(_asks_for("condition+working", r["text"]) or _asks_for("condition", r["text"]) for r in c.step(3)),         c.store.outgoing(EVERY_SEND, c.chat)
+
+
+def test_a_new_offer_in_a_chat_a_buyer_is_handling_is_theirs(tmp_path):
+    """DEC-185 (25-26 Nov: three times the agent asked about an offer a buyer was negotiating, once its 1-hour pause
+    ended): a new offer within guardrails.buyer_active_hours (3) of a buyer's last message in the chat is the buyer's,
+    with no question from the agent; later on, the agent takes offers again. Invented messages."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    echo = Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="business app", sender_role="staff",
+                   direction="echo", sent_at=c.start, text="Sir share best price, high", msg_type="text")
+    c.store.add_message(echo)
+    c.talk.on_echo(echo, c.start)
+    c.says("o1", 90, "Dell 5491 i5 8th 8/256 15 pcs 17.5k cash", [item(outcome="incomplete", missing="condition", condition=None)])
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling"]
+    assert not [r for r in c.step(92) if r["action"] in ("ask_missing", "counter_at_target")]  # the 1-hour pause is over
+    c.says("o2", 300, "Dell 7490 i5 8th 8/256 10 pcs 19k cash", [item(item="Dell 7490 i5-8 8/256",
+           extracted={**item()["extracted"], "model_raw": "7490"}, outcome="incomplete", missing="condition", condition=None)])
+    assert "open" in [o["status"] for o in c.store.offers(c.chat, ("open",))]  # 5 hours on: the agent's again
 
 
 def test_an_faq_row_answers_in_njts_own_words(tmp_path):
@@ -2661,8 +2724,8 @@ def test_requirement_messages_one_deal_at_a_time_relevant_only_at_their_time(tmp
 
 
 @pytest.mark.parametrize("first, text, price, asked", [
-    ("facts", "HP 840 G7 i5 10th 600 pcs available, display checking", None, ["rate", "gst", "location", "full_lot"]),
-    ("facts", "HP 840 G7 i5 10th 600 pcs 14.5k with gst bill, full lot only", 14500.0, ["location"]),
+    ("facts", "HP 840 G7 i5 10th 600 pcs available, display checking", None, ["rate", "gst", "location", "full_lot", "photos"]),
+    ("facts", "HP 840 G7 i5 10th 600 pcs 14.5k with gst bill, full lot only", 14500.0, ["location", "photos"]),  # DEC-188: photos too
     ("collect", "HP 840 G7 i5 10th 600 pcs available, display checking", None, None),
 ], ids=["no price", "price and terms given", "asked first as before"])
 def test_a_large_lot_goes_to_a_buyer_at_once_with_one_message_for_its_facts(tmp_path, first, text, price, asked):

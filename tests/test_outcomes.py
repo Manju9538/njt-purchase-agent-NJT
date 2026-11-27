@@ -60,6 +60,16 @@ def test_outcome_and_tabs(status, facts, outcome, tab):
     assert shown_in == (set() if hidden else {OFFERS_LOG, tab})
 
 
+@pytest.mark.parametrize("first, outcome", [(True, "large_lot"), (False, "incomplete")])
+def test_a_large_lot_goes_to_a_buyer_before_any_question(first, outcome):
+    """DEC-188 (23 Nov: a 500-unit offer was asked three rounds of questions before it counted as a large lot): with
+    decide.large_lot_first facts (DEC-143), a lot over the size is a large lot before rule 7 asks anything, priced or
+    not; collect keeps rule 7 first."""
+    rules = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000, large_first=first)
+    assert decide("incomplete", rules=rules, missing=["touch", "price"], qty=500).outcome == outcome
+    assert decide("incomplete", rules=rules, missing=["touch"], qty=20).outcome == "incomplete"  # a small one is asked
+
+
 def test_the_sheet_reads_in_plain_words():
     """DEC-069 (26 Oct): buyers read the sheet; decision numbers, setting names and codes mean nothing to them.
     Every column they read is in words: outcomes, flags, missing details, reasons, next steps, lost reasons."""
