@@ -26,7 +26,7 @@ from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
-from purchase_agent.njt import lot_workbook, lots, specs
+from purchase_agent.njt import lot_workbook, lots, replies, specs
 from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
@@ -197,6 +197,17 @@ class Pipeline:
             demand_hash=self.demand.source_hash if self.demand else "",
         )
 
+    def _mail(self, m: Message, versions: dict) -> Record | None:
+        """DEC-176: the trader wrote an email address, or says they sent (or will send) something by email: a row on
+        Escalations for a person (check the inbox, note the address). Never when they ask for ours (DEC-175)."""
+        kind = replies.mail_mention(m.text or "")
+        if not kind:
+            return None
+        address = replies.EMAIL_ADDRESS.search(m.text or "")
+        reason = (f"wrote an email address: {address[0]}" if kind == "trader_email" else
+                  f"says they sent, or will send, something by email (NJT's purchase email: {replies.NJT_EMAIL})")
+        return Record(**self._base(m, "-mail"), **versions, status="needs_human", reason=reason, flags=kind)
+
     def _failed(self, m: Message, suffix: str, what: str, e: Exception, **extra) -> Record:
         return Record(**{**self._base(m, suffix), "model": self.s.llm.model, "prompt_version": PROMPT_VERSION,
                          "status": "needs_human", "reason": f"{what} failed: {type(e).__name__}: {e}"[:300], **extra})
@@ -248,18 +259,21 @@ class Pipeline:
         ex = result.parsed
         versions = dict(model=result.model, prompt_version=result.prompt_version, intent=ex.intent,
                         asks=[a.model_dump() for a in ex.asks])
+        mail = self._mail(m, versions)  # DEC-176: an email address, or something sent by email: Escalations
         if not ex.items:
             status = "needs_human" if ex.intent in ITEM_INTENTS else "not_an_offer"
             reason = f"{ex.intent} but no items extracted" if status == "needs_human" else ""
             if status == "needs_human" and list_items:  # "stock list attached": the offer is the list, read above
                 status, reason = "not_an_offer", "the offer is the attached list"
-            return records + [Record(**self._base(m), **versions, status=status, reason=reason)]
+            if mail and status == "not_an_offer":
+                return records + [mail.model_copy(update={"record_id": m.message_id})]  # the message's one record
+            return records + [Record(**self._base(m), **versions, status=status, reason=reason)] + ([mail] if mail else [])
         # Record ids use the item's position, not the LLM's item_index, so they can't collide.
         over = self.s.decide.get("text_list_over_items")
         text_list = not list_items and bool(over) and len(ex.items) > over
         batch = not list_items and any(normalise(it, self.s.pricing).lot_price_inr is not None for it in ex.items)
         if text_list or batch:  # a lot pasted as text, or priced as a whole: quoted on the Lots tab (DEC-061, DEC-094)
-            return records + self._text_lot(m, ex.items, versions, text_list)
+            return records + self._text_lot(m, ex.items, versions, text_list) + ([mail] if mail else [])
         items, from_memory = _with_standing(ex.items, standing)
         caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(items, start=1)]
         caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, *from_memory[i]]))}) if from_memory[i] else r
@@ -268,7 +282,7 @@ class Pipeline:
             caption = [_not_in_message(r, it, m) for r, it in zip(caption, ex.items)]
         if list_items:  # an offer in a list's caption: kept, and marked, as it may repeat one of the list's rows
             caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, "caption_with_list"]))}) for r in caption]
-        return records + caption
+        return records + caption + ([mail] if mail else [])
 
     def _text_lot(self, m: Message, items: list, versions: dict, text_list: bool) -> list[Record]:
         """DEC-094: a lot written as text (a list of more than text_list_over_items items, or a price for the whole

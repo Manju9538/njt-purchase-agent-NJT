@@ -91,6 +91,38 @@ def test_every_inbound_message_gets_a_record(monkeypatch, failure):
         assert all(r.message_id == m.message_id and r.outcome and r.tab for r in records), records
 
 
+@pytest.mark.parametrize("text, items, kind", [
+    ("mail kar diya sir, check kar lo", 0, "mail_sent"), ("abc.trader@example.com", 0, "trader_email"),
+    ("5490 i5 8th 8/256 17k, full list sent on your mail", 1, "mail_sent"),
+    ("aapka email id kya hai", 0, None), ("Hp t640 Barebone @1770 tax paid", 0, None),
+])
+def test_a_mail_mention_goes_to_escalations(monkeypatch, text, items, kind):
+    """DEC-176 (28 Nov): a trader who writes an email address, or says they sent (or will send) something by
+    email, gets a row on Escalations saying what to do (note the address; check the inbox), as well as the offer it
+    came with; a message that is only that has it as its one record. Asking for our email isn't it (DEC-175 answers),
+    nor a price written "@1770". Invented messages."""
+    from purchase_agent.njt.decide import ESCALATIONS, route
+
+    def fake_extract(llm, message, context, per_call, asked=None, background=None):
+        return SimpleNamespace(parsed=MessageExtraction(intent="new_offer" if items else "other",
+                                                        items=[ExtractedItem(**ITEM)] * items, asks=[]),
+                               from_cache=True, model="stub", prompt_version="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract", fake_extract)
+    settings = get_settings()
+    pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=None, demand=Demand.load(SYNTHETIC / "to_purchase.csv", settings.demand))
+    m = _messages()[0].model_copy(update={"message_id": "mail", "text": text})
+    records = pipe.process(m, [])
+    mailed = [r for r in records if {"trader_email", "mail_sent"} & set(r.flags.split(", "))]
+    if kind is None:
+        assert not mailed, records
+        return
+    [r] = mailed
+    assert (r.flags, r.outcome, r.tab, len(records)) == (kind, "needs_human", ESCALATIONS, items + 1), records
+    [row] = route([r.model_dump()])[ESCALATIONS]
+    assert row["suggested_next_step"] and ("abc.trader@example.com" in row["reason"]) == (kind == "trader_email"), row
+
+
 def test_live_webhooks_get_records(monkeypatch, tmp_path):
     """The live path on Meta's Cloud API (DEC-124, DEC-126): every trader message in Meta's webhook bodies gets a
     record, once: text (sent twice), a photo, a PDF whose download fails, a good message beside one without an id, a

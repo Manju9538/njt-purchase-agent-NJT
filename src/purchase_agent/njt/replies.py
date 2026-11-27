@@ -185,9 +185,36 @@ EMAIL_ASKED = re.compile(
     r"|(e-?mail|mail)\s*(kya|kaun\s*sa|konsa|batao|bataiye|btao)\b"  # "mail kya hai", "email batao"
     rf"|{_YOUR}\s*(company\s*)?(details|detail)\b)"  # "your details", "aapki company details" (not "for your info")
     r"|\b(e-?mail|mail)\s*\?", re.IGNORECASE)  # "email?"
-EMAIL_YOURS = re.compile(rf"\b{_YOUR}\s*((e-?mail|mail|gmail)|(company\s*)?(details|detail))\b", re.IGNORECASE)
-EMAIL_THEIRS = re.compile(r"@|\b(my|mera|meri|mere|hamara|hamari|humara|on|to|par|pe|in)\s*(e-?mail|mail|gmail)\b"
+# "your email" asks for it; "on your email", "to your mail" says something went there (DEC-176)
+EMAIL_YOURS = re.compile(rf"(?<!\bon )(?<!\bto )(?<!\bin )(?<!\bat )\b{_YOUR}\s*((e-?mail|mail|gmail)|(company\s*)?(details|detail))\b",
+                         re.IGNORECASE)
+# an email address written out ("@ 18000", "@17.5k" are prices, not addresses)
+EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+_MAIL = r"(e-?\s?mail|mail|gmail|inbox)"
+# DEC-176: a trader saying they sent, or will send, something by email ("mail kar diya", "sent on mail", "check mail")
+MAIL_SENT = re.compile(
+    rf"\b{_MAIL}\s*(kar|kr|kiya|kia|kardiya|krdiya|kardia|krdia|kar\s*diya|kr\s*diya|kar\s*di|kr\s*di|kar\s*dia|kar\s*dunga|"
+    rf"kr\s*dunga|kar\s*denge|karunga|karta|karte|bhej|bheja|bheji|sent|send\s*kar|share\s*kar|forward)"
+    rf"|\b(sent|send|sending|shared|share|sharing|forwarded|forward|dropped|bhej|bheja|bheji|bhejta|bhejunga|bhejenge)\b"
+    rf".{{0,30}}?\b(on|to|in|via|by|through|over|pe|par|per)\s*(your\s*|ur\s*|aapke\s*|apke\s*|the\s*|my\s*|ek\s*)?{_MAIL}\b"
+    rf"|\b{_MAIL}\s*(pe|par|per)\s*(bhej|send|sent|share|dekh|check|hai|h\b)"
+    rf"|\b(check|chk|dekh\s*lo|dekh\s*lijiye|dekhiye|see|open)\s*(your\s*|ur\s*|the\s*|apna\s*|aapka\s*)?{_MAIL}\b"
+    rf"|\bmailed\b|\b(will|i'?ll|shall|i\s*will)\s*(e-?\s?mail|mail)\b", re.IGNORECASE)
+EMAIL_THEIRS = re.compile(rf"{EMAIL_ADDRESS.pattern}|\b(my|mera|meri|mere|hamara|hamari|humara|on|to|par|pe|in)\s*(e-?mail|mail|gmail)\b"
+                          r"|\b(on|to|in|at)\s*(your|ur|aapke|apke)\s*(e-?mail|mail|gmail)\b"
                           r"|\b(e-?mail|mail|gmail)\s*(pe|par|se|kar|karunga|karta|kiya|bheja|sent)\b", re.IGNORECASE)
+
+
+def mail_mention(text: str) -> str | None:
+    """DEC-176: "trader_email" when the trader writes an email address (theirs: a buyer asked for it, or they give
+    it), "mail_sent" when they say they sent or will send something by email; None otherwise, and None when they
+    ask for ours (DEC-175 answers that). Either goes to Escalations for a person."""
+    text = text or ""
+    if email_asked(text):
+        return None
+    if EMAIL_ADDRESS.search(text):
+        return "trader_email"
+    return "mail_sent" if MAIL_SENT.search(text) else None
 
 
 def email_asked(text: str) -> bool:

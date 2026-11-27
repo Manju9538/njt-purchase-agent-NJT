@@ -193,6 +193,10 @@ _NEXT_STEP = {
     "attachment_linked": "Open it (the link) and reply to the trader yourself: the reason says what it is and why the "
                          "agent couldn't use it",
     "needs_human": "Check the message and what was read from it",
+    "trader_email": "The trader wrote an email address (in the reason): note it on the Traders tab (memory_notes), "
+                    "and reply to them yourself if it came with a request",  # DEC-176
+    "mail_sent": "The trader says they sent, or will send, something by email: check the purchase inbox and reply "
+                 "to them yourself",  # DEC-176
     "llm_low_confidence": "Check what was read from the message",
     "price_out_of_range": "Check the price: it is outside the plausible range",
     "impossible_config": "CPU and RAM don't go together: confirm with the trader",

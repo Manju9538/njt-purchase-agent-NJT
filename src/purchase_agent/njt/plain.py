@@ -21,8 +21,10 @@ OUTCOMES = {
     "document_unreadable": "File couldn't be opened", "document_not_offer": "Paperwork, not an offer",
     "document_read": "List read", "deleted": "Deleted message",
     "group_member_unlisted": "Group member not on the group's row",
+    "trader_email": "The trader's email address", "mail_sent": "Sent by email",  # DEC-176
 }
 FLAGS = {
+    "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176
     "gst_terms_from_memory": "GST terms from what the trader said earlier for all their stock",  # memory (24 Nov)
     "condition_from_memory": "grade from what the trader said earlier for all their stock",
     "item_not_in_message": "an item not in this message (from the chat's history)",
