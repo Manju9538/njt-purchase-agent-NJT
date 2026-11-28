@@ -30,6 +30,7 @@ For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code as committed
 | The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` (set on the server since 14 Nov) |
 | The data capture's upload key: a user that may only add files to Vero's bucket (no delete) | the developers (Vero) | `.env`: `CAPTURE_AWS_ACCESS_KEY_ID`, `CAPTURE_AWS_SECRET_ACCESS_KEY`, and `CAPTURE_SHIP_ENABLED=true` on the server only (anywhere else the records stay on that machine, so a laptop's or test run never reaches the bucket). Without the key the records still go to the server's disk and wait there; the bucket refuses the server's own role, so nothing is uploaded |
 | A GitHub login that may read NJT's repository (a personal access token, or a deploy key on the server) | GitHub | asked for by `git pull` when updating (section 7) |
+| NJT's internal MCP key, for the ERP's pricing API (only when `erp_pricing.source` is `erp`) | the ERP's MCP Settings | `.env`: `ERP_MCP_API_KEY` |
 
 `.env` sits in the code folder. The sending switch is there too: `AGENT_SENDING_ENABLED=true` only when the agent should send. So are the test numbers that still get messages while `channel.live_sending` is off: `ALLOWED_TEST_RECIPIENTS`, with the country code, separated by commas (kept out of the code).
 
@@ -141,6 +142,19 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 | `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to the agent's maintainers |
 | No `telemetry: on` line at a start | `TELEMETRY_TOKEN` is missing from `.env`: the agent runs, but the developers see nothing |
 | A trader's offer went to Escalations | The Escalations row's reason, what the agent collected and the suggested next step say why |
+| Control tab: `Webhooks: no message or status from Meta since …` or `… no delivery status back` | Meta may have stopped sending: `uv run python -m purchase_agent.webhook.subscriptions show`, and check the app is on the WhatsApp account's subscribed apps |
+| Control tab: `Webhooks: the agent's app isn't on the WhatsApp account's subscribed apps` | Meta sends the agent nothing: subscribe the app to the account again (`POST /<waba_id>/subscribed_apps` with the system user's token) |
+| Control tab: `Webhooks: Meta account changes: …` | Someone changed the WhatsApp account (a number added, the phone link changed): check the purchase number still sends to the agent |
+| Control tab: `ERP: … our engine prices meanwhile` | The ERP's pricing API didn't answer, or answered something else; the engine prices every offer until it does. Check erp.newjaisa.com and `ERP_MCP_API_KEY` |
+| Escalations: `ERP value missing` | A model, processor, RAM or storage the ERP has no price for; its offers are priced by the engine. NJT adds the value in the ERP; the row then says so |
+
+## 8a. Switching on the ERP's prices
+
+1. NJT deploys the pricing API in its ERP (NJ-P1-Features, `api/agent_pricing.py` and `doctype/item_wizards/shopify_price_core.py`). Nothing to configure there: it takes the internal MCP's key.
+2. `ERP_MCP_API_KEY` in the server's `.env` (the internal MCP's key).
+3. `erp_pricing.source: erp` in `config/njt.yaml`; restart the agent.
+4. Check: the Offers Log's `price_source` says `ERP` on priced offers; no `ERP:` warning on the Control tab; new values the ERP lacks appear on Escalations as `ERP value missing`.
+5. Back to the engine at any time: `erp_pricing.source: engine` and a restart.
 
 ## 9. On a laptop, for testing
 

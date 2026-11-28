@@ -1,6 +1,64 @@
 # Pricing logic
 
-**Being replaced as the main source (28 Nov 2026):** target prices are to come from NJT's ERP, through an API inside the ERP on its own calculation. What this page describes stays, unchanged, as the fallback when the ERP can't price an offer.
+An offer's target price has two possible sources. **NJT's ERP** prices it when `erp_pricing.source` is `erp` (built 28-29 Nov 2026; off until NJT has deployed its pricing API and checked its prices). **The agent's own engine**, which reproduces NJT's Target-ROCE sheets, prices everything the ERP can't, and everything while the switch is off. The Offers Log's `price_source` column says which priced each offer, and why the engine did when the ERP is on.
+
+## Target prices from NJT's ERP (DEC-195 to DEC-211)
+
+### Where the price comes from
+
+An API inside NJT's ERP app (`nj_p1_features/nj_p1_features/api/agent_pricing.py`) prices an offer given by its attributes, whether or not an Item exists for that configuration. It uses the ERP's own calculation, the one its Item Wizard uses for Shopify (`doctype/item_wizards/shopify_price_core.py`, `sum_shopify_price`):
+
+- **The column:** each value is read in the item group's column: `laptop_value` for Laptops, Chromebooks and MacBooks, `desktop_value` for every other group.
+- **The sum:** the processor's, RAM's and storage's values (Item Attribute values, by name), plus the model's. The model's value is the MODEL attribute's value when it isn't 0, else the Models record's `model_price`.
+- **RAM:** for an Intel processor of 5th gen or later, a RAM row that isn't DDR4 is priced on its "<size> DDR4" row, when that row has a value. This is the ERP's own rule, kept as it is (DEC-199).
+- **Strict:** no price is returned when a required processor, RAM, storage, model or DDR4 row is missing or 0. The checks are those of the ERP's `get_item_price`, whose helpers the API uses. Each error names the value, so it can be added in the ERP.
+- **The selling price** is the ERP's own: (buy x (1 + GST) + C) / K, rounded up to the next hundred minus 1, with the item group's K and C. The agent shows it but doesn't use it.
+
+The API has two read-only methods. Both take the key in an `X-Purchase-Agent-Key` header: the internal MCP's key, or `purchase_agent_api_key` from the site config when one is set.
+
+- **`price_offers(offers)`** prices one offer, or a stock list of up to 500, in one call. Each offer is `{ref, item_group, model, attributes: [{attribute, attribute_value}]}`. The answer has the shape of `get_item_price`: `status`, `base_cost`, `selling_price`, the components, the errors and the factors used.
+- **`pricing_values()`** lists the processor, RAM, storage and model names the ERP holds. Each name says whether it carries a value in the laptop and the desktop column; the values themselves are never returned. A model also carries its group, its brand and how many Items use it.
+
+Moving the sum into `shopify_price_core.py` left the website's prices unchanged. Before and after gave the same total and breakup on 280 sampled Items and 5,000 generated ones, and the API gave the same prices as `get_item_price` on every Item that method prices.
+
+### The target
+
+- **As Is target:** the ERP's buy price, GST included, is the As Is quote. The cash target is that quote / `pricing.cash_gst_factor`, as for the engine's quote (DEC-054).
+- **Grade A:** the engine's target, until NJT adds Grade A to the ERP (DEC-198, flagged `grade_a_from_engine`). A Grade A offer the engine can't price goes to a person.
+
+### Naming an offer as the ERP does (`njt/erp_map.py`)
+
+The agent turns an offer's fields into the ERP's names, read from `pricing_values` once an hour and kept on disk (`erp_pricing.names_cache`). Each field tries names that mean the same thing, and takes the first the ERP holds with a value in the item group's column. When none has one, that value is named for NJT to add; another row never stands in.
+
+- **Item group:** from the device. A laptop is Laptops, or Chromebooks or MacBooks by its brand and model; a desktop is Desktops; an all-in-one is AIO. Only the price column matters for the As Is price.
+- **Processor:** Intel Core as "Core i5 - 8th Gen", matched without case. A Ryzen goes on its series' row ("AMD Ryzen 5 - 5000 Series"), else on its plain Ryzen row, flagged. Core M, Pentium and Celeron go on their own rows. A processor the agent's reading has no name for (a newer Intel) is named for NJT and priced by the engine.
+- **RAM:** for Intel 5th gen and later, the "<size> DDR4" row, the row the ERP's rule ends on and its strict check requires. Otherwise the stated type's row, or the plain row when none was stated. DDR5 counts at DDR4 rates for now (DEC-172).
+- **Storage:** by drives, pairs included ("500 GB-256 GB SSD"). A size stated with no type is read as DEC-022 reads it. An NVMe goes on the SSD row, flagged.
+- **Model:**
+  - Matched by its core, the agent's model key, with the ERP's short forms read ("EB", "PB").
+  - Then by variant: the touch answer, and form factors such as SFF, Tiny, Tower, Fullset and AIO.
+  - Then the processor's own row, when the ERP keeps one ("(I5)"); never another processor's row.
+  - A tie goes to the spelling most of NJT's Items carry.
+  - A row with another variant is flagged.
+
+### When the engine prices instead (DEC-196, DEC-209)
+
+- **A barebone** (no RAM or no disk) is priced by the engine and raises nothing for NJT.
+- **No model named:** while the ERP prices, the model is asked once, in the first question message, and only when the trader named none ("Which model is it, sir?", DEC-210). Not answered, the engine prices the offer and it is never asked again.
+- **A value the ERP lacks** (a model, processor, RAM or storage row missing or at 0): the engine prices the offer, and the value is one Escalations row, "ERP value missing". That row counts the offers waiting on it, keys a model by its core however the trader spelt it, and says what NJT can do. It closes itself once the ERP holds the value.
+- **The ERP not answering** (`erp_pricing.timeout_seconds`): the engine prices the offer, and the Control tab says so.
+- **An offer still missing details** is the engine's to ask about first. The ERP is asked once the engine can price it, or can't (Ask NJT); an all-in-one, which the engine can't price, is priced this way.
+
+### Lots
+
+A stock list's rows go to the ERP in one call before they are priced (DEC-197). Each row is priced as it is, and on what the list's assumptions give it. The quotation's Price Source column says, per line, whether the ERP or the engine priced it, or whether it was a fixed value. An i3 of 5th gen or older counts at `lots.old_i3_unit_inr` a unit, whichever source (DEC-201).
+
+## The engine's rules that changed alongside
+
+- **DDR4 and DDR5 on 12th and 13th gen** are both valid, each at its own rate (`pricing.ddr4_and_ddr5_gens`, DEC-168). The old Proposal Form's check still applies elsewhere: DDR4 on 8th to 11th gen, DDR5 from 14th, no DDR5 below 8th.
+- **A single i3 of 5th gen or older** is not bought. It stays on the Offers Log, and the trader hears "Sorry sir, we don't buy i3 5th gen and older." (`lots.old_i3_max_gen`, DEC-201, DEC-210).
+
+## The engine (Target-ROCE)
 
 How `njt/pricing.py` prices an offer with NJT's Target-ROCE model (DEC-019, DEC-031, DEC-033). Symbolic on purpose: every number is read from NJT's sheets at runtime. Updated 14 Nov 2026: details assumed after two asks, and lots.
 

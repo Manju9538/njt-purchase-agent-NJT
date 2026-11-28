@@ -120,7 +120,7 @@ What the log tells you:
 | Pushes | requirement messages sent (section 2b): each trader at most once in 3 days, at their hour, urgent rows first and marked (Urgent) | read |
 | Autonomy | how much the agent handled against how much went to a person | read |
 | PO Tracking | PO and goods deadlines from To Purchase | read |
-| Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
+| Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version; `sources_warning` says what needs a look: NJT's files, the ERP not answering, the webhooks (no message or status from Meta, the app off the WhatsApp account, an account change) | NJT |
 
 The Offers Log's last column, `price_source`, says whose target an offer has: NJT's ERP, or the engine and why. While the ERP prices (`erp_pricing.source: erp`), each value it lacks is one Escalations row ("ERP value missing"), counting the offers that waited on it, and says when it was added.
 
@@ -134,6 +134,12 @@ Every rule is a setting, with a comment saying what it does.
 |---|---|---|
 | `channel.live_sending` | on (every trader, 18 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
 | `channel.pilot_traders_only` | off (every trader, 18 Nov) | on: replies only to traders ticked `pilot` (everyone is still recorded) |
+| `erp_pricing.source` | engine | `erp`: an offer's As Is target is NJT's ERP's price, through its pricing API (`docs/pricing_logic.md`); the engine prices the rest. Switch on once NJT has deployed the API and checked its prices; `ERP_MCP_API_KEY` in `.env` |
+| `erp_pricing.timeout_seconds`, `refresh_minutes`, `max_offers` | 8, 60, 500 | an ERP slower than this: the engine prices the offer; how often the ERP's names are read; a longer stock list goes in parts |
+| `watchdog.*` | on; 10:00-20:00, 3 h, 3 sends | the Control tab warns of a quiet day, of messages sent with no delivery status back, of the app off the WhatsApp account and of Meta's account changes |
+| `lots.old_i3_max_gen`, `old_i3_unit_inr` | 5, 500 | an i3 of this generation or older: in a lot, this a unit; alone, not bought ("we don't buy i3 5th gen and older") |
+| `pricing.ddr4_and_ddr5_gens` | 12, 13 | these generations take DDR4 or DDR5 |
+| `conversation.restated_item_minutes` | 60 | an item said again with no model and no price, within this of its offer (one at the recap too), is that offer |
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
 | `negotiation.max_holds` | 2 | "our rate stays" in a row before a person |
@@ -142,7 +148,7 @@ Every rule is a setting, with a comment saying what it does.
 | `conversation.finish_flow` | on | an offer reaches a person once, after the agent asked what it could and assumed what it may, with one closing message to the trader |
 | `decide.assume_after_asks` | As Is, non-touch, no graphics card, working, cash, no RAM, no SSD, 14" | what is assumed for a detail still missing after two asks |
 | `decide.max_asks`, `max_ask_rounds`, `max_idle_replies` | 2, 3, 2 | when the questions stop |
-| `decide.ask_first`, `ask_first_unnamed` | price, price_kind, condition, working, gst_terms, qty; device_type, brand, cpu_tier | asked first, the rest once the trader answers (DEC-154); `[]` asks everything at once |
+| `decide.ask_first`, `ask_first_unnamed` | which_model (while the ERP prices), price, price_kind, condition, working, gst_terms, qty; device_type, brand, cpu_tier | asked first, the rest once the trader answers (DEC-154); `[]` asks everything at once |
 | `decide.ask_timeout_hours`, `lost_after_hours` | 12, 48 | no answer to a question: a person; no reply after a counter: Lost |
 | `pricing.price_kind_by_size_inr`, `price_kind_in_band` | 20000, 50000; assume | a price that doesn't say per piece or for the lot: per piece below the first, for the lot above the second; between, per piece (for the lot only when that gives at least 8,000 a piece and per piece would be over twice the target) |
 | `decide.large_lot_qty`, `large_lot_value_inr`, `large_lot_first` | 100, 500000, facts | a text offer over either goes to a buyer at once, the trader asked only the lot's facts (collect: asked everything first) |
@@ -150,7 +156,7 @@ Every rule is a setting, with a comment saying what it does.
 | `conversation.photo_offer_minutes` | 30 | a photo or video sent within this long after an offer goes on that offer's row |
 | `conversation.echo_takeover_hours` | null | every buyer message from the Business app pauses the agent in that chat; a number: only in a chat the trader wrote in within that many hours |
 | `guardrails.buyer_active_hours` | 3 | a new offer in a chat a buyer wrote in within this many hours is the buyer's: the agent asks nothing about it |
-| `decide.max_questions`, `decide.ask_once` | 4; touch, graphics card, screen size | at most this many questions in one message; these details asked once, then the agreed default instead of a second ask |
+| `decide.max_questions`, `decide.ask_once` | 4; touch, graphics card, screen size, the model | at most this many questions in one message; these details asked once, then the agreed default instead of a second ask |
 | `autonomy.price_high` | auto | a price above the band hears "your price is high, please share your best price" before the agent's first counter |
 | `conversation.loose_detail_minutes` | 10 | a detail sent on its own (the grade, GST terms, a quantity) this long before an offer is that offer's |
 | `conversation.night_hours`, `night_reply_minutes` | 21:00-08:00, 30 | at night a message the agent starts itself waits for the morning; an answer to a trader who wrote within 30 minutes goes |
@@ -175,7 +181,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
-| `versions.pipeline_version` | 0.91.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.99.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -208,6 +214,8 @@ These are enforced in code and covered by tests:
 | `njt/memory.py`, `njt/holidays.py` | what the agent remembers about each trader, its checks, and promise reminders; Karnataka bank holidays from RBI |
 | `njt/extract.py`, `njt/prompts/` | what the model is asked, versioned |
 | `njt/normalise.py`, `njt/vocabulary.py` | cleaning fields; brands, processors, model lines |
+| `njt/erp_map.py`, `njt/erp_pricing.py` | an offer named as NJT's ERP names it; the ERP's price through its API, the engine for the rest, one Escalations row per value the ERP lacks |
+| `watchdog.py` | the watch on Meta's webhooks (the Control tab's warnings) |
 | `njt/pricing.py`, `njt/pricing_extras.py`, `njt/sources.py` | the Target-ROCE engine; Mac, Chromebook and graphics; NJT's files, checked and versioned |
 | `njt/demand.py`, `njt/decide.py` | To Purchase matching; outcomes and tabs |
 | `njt/specs.py`, `njt/lots.py`, `njt/lot_workbook.py` | the web spec check; lots: grouping, the inspection join, the model table, quotation lines and totals; the quotation workbook |
@@ -218,7 +226,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 531 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 624 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 
@@ -226,12 +234,12 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 |---|---|
 | `docs/DEPLOYMENT.md` | the server, installing, updating, troubleshooting |
 | `docs/reply_templates.md` | every message the agent can send, in English and Hinglish |
-| `docs/pricing_logic.md` | how the engine reproduces NJT's pricing, for offers and lots |
+| `docs/pricing_logic.md` | how an offer is priced: by NJT's ERP (the method, its fallbacks) and by the engine that reproduces NJT's sheets, for offers and lots |
 | `docs/WHATSAPP_TEMPLATES.md` | the templates Meta must approve (pushes, alerts) |
 
 ## 10. Not in this version
 
-- Target prices from NJT's ERP: being built (an API inside NJT's ERP on its own price calculation, which takes an offer's attributes and returns the target price; the current engine stays as the fallback, and every value the ERP lacks is raised for NJT to add). Until it is switched on, prices come from the master quotation sheet as described in `pricing_logic.md`.
+- Target prices from NJT's ERP are built but off (`erp_pricing.source: engine`): they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`) and its prices checked. Until then prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until NJT adds it to the ERP.
 - Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
