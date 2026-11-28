@@ -919,7 +919,7 @@ def _q(**kw):
     ({}, "Processor Type1", "CORE I5 - 8TH GEN"),  # the ERP's own spelling, matched without case
     ({}, "RAM Capacity", "8 GB DDR4"),  # 5th gen and later: the file's DDR4 row, nothing written
     ({"ram_type": "ddr3"}, "RAM Capacity", "8 GB DDR4"),  # the file's rule, whatever was written
-    ({"ram_gb": 32}, "RAM Capacity", "32 GB DDR4"),  # the plain row at 0 isn't a gap: the file uses the DDR4 row
+    ({"ram_gb": 32}, "RAM Capacity", "32 GB DDR4"),  # the plain row at 0 doesn't matter: the DDR4 row is used
     ({"cpu_gen": 4, "ram_gb": 4, "ram_type": "ddr3"}, "RAM Capacity", "4 GB DDR3"),
     ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd"}, "RAM Capacity", "8 GB"),  # AMD: the plain row
     ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd", "ram_type": "ddr4"}, "RAM Capacity", "8 GB DDR4"),
@@ -946,7 +946,7 @@ def test_erp_names_for_an_offer(kw, field, name):
 
 
 @pytest.mark.parametrize("kw, attribute, name, issue", [
-    ({"ram_gb": 12}, "RAM Capacity", "12 GB", "no_value"),  # neither row holds a value: the one there is named
+    ({"ram_gb": 12}, "RAM Capacity", "12 GB DDR4", "missing_in_erp"),  # 8th gen needs the DDR4 row: NJT adds it
     ({"cpu_tier": "celeron", "cpu_gen": None}, "Processor Type1", "Intel Celeron", "missing_in_erp"),
     ({"brand": "HP", "model": "ProBook 450 G7", "cpu_tier": "i7"}, "MODEL", "PB 450 G7", "no_value"),  # not the i5 row
     ({"brand": None, "model": "X999"}, "MODEL", "X999", "no_value"),  # the row is there at 0

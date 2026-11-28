@@ -322,9 +322,9 @@ def _ram(q: PriceQuery, processor: str | None, names: ErpNames, req: ErpRequest)
         req.flags.append("ram_ddr5_as_ddr4")
     gen = re.search(r"(\d+)(?:st|nd|rd|th)\s*Gen", processor or "", re.I)
     if gen and int(gen[1]) >= 5:
-        # The ERP's own rule: Intel 5th gen and later take the "<size> DDR4" row when it has a value, else the plain
-        # row, whatever type was written. Naming that row is the same price, without failing on a plain row at 0.
-        return _pick(names, RAM, [f"{gb} DDR4", gb], req.column, req)
+        # The ERP's own rule: Intel 5th gen and later are priced on the "<size> DDR4" row, whatever type was
+        # written, and NJT's strict check requires that row (its ram_ddr4_adjustment). Naming it is the same price.
+        return _pick(names, RAM, [f"{gb} DDR4"], req.column, req)
     if stated == "ddr4":
         return _pick(names, RAM, [f"{gb} DDR4"], req.column, req)  # sent by its type (DEC-199)
     if stated == "ddr3":
