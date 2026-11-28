@@ -73,7 +73,7 @@ def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | No
         return Decision("ask_njt", ESCALATIONS)
     if status == "impossible_config":  # rule 5, flagged impossible_config
         return Decision("needs_human", ESCALATIONS)
-    if demand_match == "none":  # rule 6: every requirement row rules it out; no reply (D4)
+    if demand_match == "none":  # rule 6: every requirement row rules it out
         return Decision("not_in_demand", OFFERS_LOG)
     if rules.large_first and _large(qty, unit_price_inr, rules):
         # DEC-188 (23 Nov: a 500-unit offer went through three rounds of questions before reaching a buyer): with

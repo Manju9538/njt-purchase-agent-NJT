@@ -44,10 +44,10 @@ class Requirement:
     device: str | None
     brands: frozenset[str]
     processors: tuple[Cpu, ...]
-    models: frozenset[str] = frozenset()  # model keys; on replenishment rows listed but not checked (D7)
+    models: frozenset[str] = frozenset()  # model keys; on replenishment rows listed but not checked (an open question for NJT)
     unmapped: tuple[str, ...] = ()  # processor spellings the mapping doesn't know: can't tell if they fit
     order_source: str = ""  # the row's Source: B2B, B2C, B2B/B2C
-    price_band: str | None = None  # "Price Range": kept, not matched (D5)
+    price_band: str | None = None  # "Price Range": kept, not matched
     qty: float | None = None
     created_at: str | None = None
     text: str = ""  # the row as written, for records: row numbers shift when NJT edits the tab
@@ -235,7 +235,7 @@ class Demand:
                 model_only = model_only or (model_fit is False and all_of(checks) is not False)
                 checks.append(model_fit)
             fits[r.req_id] = all_of(checks)
-        # Flags let a buyer find what rule 6 set aside: desktops while D3 is open, near misses on B2B models
+        # Flags let a buyer find what rule 6 set aside: desktops while they are off, near misses on B2B models
         flags = ("desktop_demand_off",) if device == "desktop" and not self.desktops_enabled else ()
         for wanted, result in ((True, "match"), (None, "partial")):
             if ids := tuple(i for i, f in fits.items() if f is wanted):
@@ -243,7 +243,7 @@ class Demand:
         return DemandMatch("none", (), flags + (("b2b_model_differs",) if model_only else ()))
 
     def _unchecked_models(self, ids: tuple[str, ...], model_k: str | None) -> tuple[str, ...]:
-        """D7: a replenishment row's model list isn't checked. Flag the item when only that lets it in."""
+        """A replenishment row's model list isn't checked. Flag the item when only that lets it in."""
         rows = [self._by_id[i] for i in ids]
         if all(r.type == "replenishment" and r.models and model_k not in r.models for r in rows):
             return ("requirement_models_not_checked",)

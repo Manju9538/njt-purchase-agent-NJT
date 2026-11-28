@@ -353,7 +353,7 @@ def roce_storage_key(label: str) -> tuple | None:
     return storage_key(label)
 
 
-# Written around a model, not part of it: labels, form factors (D9: NJT doesn't track them), "touch", the brand
+# Written around a model, not part of it: labels, form factors (NJT doesn't track them), "touch", the brand
 _MODEL_NOISE = {"mtm", "workstation", "laptop", "notebook", "touch", "model", "sff", "usff", "mt", "tiny", "micro",
                 "tower", "dell", "hp", "lenovo", "apple", "asus", "acer",
                 "retina", "4k", "5k"}  # display words are specs (guide rule 1): "iMac Retina 5K" is the iMac

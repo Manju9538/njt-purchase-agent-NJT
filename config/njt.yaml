@@ -139,7 +139,7 @@ negotiation:                          # TBC: all placeholders until NJT gives li
   ladder: [0.95, 1.00, 1.05]          # DEC-083: counter n = target × ladder[n-1], in the trader's GST terms, rounded down to 100, never above the walk-away; a step up only after the trader came down, else our rate stays. 0.95 and 1.05 (the walk-away) are defaults (TBC)
   max_agent_messages: 5               # DEC-086: a ceiling on counter messages per offer, the 3 steps and up to 2 holds; a trader still pushing after our best, or after max_holds holds in a row, goes to a person with the negotiation (Escalations, DEC-063)
   price_first: after_asks            # DEC-117 (agreed 13 Nov): an offer with no price of the trader's gets ours, on the ladder (its first step), once their rate was asked decide.max_asks times (after_asks); also as soon as they ask for ours (when_asked); never: a person (off). Needs conversation.finish_flow
-  climb_on_push: true                 # DEC-127 (Vishal, 17 Nov): a push on price without a number ("too low", "you tell me") climbs the ladder after two pushes: the first after each counter hears "What's your best price?", the second gets the next step; after our best, a person. false: DEC-083/086 as before ("What's your best price?" each counter, then "our rate stays")
+  climb_on_push: true                 # DEC-127 (17 Nov): a push on price without a number ("too low", "you tell me") climbs the ladder after two pushes: the first after each counter hears "What's your best price?", the second gets the next step; after our best, a person. false: DEC-083/086 as before ("What's your best price?" each counter, then "our rate stays")
   max_holds: 2                        # DEC-086: "our rate stays" in a row (the trader didn't come down) before a person; a hold uses no step. Asks don't count (DEC-034)
   walk_away_factor: null              # null → 1 + tolerance_pct/100
 
@@ -286,13 +286,13 @@ media:
   real_data_folder_id: "1j-u3e1qXOVblMCDXJUosvQskOg3QJzj-"  # DEC-103: the same folder. NJT's own media folder (the owner sets it). Live files go to gdrive_folder_id only when it equals this; on the fake, invented files only (Hard rule 5)
 
 pushes:                               # requirement pushes
-  enabled: true                       # DEC-164 (Vishal, 25 Nov): back on with memory (paused since 24 Nov, DEC-160); true: requirement messages go on the timing below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
+  enabled: true                       # DEC-164 (25 Nov): back on with memory (paused since 24 Nov, DEC-160); true: requirement messages go on the timing below (while serve runs), or by the command, only to traders ticked opted_in and agent_enabled. A trader who asks for the list still gets it
   every_days: 3                       # DEC-163 (NJT agreed, 25 Nov; was daily at 10:00, DEC-148): a trader gets the list at most once in this many days, counted from the last list they got (one they asked for too); after a pause the first round is spread over these days; none on Sundays and the holidays below (DEC-158: the next working day). 0: only by the command
   deal_hold_hours: 48                 # DEC-163, one deal at a time: no list while an offer of theirs still under way (open, Winning awaiting NJT, or with a person) had a message in this time
   default_hour: 10                    # DEC-163, at their time: India time, the hour a trader's list goes until their own is known
   their_time_min_days: 3              # DEC-163: their own hour (the hour they most often write) once they have written on this many days ...
   their_time_days: 30                 # ... within this many days
-  quiet_hours: ["21:00", "08:00"]     # DEC-163 (Vishal, 25 Nov; as the buyer alerts'): never in between; a trader whose hour falls inside gets it at the end (08:00)
+  quiet_hours: ["21:00", "08:00"]     # DEC-163 (25 Nov; as the buyer alerts'): never in between; a trader whose hour falls inside gets it at the end (08:00)
   greet_as: Sir                       # the name in the templates' greeting ("Good morning Sir ji!"); null: the Traders tab's name
   untagged_get_all: true              # a trader with no item group ticked gets every group's requirements
   new_only_priority: false            # true: the midday messages carry only High Priority requirements
@@ -310,7 +310,7 @@ pushes:                               # requirement pushes
   list_template: njt_requirement_list # DEC-142 (18 Nov): the requirement message one numbered line each: njt_requirement_list_<n>, n the lines shown (approved by Meta 18 Nov, marketing); null: the one-line templates below
   list_template_lines: 7              # the longest of them (njt_requirement_list_7)
   free_form_in_window: true           # DEC-142: a trader who wrote in the last 24 hours gets the same words as plain text (free); false: the template
-  full_list_on_reply: false           # DEC-127 (Vishal, 17 Nov): the full list only when the trader asks (LIST, or a question about what NJT is buying); true: also after their first reply to a list cut short (DEC-042)
+  full_list_on_reply: false           # DEC-127 (17 Nov): the full list only when the trader asks (LIST, or a question about what NJT is buying); true: also after their first reply to a list cut short (DEC-042)
   templates:                          # names as approved in Meta; see docs/WHATSAPP_TEMPLATES.md
     daily: njt_daily_requirements     # DEC-096: the 10:00 list
     new: njt_new_requirements         # DEC-096: 14:00 and 17:00
@@ -414,7 +414,7 @@ extraction:
   parallel_reads: 4                   # DEC-059: a jobs pass reads up to this many new messages at once, each its own LLM call with only its own chat as context; filing and replies stay one at a time, in order. 1: one by one
 
 timezone: Asia/Kolkata
-holidays:                             # Karnataka's bank holidays (NJT is in Bengaluru; Vishal, 25 Nov): no promise reminders and no requirement messages (DEC-158) on these days, nor on Sundays
+holidays:                             # Karnataka's bank holidays (NJT is in Bengaluru; 25 Nov): no promise reminders and no requirement messages (DEC-158) on these days, nor on Sundays
   # RBI's list for its Bengaluru regional office (Negotiable Instruments Act; not 1 April, the banks' own closing of
   # accounts), checked 25 Nov 2026. A fallback: the agent fetches each year's list itself (njt/holidays.py, holiday_check)
   "2026-01-15": Makara Sankranti
@@ -439,7 +439,7 @@ holidays:                             # Karnataka's bank holidays (NJT is in Ben
   "2026-11-10": Diwali (Bali Pratipada)
   "2026-11-27": Kanakadasa Jayanthi
   "2026-12-25": Christmas
-holiday_check:                        # RBI's published bank holidays, fetched by the agent (Vishal, 25 Nov)
+holiday_check:                        # RBI's published bank holidays, fetched by the agent (25 Nov)
   every_days: 14                      # at most this often; only a missing year is fetched (this year's; from 1 December next year's)
   office: Bengaluru                   # RBI's regional office whose list applies
 
@@ -481,28 +481,28 @@ capture:                              # the data capture (logging design, 23 Nov
   destinations:                       # the buckets the shipper uploads to; enabled: false stops one (its files stay local)
     - {name: vero, bucket: vero-njt-capture, region: ap-south-1, prefix: "", enabled: true}  # Vero's bucket
   ship_every_seconds: 300
-  backup_days: 2                      # Vishal, 26 Nov: the database's daily copy (serve.backup_dir) also to each destination's backups/, gzipped, with no retention; the bucket's lifecycle rule on backups/ deletes each after 2 days (the key can't delete). 0: the copies stay on the server only
+  backup_days: 2                      # 26 Nov: the database's daily copy (serve.backup_dir) also to each destination's backups/, gzipped, with no retention; the bucket's lifecycle rule on backups/ deletes each after 2 days (the key can't delete). 0: the copies stay on the server only
   backlog_warn_hours: 3               # a warning when the oldest file not yet shipped is older
   disk_warn_gb: 2                     # a warning when free disk drops below
   shape_at: "02:00"                   # India time: the daily tables
   reshape_days: 7                     # the tables are rebuilt this many days back, for late statuses and edits
 
 memory:                               # per-trader memory (design 24 Nov 2026): what a trader told us that matters later, dated, from the message it came from
-  enabled: true                       # DEC-164 (Vishal, 25 Nov): on: updated after each quiet chat, read by the reader and the drafted replies
+  enabled: true                       # DEC-164 (25 Nov): on: updated after each quiet chat, read by the reader and the drafted replies
   model: gpt-6-luna                   # the writer's model: 15/15 invented scenarios right, as llm.model (eval/memory_eval.py, 25 Nov)
   quiet_minutes: 10                   # a chat is updated once the trader has been quiet this long, after the agent's replies
   per_pass: 6                         # at most this many chats updated in one pass (their AI calls in parallel)
   max_input_messages: 40              # the writer reads at most this many new messages of a chat
   stock_days: 7                       # "no 7th gen", "5420s coming": forgotten after this
-  reminder_after_days: 2              # a promise's first reminder this long after its time (or after it was said, when it had none); the second as long after (Vishal, 24 Nov)
+  reminder_after_days: 2              # a promise's first reminder this long after its time (or after it was said, when it had none); the second as long after (24 Nov)
   reminders_max: 2                    # reminders per promise, postponements included; as long after the last with nothing, the promise is dropped
-  postponements_max: 2                # a promise given a new time twice at most; the third time it is dropped (Vishal, 24 Nov)
+  postponements_max: 2                # a promise given a new time twice at most; the third time it is dropped (24 Nov)
   reminder_hold_hours: 3              # no reminder within this long of the trader's last message (they are writing)
   reminder_late_days: 3               # a reminder this late (the sending switch was off for days) is skipped, never sent stale
   reminder_template: njt_promise_followup  # outside the trader's 24 hours (Meta approved it and its _hi, utility, by 25 Nov); null: a Trader Questions row
   card_max_chars: 1600                # the card the reader sees (about 400 tokens)
   context_hours: 48                   # phase 2: the reader sees this much of the chat
-  context_max: 50                     # traders often answer in a word: up to 50 messages of the two days (Vishal, 24 Nov)
+  context_max: 50                     # traders often answer in a word: up to 50 messages of the two days (24 Nov)
   context_min: 6
   standing_terms: true                # phase 3: GST terms or grade said for all their stock answer later offers (said back, flagged)
   reminders: true                     # phase 3: one reminder when a trader's promise falls due

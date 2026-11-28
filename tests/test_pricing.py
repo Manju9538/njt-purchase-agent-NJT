@@ -129,15 +129,15 @@ def _refusal(template: PriceTemplate, labels: RowLabels, q: PriceQuery) -> str |
             return "dec168"  # the template still refuses it; DEC-168 prices it: nothing of the template's to compare
         return "impossible_config"  # the old sheet's RAM check (DEC-031)
     if q.cpu_tier == "pentium":
-        return "ask_njt"  # P16
+        return "ask_njt"  # a bare Pentium
     if q.cpu_tier in ("i3", "i5", "i7") and q.cpu_gen is None and CFG.missing_cpu_gen == "ask":
-        return "incomplete"  # P14
+        return "incomplete"  # no generation: asked
     return None
 
 
 def test_offers_price_like_the_template(oracle):
     """Offer fields resolved through the vocabulary land on the sheet row's quote for both grades,
-    or are refused by an agreed rule (the old RAM check, P14, P16). Mac and Chromebook rows land on
+    or are refused by an agreed rule (the old RAM check, no generation, a bare Pentium). Mac and Chromebook rows land on
     NJT's interim rule instead (the factor on CP, DEC-033). Never a different price, and never
     refused for any other reason."""
     priced, problems = 0, []
@@ -183,7 +183,7 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"storage_type": None, "storage_gb": 250}, "priced", None, (250.0, False), "storage_type_assumed"),
     ({"storage_type": None, "storage_gb": 250, "cpu_gen": 10}, "priced", None, (256.0, True), "storage_250_as_256_ssd"),
     ({"storage_type": "ssd", "storage_gb": 1000}, "priced", None, (1000.0, True), None),
-    ({"storage_type": "ssd", "storage_gb": 250}, "ask_njt", None, None, None),  # no 250 SSD entry (P26)
+    ({"storage_type": "ssd", "storage_gb": 250}, "ask_njt", None, None, None),  # no 250 SSD entry
     ({"storage_type": None, "storage_gb": 64}, "incomplete", None, None, "storage_type"),  # DEC-032: ask
     ({"storage_type": None, "storage_gb": 250, "cpu_gen": None}, "incomplete", None, None, "storage_type"),
     ({"screen_in": None}, "incomplete", None, None, "screen_in"),  # DEC-032: ask, don't assume
@@ -195,13 +195,13 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"cpu_tier": "ryzen_5", "cpu_gen": None, "ram_type": None}, "incomplete", None, None, "ram_type"),
     ({"cpu_tier": "ryzen_5", "cpu_gen": None}, "priced", (8.0, "ddr4"), None, None),
     ({"series": None}, "priced", None, None, "series_not_stated"),
-    ({"cpu_gen": None}, "incomplete", None, None, None),  # P14: ask the trader
-    ({"cpu_tier": "pentium", "cpu_gen": None}, "ask_njt", None, None, None),  # P16
+    ({"cpu_gen": None}, "incomplete", None, None, None),  # no generation: ask the trader
+    ({"cpu_tier": "pentium", "cpu_gen": None}, "ask_njt", None, None, None),  # a bare Pentium
     ({"brand": None}, "incomplete", None, None, None),
-    ({"brand": "Asus"}, "ask_njt", None, None, None),  # P10
+    ({"brand": "Asus"}, "ask_njt", None, None, None),  # a brand the template lacks
     ({"device_type": "aio"}, "ask_njt", None, None, None),
     ({"brand": "Apple", "model": "MacBook Air", "cpu_vendor": "apple", "cpu_tier": "other", "cpu_gen": None},
-     "ask_njt", None, None, None),  # Apple silicon: no processor row (P19)
+     "ask_njt", None, None, None),  # Apple silicon: no processor row
 ])
 def test_offer_rules(engine, fields, status, ram, storage, note):
     result = engine.price(PriceQuery(**{**ROCE_BASE, **fields}))
@@ -212,7 +212,7 @@ def test_offer_rules(engine, fields, status, ram, storage, note):
         assert target_for(result, "import", CFG)[1] is None  # asked, never priced as a grade (DEC-023)
         assert ram is None or ram_key(result.labels.ram) == ram
         assert storage is None or storage_key(result.labels.storage) == storage
-        assert all(  # P17: the quote includes GST; a cash price counts at × 1.09 against it (DEC-054)
+        assert all(  # the quote includes GST; a cash price counts at × 1.09 against it (DEC-054)
             math.isclose(t.cash_target_inr, t.quote_inr / CFG.cash_gst_factor) for t in result.targets.values())
     assert note is None or note in result.flags + result.missing_fields, (result.flags, result.missing_fields)
 
@@ -239,7 +239,7 @@ def test_laptop_lines_are_laptops(brand, model, device):
 
 @pytest.mark.parametrize("terms, price, comparable", [
     ("cash", 15000, 16350),  # NJT's own example (23 Oct): "15K cash" = 15 × 1.09 incl GST
-    ("plus_gst", 15000, 16350),  # like cash while traders bill 9% (P36)
+    ("plus_gst", 15000, 16350),  # like cash while traders bill 9%
     ("incl_gst", 16350, 16350),  # compared as quoted
 ])
 def test_gst_terms_compare_as_njt_does(terms, price, comparable):
@@ -270,7 +270,7 @@ def test_missing_parts_and_two_drives(engine):
 
 
 def test_13th_gen_untyped_ram_needs_ddr5(engine):
-    """DEC-021: 13th gen and above → DDR5. While the sheets have no DDR5 rates, Ask NJT (P21)."""
+    """DEC-021: 13th gen and above → DDR5. While the sheets have no DDR5 rates, Ask NJT."""
     has_ddr5 = (16.0, "ddr5") in engine.vocab._idx["laptop", "ram"].label
     result = engine.price(PriceQuery(**{**ROCE_BASE, "cpu_gen": 13, "ram_gb": 16, "ram_type": None}))
     assert result.status == ("priced" if has_ddr5 else "ask_njt"), result.status
@@ -968,7 +968,7 @@ def test_erp_gaps_name_what_njt_should_add(kw, attribute, name, issue):
 
 @pytest.mark.parametrize("kw", [{"ram_gb": 0, "storage_gb": 0}, {"ram_gb": 0}, {"storage_gb": 0}])
 def test_a_barebone_goes_to_the_engine(kw):
-    """Vishal, 28 Nov: every barebone (no RAM or no disk) is priced on the engine; nothing for NJT to add."""
+    """28 Nov: every barebone (no RAM or no disk) is priced on the engine; nothing for NJT to add."""
     em, names = _erp()
     r = em.map_offer(_q(**kw), names, CFG)
     assert r.engine_only == "barebone" and not r.priceable and not r.problems

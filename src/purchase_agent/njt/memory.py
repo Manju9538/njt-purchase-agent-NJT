@@ -226,7 +226,7 @@ def apply_changes(store, key: str, chat_id: str, changes, messages: list[Message
         if c.kind == "promise" and c.action in ("add", "replace") and current:  # a new time: postponed
             old = max(current, key=lambda f: _dt(f["said_at"]))
             postponed = (old.get("postponements") or 0) + 1
-            if postponed > int(cfg.get("postponements_max", 2)):  # Vishal, 24 Nov: twice at most, then dropped
+            if postponed > int(cfg.get("postponements_max", 2)):  # 24 Nov: twice at most, then dropped
                 for f in current:
                     store.end_memory_fact(f["fact_id"], now_iso, f"dropped, postponed {postponed} times:{m.message_id}",
                                           chat_id)
@@ -274,7 +274,7 @@ def standing_terms(store, key: str, now: datetime) -> dict:
 
 def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None,
                   cfg: dict | None = None, holidays=None) -> list[dict]:
-    """The promises whose next reminder has come (Vishal, 24 Nov): the first memory.reminder_after_days after the
+    """The promises whose next reminder has come (24 Nov): the first memory.reminder_after_days after the
     promised time (or after it was said, when it had none), the next as long after, at most memory.reminders_max;
     as long after the last, the promise expires (dropped). Each: {fact, chat_id, inside, number} (inside: the
     trader's 24 hours are open, so plain text can go; late: more than memory.reminder_late_days past its time, so
@@ -343,7 +343,7 @@ def close_by_offers(store, key: str, chat_id: str, messages: list[Message], now:
 
 
 def expiry_after_reminder(f: dict, at: datetime, cfg: dict) -> str:
-    """A promise reminded now is kept until as long after its last reminder (Vishal, 24 Nov: two, then dropped), so a
+    """A promise reminded now is kept until as long after its last reminder (24 Nov: two, then dropped), so a
     reminder held by a Sunday or a holiday never runs it out early."""
     left = max(0, int(cfg.get("reminders_max", 2)) - (f.get("reminders") or 0) - 1)
     keep = at + _reminder_gap(cfg) * (left + 1)
@@ -443,7 +443,7 @@ def _fact_line(f: dict, masked: bool = False) -> str:
 def _expires(kind: str, said: datetime, due: datetime | None, cfg: dict) -> str | None:
     if kind == "stock":
         return (max(said, due or said) + timedelta(days=int(cfg.get("stock_days", 7)))).isoformat()
-    if kind == "promise":  # its reminders, then as long again: dropped (Vishal, 24 Nov)
+    if kind == "promise":  # its reminders, then as long again: dropped (24 Nov)
         return ((due or said) + _reminder_gap(cfg) * (int(cfg.get("reminders_max", 2)) + 1)).isoformat()
     return None
 

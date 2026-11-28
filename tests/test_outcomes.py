@@ -307,7 +307,7 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     ({"brand": "Dell", "cpu_tier": "i3", "cpu_gen": 8}, "none", (), ()),
     ({"brand": "Asus", "cpu_tier": "i3", "cpu_gen": 8}, "partial", ("11",), ()),  # an unmapped spelling: can't tell
     ({"brand": "Dell", "cpu_tier": "i3", "cpu_gen": 10, "device_type": "desktop"}, "none", (),
-     ("desktop_demand_off",)),  # desktops off (D3)
+     ("desktop_demand_off",)),  # desktops off
     ({"brand": "HP", "model": "EliteBook 830 G6", "cpu_tier": "i7", "cpu_gen": 10}, "match", ("6",), ()),  # B2B model
     ({"brand": "HP", "model": "440G6", "cpu_tier": "i7", "cpu_gen": 10}, "match", ("6",), ()),
     ({"brand": "HP", "model": "PRO-BOOK 440 G6 6XJ55AV", "cpu_tier": "i7", "cpu_gen": 10}, "match", ("6",),
@@ -322,7 +322,7 @@ def test_a_lot_is_one_row_quoted_as_a_whole():
     ({"brand": "Dell", "model": "5420", "cpu_tier": "i5", "cpu_gen": 10}, "match", ("3",), ()),
     ({"brand": "Lenovo", "model": "T470", "cpu_tier": "i5", "cpu_gen": 7}, "match", ("5",), ()),
     ({"brand": "Lenovo", "model": "E470", "cpu_tier": "i5", "cpu_gen": 7}, "match", ("5",),
-     ("requirement_models_not_checked",)),  # a B2C row's model list (D7)
+     ("requirement_models_not_checked",)),  # a B2C row's model list
     ({"brand": "Lenovo", "cpu_tier": "ryzen_5"}, "partial", ("3",), ()),  # 5000 series not stated
     ({"brand": "Lenovo", "cpu_tier": "ryzen_7_pro"}, "match", ("3",), ()),
     ({"brand": "Lenovo", "cpu_tier": "ryzen_7"}, "partial", ("3",), ()),  # Pro not written

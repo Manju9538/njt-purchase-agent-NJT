@@ -1,4 +1,4 @@
-"""NJT's source files, read from NJT's Google Drive (milestone C2; P12, DEC-037, DEC-038).
+"""NJT's source files, read from NJT's Google Drive (milestone C2; DEC-037, DEC-038).
 
     uv run python -m purchase_agent.njt.sources            # check now: fetch and vet anything new
     uv run python -m purchase_agent.njt.sources --retry    # also re-check versions refused before
@@ -326,10 +326,10 @@ def _refresh_demand(s: Settings, files: GoogleFiles, state: dict) -> list[str]:
         refused[key] = "its header row (Brand, Processor) wasn't found"
         return _warn(state, "demand", [f"demand: the new To Purchase snapshot is NOT used ({refused[key]}); the last "
                                        f"good one stays"], True)
-    if not demand.requirements:  # NJT needs nothing, or the tab was cleared by mistake? D8
+    if not demand.requirements:  # NJT needs nothing, or the tab was cleared by mistake? (an open question for NJT)
         refused[key] = "it has a header but no rows"
         return _warn(state, "demand", [f"demand: To Purchase has a header but no rows, so the last good snapshot stays "
-                                       f"in use (D8); --retry after NJT confirms"], True)
+                                       f"in use (to confirm with NJT); --retry after NJT confirms"], True)
     state["to_purchase"] = {"path": _rel(path), "rows_sha256": rows_sha, "in_use_since": now}
     return _warn(state, "demand", [f"demand: new To Purchase snapshot in use (version {version}). {demand.summary()}"], False)
 

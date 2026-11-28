@@ -77,7 +77,7 @@ TEMPLATES = {  # name: (the category asked for, components); Meta approved all s
     "njt_daily_summary": ("UTILITY", [_body(
         "Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.",
         "18 Oct", "42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent", SHEET)]),
-    "njt_promise_followup": ("UTILITY", [_body(  # memory: a trader's promise, outside their 24 hours (Vishal, 24 Nov)
+    "njt_promise_followup": ("UTILITY", [_body(  # memory: a trader's promise, outside their 24 hours (24 Nov)
         "Hi {{1}} ji, following up on the {{2}} you mentioned. Please share an update here when it's ready.",
         "Ramesh", "stock list")]),
     "njt_promise_followup_hi": ("UTILITY", [_body(  # the same, for a trader the agent writes to in Hinglish

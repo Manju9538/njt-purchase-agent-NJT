@@ -4,7 +4,7 @@ GoogleFiles reads, with read-only scopes, so it can't change a file (Hard rule 4
 Drive (an .xlsx, say) is downloaded as it is: the Sheets API refuses Office files. A Google Sheet's tab
 is read as a grid of values.
 
-DriveFolder only adds files to one folder: the stored copies of what people send (S9). A service account
+DriveFolder only adds files to one folder: the stored copies of what people send. A service account
 has no storage of its own and can't own files in anyone's My Drive, so the folder must be in a shared
 drive the account is a member of; every call says supportsAllDrives (Google's shared-drives guide,
 checked 19 Oct 2026). It never changes or deletes a file.

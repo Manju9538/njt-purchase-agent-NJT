@@ -1,4 +1,4 @@
-"""Karnataka's bank holidays, from RBI's published list for its Bengaluru regional office (Vishal, 25 Nov 2026): no
+"""Karnataka's bank holidays, from RBI's published list for its Bengaluru regional office (25 Nov 2026): no
 promise reminders and no requirement messages (DEC-158) on these days, nor on Sundays.
 
 The agent checks at most every holiday_check.every_days (14) and fetches only what is missing: the current year's list,

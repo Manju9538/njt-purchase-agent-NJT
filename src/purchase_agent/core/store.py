@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS gaps (
 );
 CREATE TABLE IF NOT EXISTS uploads (
     message_id TEXT PRIMARY KEY,       -- an inbound message whose stored file was copied to the media folder
-    link TEXT NOT NULL,                -- the copy's link: what the sheet shows (S9)
+    link TEXT NOT NULL,                -- the copy's link: what the sheet shows
     uploaded_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS group_events (

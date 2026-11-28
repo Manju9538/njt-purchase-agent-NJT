@@ -20,8 +20,7 @@ the master's wins; `differences` lists where the template disagrees or fills a g
 master (test copies), every number comes from the template.
 
 The template's Summary formulas are checked against the ones mirrored here; if NJT changes them,
-loading fails (SheetChanged) rather than pricing with stale logic. The quote includes GST (P17,
-answered): cash target = quote ÷ (1 + the master's GST %). The old Proposal Form's RAM check still
+loading fails (SheetChanged) rather than pricing with stale logic. The quote includes GST (answered): cash target = quote ÷ (1 + the master's GST %). The old Proposal Form's RAM check still
 rejects impossible CPU/RAM combinations. NJT's interim Mac and Chromebook rule lives in
 pricing_extras.py. See docs/pricing_logic.md.
 """
@@ -126,7 +125,7 @@ class Target(BaseModel):
     processor_value: float
     ram_value: float
     storage_value: float
-    quote_inr: float  # column N: includes GST while pricing.target_includes_gst (P17)
+    quote_inr: float  # column N: includes GST while pricing.target_includes_gst
     cash_target_inr: float
     at_floor: bool
 

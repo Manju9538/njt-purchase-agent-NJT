@@ -9,7 +9,7 @@ Each run:
    (the LLM; a list's pages), runs for several new messages at once (extraction.parallel_reads, DEC-059), each
    with only its own chat as context; everything else stays in order, one message at a time;
 2. any inbound message still without a record gets one, and failed file downloads are tried again; with
-   media.store gdrive, stored files are copied to the media folder and the records link the copies (S9);
+   media.store gdrive, stored files are copied to the media folder and the records link the copies;
 3. the sheet's Control tab (kill switch), Traders tab and Approve Replies (approvals) are read; approved drafts
    go out, blocked automatic sends are tried again, and each chat past its quiet window gets its next message;
 4. every record and draft not yet in the sheet is written, and the Control row says when this ran and
@@ -145,7 +145,7 @@ class Jobs:
     def __init__(self, s: Settings, store: Store, ch: Channel, pipe: Pipeline | Callable[[], Pipeline],
                  drive: DriveFolder | None = None) -> None:
         self.s, self.store, self.ch, self._pipe = s, store, ch, pipe
-        self.drive = drive  # media.store gdrive: stored files are copied to the media folder, and the sheet links those (S9)
+        self.drive = drive  # media.store gdrive: stored files are copied to the media folder, and the sheet links those
         self.quotations = quotation_folder(s)  # DEC-091: each lot's quotation copied to NJ Quotations, when set
         self.talk = Conversation(s, store, ch)
         self.talk.drafter = lambda m, context: draft_reply(  # plain questions (DEC-046); with memory on, the card too
@@ -468,7 +468,7 @@ class Jobs:
         return records
 
     def _linked(self, r: Record) -> Record:
-        """With the media folder, a record links the file's copy there, never a path on this server (S9)."""
+        """With the media folder, a record links the file's copy there, never a path on this server."""
         if link := self.store.upload_link(r.message_id):
             return r.model_copy(update={"media_ref": link, "flags": _without_flag(r.flags, "media_upload_pending")})
         if r.media_ref and not r.media_ref.startswith("http"):  # not copied yet: upload_media tries every run
@@ -821,7 +821,7 @@ def _summary_written(tab: str, content) -> None:
 
 
 def media_folder(s: Settings) -> DriveFolder | None:
-    """The Google Drive folder for stored files when media.store is gdrive (S9). Live files go only to NJT's own
+    """The Google Drive folder for stored files when media.store is gdrive. Live files go only to NJT's own
     folder, media.real_data_folder_id; on the fake, only the fake's invented files are copied (Hard rule 5)."""
     m = s.media
     if m.get("store") != "gdrive":

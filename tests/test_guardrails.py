@@ -243,8 +243,7 @@ def test_a_hold_uses_no_step_so_the_ladder_still_reaches_its_top(tmp_path):
 def test_a_push_without_a_number_climbs_the_ladder_after_two_pushes(tmp_path):
     """DEC-127 (17 Nov, the first live test on Meta): "that is too low", "you tell me", "increase your price" and
     "give me your best price" each heard "What's your best price?" or "Our rate stays", so the agent never moved and
-    the trader walked away. A push on price without a number now climbs the ladder, after two pushes each time (Vishal,
-    17 Nov): the first push after a counter hears "What's your best price?", the second gets the next step (target,
+    the trader walked away. A push on price without a number now climbs the ladder, after two pushes each time (    17 Nov): the first push after a counter hears "What's your best price?", the second gets the next step (target,
     then our best); still pushing after our best, a person. A trader restating their price still hears our rate again
     (DEC-083). Target 16k: 15.2k, 16k, 16.8k."""
     from purchase_agent.njt.conversation import EVERY_SEND
@@ -2673,7 +2672,7 @@ def test_fewer_questions_and_the_small_details_asked_once(tmp_path):
 
 
 def test_the_model_is_asked_once_when_the_offer_names_none(tmp_path):
-    """DEC-210 (Vishal, 28 Nov: "asking for models should only come if they did not list models, and it should only
+    """DEC-210 (28 Nov: "asking for models should only come if they did not list models, and it should only
     be once"): an offer the pipeline marks as naming no model (which_model, while the ERP prices) is asked "Which model
     is it, sir?" in the first message, with the deal-breakers; not answered, it is never asked again and the offer goes
     on, priced on the engine (DEC-117's step, the pipeline's model_not_given). Invented messages."""

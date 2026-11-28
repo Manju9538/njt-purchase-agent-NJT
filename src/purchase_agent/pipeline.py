@@ -68,7 +68,7 @@ class Record(BaseModel):
     target_inr: float | None = None  # cash target: the comparison basis
     target_grade_a_inr: float | None = None  # every priced offer (DEC-174) and lot row: both cash targets, shown to the
     target_as_is_inr: float | None = None  # buyer only, never compared or sent (DEC-045)
-    quote_inr: float | None = None  # the template's quote for that grade (GST-inclusive, P17)
+    quote_inr: float | None = None  # the template's quote for that grade (GST-inclusive)
     ratio: float | None = None
     demand_match: str | None = None  # match, partial, none or no_demand_data (spec §8); items only
     requirement_ref: str = ""  # the To Purchase rows the item fits
