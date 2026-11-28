@@ -2714,6 +2714,29 @@ def test_a_single_old_i3_hears_we_dont_buy_them(tmp_path):
     assert not problems(msg(said[0], "not_bought", walk=None), ctx())
 
 
+@pytest.mark.parametrize("text, shared", [
+    ("Already shared with your team sir", True), ("sir details sent in the group", True),
+    ("group me bhej diya hai", True), ("aapke team ko bhej diya", True), ("I already shared with your purchase team", True),
+    ("shared the photos", False), ("I sent the list", False), ("send me your requirements", False),
+])
+def test_already_shared_with_the_team_is_noted_and_a_persons(tmp_path, text, shared):
+    """DEC-211 (19 Nov: the trader had sent the details to NJT's staff in a group; the agent asked everything from
+    scratch): "already shared with your team" or "in the group" hears "Noted sir, our team will check and get back to
+    you.", the chat's open offers go to a person (nothing asked again) and Trader Questions gets a row. Invented messages."""
+    assert bool(replies.SHARED_ALREADY.search(text)) == shared, text
+    if not shared:
+        return
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 20 pcs", [asking("price")])
+    c.says("shared", 1, text, [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    out = c.step(3)
+    said = [r["text"] for r in out]
+    assert any(t in replies.SHARED_REPLY["en"] + replies.SHARED_REPLY["hi"] for t in said), said
+    assert not any(r["action"] == "ask_missing" for r in out), out
+    assert any(a["kind"] == "already_shared" for a in c.store.asks(c.chat, ("needs_reply",))), "no Trader Questions row"
+    assert not c.store.offers(c.chat, ("open",))
+
+
 def test_a_price_above_our_band_first_hears_it_is_high(tmp_path):
     """DEC-156 (NJT's feedback, 21 Nov; 18-27 Nov no counter reached a trader: each waited for a buyer's tick): a price
     above our band first hears "Your price is high sir, please share your best price.", on its own (no number), once

@@ -107,6 +107,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
          "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
          "not_bought": ("not_bought", replies.NOT_BOUGHT),  # a single old i3: NJT doesn't buy these (DEC-201, DEC-210)
+         "shared": ("offer_hold", replies.SHARED_REPLY),  # "already shared with your team": noted (DEC-211)
          "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
          "number": ("who_reply", replies.NUMBER_REPLY),  # "how did you get my number?": who we are, and from where (DEC-161)
          "email": ("who_reply", replies.EMAIL_REPLY),  # "your email id?", "your details": who we are and our email (DEC-175)
@@ -587,7 +588,16 @@ class Conversation:
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
         called = bool(replies.CALL_HAPPENED.search(m.text or ""))  # 26 Nov: "as discussed on call", "call pe baat hui"
+        shared = bool(replies.SHARED_ALREADY.search(m.text or ""))  # DEC-211: "already shared with your team / in the group"
         moved = 0
+        if shared:  # the details are with NJT's people: its open offers are a person's, never asked from scratch
+            n = self._to_buyer(m.chat_id, "the trader says the details are already with NJT's team or group")
+            self.store.add_ask(m.message_id, m.chat_id, "already_shared",
+                               "says the details are already with NJT's team or in a group: who has them?",
+                               m.sent_at.isoformat(), status="needs_reply",
+                               action=f"{n} open offer{'s' if n != 1 else ''} moved to a person; the trader heard it was noted")
+            if free:
+                self.store.set_hold(m.chat_id, "shared", m.message_id)
         if called or (contact and contact[0] == "call"):  # the deal moves to a call: its open offers are a person's
             moved = self._to_buyer(m.chat_id, "discussed on a call" if called else "the trader asked for a call")
         if called:

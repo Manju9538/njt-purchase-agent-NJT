@@ -1025,7 +1025,7 @@ ASK_WORDS = {"requirements": "What NJT needs", "quantity_needed": "How many NJT 
              "call_request": "Asks for a call", "referral": "Another number to contact",
              "promise_due": "Promised something, no word yet",
              "promise_due_2": "Promised something, reminded once, no word yet",  # DEC-153
-             "call_discussed": "Discussed on a call", "buyer_hold": "Handed back by a buyer: how did it end?"}  # 26 Nov
+             "call_discussed": "Discussed on a call", "already_shared": "Says NJT's team already has the details", "buyer_hold": "Handed back by a buyer: how did it end?"}  # 26 Nov
 WAITING_WORDS = {"ask": "waiting for the trader's answer", "check": "waiting for the trader's answer",
                  "counter": "our counter sent, waiting for the trader", "draft": "a draft waiting for a buyer"}
 SHOWN_OFFERS = ("open", "winning_pending_confirmation", "escalated", "human_handling")
