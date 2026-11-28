@@ -24,6 +24,13 @@ OUTCOMES = {
     "trader_email": "The trader's email address", "mail_sent": "Sent by email",  # DEC-176
 }
 FLAGS = {
+    "erp_priced": "priced by NJT's ERP", "erp_value_missing": "the ERP lacks a value: our engine priced it (see Escalations)",
+    "erp_unavailable": "the ERP didn't answer: our engine priced it", "erp_barebone_engine": "a barebone: our engine priced it",
+    "erp_model_variant_assumed": "the ERP's closest model row (touch or form factor not as offered)",
+    "erp_model_family_matched": "the ERP's model matched without its family name",
+    "erp_processor_series_generic": "the ERP's plain Ryzen row (none for its series)",
+    "erp_nvme_as_ssd": "an NVMe on the ERP's SSD row", "ram_ddr5_as_ddr4": "DDR5 at DDR4 rates for now",
+    "grade_a_from_engine": "Grade A from our engine (not in the ERP yet)",  # DEC-195 to DEC-209
     "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176
     "touch_mixed": "touch and non-touch mixed (priced as non-touch)",  # DEC-187
     "condition_mixed": "grades mixed (priced as As Is)",

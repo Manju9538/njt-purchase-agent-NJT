@@ -32,6 +32,7 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "target_as_is": "NJT's target per piece if it is As Is (a lot: the average per priced unit, in cash).",
         "our_counter": "The last price the agent offered the trader (always subject to confirmation).",
         "spec_check": "Whether the trader's specs exist for this model, checked on the web, with the source: OK, doesn't match, or couldn't check.",
+        "price_source": "Whose target this is: ERP (NJT's ERP priced it), or engine and why (a value the ERP lacks, a barebone, Grade A, the ERP not answering). Blank: not priced yet.",
     },
     "Winning": {
         "offer_id": _ROW_KEY,

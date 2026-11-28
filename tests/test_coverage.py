@@ -1032,7 +1032,9 @@ def test_every_shared_tab_says_whether_a_row_came_from_a_group_or_a_dm(monkeypat
     for tab in ("Offers Log", "Escalations", jobs.PENDING_REPLIES.name, jobs.NEEDS_REPLY.name, jobs.PUSHES.name):
         assert sorted(r.get("channel") for r in sheet.tabs[tab]) == ["DM", "Group"], (tab, sheet.tabs.get(tab))
     for t in (*jobs.TABS, jobs.PENDING_REPLIES, jobs.NEEDS_REPLY, jobs.PUSHES):
-        assert [*t.columns, *t.buyer_columns][-1] == "channel", t.name
+        cols = [*t.columns, *t.buyer_columns]
+        # last, or followed only by columns added since, which the sheet's header can take only at its end too
+        assert "channel" in cols and set(cols[cols.index("channel") + 1:]) <= {"price_source"}, t.name  # DEC-195
     store.close()
 
 

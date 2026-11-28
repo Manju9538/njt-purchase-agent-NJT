@@ -122,6 +122,8 @@ What the log tells you:
 | PO Tracking | PO and goods deadlines from To Purchase | read |
 | Control | `sending_enabled`: untick to stop all sending at once; `last_job_run` and `pipeline_version` show it is running and which version | NJT |
 
+The Offers Log's last column, `price_source`, says whose target an offer has: NJT's ERP, or the engine and why. While the ERP prices (`erp_pricing.source: erp`), each value it lacks is one Escalations row ("ERP value missing"), counting the offers that waited on it, and says when it was added.
+
 Every shared tab (Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Trader Questions, Pushes) ends with a `channel` column: DM or Group. Every column header has a note saying what the column holds (hover over it). The agent writes only to this sheet. It never writes to NJT's pricing, To Purchase or ERP sheets.
 
 ## 5. Settings that matter (`config/njt.yaml`)

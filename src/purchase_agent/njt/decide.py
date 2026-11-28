@@ -107,7 +107,8 @@ TABS = (
     Tab(OFFERS_LOG, ("offer_id", "received_at", "trader", "trader_phone", "source", "item", "config", "condition",
                      "gst_terms", "qty", "their_price", "target_price", "ratio", "requirement_ref", "outcome",
                      "status", "missing", "flags", "media_link", "message_ref", "target_grade_a", "target_as_is",
-                     "our_counter", "spec_check", "channel")),
+                     "our_counter", "spec_check", "channel", "price_source")),  # price_source after channel:
+    # the sheet's header can only grow at its end (DEC-195: the ERP's price or the engine's, and why)
     Tab(WINNING, ("offer_id", "date", "trader", "trader_phone", "config", "condition", "qty", "their_price",
                   "our_target", "ratio", "requirement_ref"), ("status", "buyer", "notes", "channel")),
     Tab(LOST, ("offer_id", "date", "trader", "trader_phone", "config", "qty", "their_last_price",
@@ -291,6 +292,7 @@ def _row(r: dict) -> dict:
         "reason": f"{plain.outcome(label)}: {plain.clean(r['reason'])}" if r["reason"] else plain.outcome(label),
         "suggested_next_step": _NEXT_STEP.get(label, ""),
         "spec_check": specs_words(r.get("spec_check")), "channel": channel_of(r.get("chat_id"), r.get("chat")),
+        "price_source": r.get("price_source") or "",
         **(_lot_row(r) if r.get("lot") else {}),
     }
 

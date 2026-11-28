@@ -171,6 +171,11 @@ CREATE TABLE IF NOT EXISTS alerted (
     key TEXT NOT NULL,                 -- the record, question or draft an alert has already named
     PRIMARY KEY (what, key)
 );
+CREATE TABLE IF NOT EXISTS gaps (
+    key TEXT PRIMARY KEY,              -- one value a price source lacks (attribute | name | column): one sheet row for it
+    body TEXT NOT NULL,                -- what it is, when first and last seen, the offers that waited on it (JSON)
+    synced_at TEXT                     -- NULL until its sheet row shows the latest body
+);
 CREATE TABLE IF NOT EXISTS uploads (
     message_id TEXT PRIMARY KEY,       -- an inbound message whose stored file was copied to the media folder
     link TEXT NOT NULL,                -- the copy's link: what the sheet shows (S9)
@@ -558,6 +563,35 @@ class Store:
     def mark_synced(self, record_ids: list[str]) -> None:
         now = _now()
         self.db.executemany("UPDATE records SET synced_at = ? WHERE record_id = ?", [(now, i) for i in record_ids])
+
+    # --- gaps: values a price source lacks, one row each however many offers wait on it --------------------------
+
+    def add_gap(self, gap: dict, offer: str, at: str) -> None:
+        """Count an offer against a gap (gap: key and what it is); the gap's row is written again."""
+        row = self.db.execute("SELECT body FROM gaps WHERE key = ?", (gap["key"],)).fetchone()
+        body = json.loads(row["body"]) if row else {**gap, "first_seen": at, "offers": []}
+        if offer not in body["offers"]:
+            body["offers"].append(offer)
+        body["last_seen"] = max(body.get("last_seen") or at, at)
+        body.pop("closed_at", None)  # seen again: open again
+        self.db.execute("INSERT INTO gaps (key, body, synced_at) VALUES (?, ?, NULL) "
+                        "ON CONFLICT(key) DO UPDATE SET body = excluded.body, synced_at = NULL",
+                        (gap["key"], json.dumps(body)))
+
+    def gaps(self, unsynced_only: bool = False) -> list[dict]:
+        q = "SELECT body FROM gaps" + (" WHERE synced_at IS NULL" if unsynced_only else "") + " ORDER BY key"
+        return [json.loads(r["body"]) for r in self.db.execute(q)]
+
+    def close_gap(self, key: str, at: str) -> None:
+        """The source holds the value now: its row says so, written once more."""
+        row = self.db.execute("SELECT body FROM gaps WHERE key = ?", (key,)).fetchone()
+        if row and not json.loads(row["body"]).get("closed_at"):
+            body = {**json.loads(row["body"]), "closed_at": at}
+            self.db.execute("UPDATE gaps SET body = ?, synced_at = NULL WHERE key = ?", (json.dumps(body), key))
+
+    def mark_gaps_synced(self, keys: list[str]) -> None:
+        now = _now()
+        self.db.executemany("UPDATE gaps SET synced_at = ? WHERE key = ?", [(now, k) for k in keys])
 
     # --- conversation state (B2) ----------------------------------------------------------------------
 

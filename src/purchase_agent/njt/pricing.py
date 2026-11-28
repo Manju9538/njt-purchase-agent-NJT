@@ -114,7 +114,7 @@ class Target(BaseModel):
     """What one Summary row computes for one grade (columns R–AD, N), plus the cash target."""
 
     grade: str  # the K/C column used, e.g. "Laptop Grade A"
-    sp_config: Literal["16/512", "8/256"]
+    sp_config: Literal["16/512", "8/256", "erp"]  # "erp": the ERP's own price (njt/erp_pricing.py, DEC-195)
     base_sp: float
     k: float
     c: float
@@ -646,7 +646,7 @@ def target_for(
 ) -> tuple[str | None, float | None, list[str]]:
     """(price_basis, cash target, flags) for a stated condition. Any other condition → no target:
     unknown and a written "Import" are asked (DEC-023), Grade B is escalated."""
-    if condition not in GRADES:
+    if condition not in GRADES or condition not in result.targets:  # an ERP-only price has no Grade A (DEC-198)
         return None, None, []
     basis, flags = condition, []
     target = result.targets[basis]

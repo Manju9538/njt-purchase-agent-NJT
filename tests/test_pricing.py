@@ -973,3 +973,92 @@ def test_erp_asks_what_the_trader_hasnt_given():
     r = em.map_offer(_q(model=None, cpu_gen=None), names, CFG)
     assert {"model", "cpu_gen"} <= set(r.missing) and not r.problems
 
+
+# --- The ERP's price in the pipeline (DEC-195, DEC-196, DEC-198): a stand-in for the API, invented names ------------
+
+def _erp_pricing(on=True, unavailable=False):
+    from purchase_agent.njt import erp_map as em
+    from purchase_agent.njt import erp_pricing as ep
+    names = {"version": "t", "models": {"5490": {"brand": "Dell", "uses": 4}},
+             "attributes": {em.PROCESSOR: {"Core i5 - 8th Gen": [True, True]}, em.RAM: {"8 GB DDR4": [True, True]},
+                            em.STORAGE: {"256 GB SSD": [True, True]}, em.MODEL: {"5490": [True, False], "X999": [False, False]}}}
+    calls = []
+
+    def price_batch(payloads):
+        calls.append(payloads)
+        if unavailable:
+            raise ep.ErpUnavailable("the ERP didn't answer (ConnectTimeout)")
+        return [{"status": "success", "base_cost": 20000.0, "selling_price": 33899.0} for _ in payloads]
+
+    erp = ep.ErpPricing(get_settings(), price_batch=price_batch, load_names=lambda: names)
+    erp.cfg["source"] = "erp" if on else "engine"
+    return erp, calls
+
+
+def _priced(engine, erp, **fields):
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.pipeline import Pipeline
+
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    item = _offer(**{"price_text": "15000", "price_kind": "per_unit", **fields})
+    return (Pipeline(get_settings(), engine, llm=None, erp=erp).item(m, "-0", item, versions),
+            Pipeline(get_settings(), engine, llm=None).item(m, "-0", item, versions))
+
+
+def test_the_erps_as_is_price_replaces_the_engines(engine):
+    """With the ERP on, an As Is offer's target is the ERP's price (cash: the quote / the cash factor, as the engine's,
+    DEC-054); Grade A stays the engine's until NJT adds it (DEC-198), on the offer and in the Offers Log."""
+    erp, calls = _erp_pricing()
+    r, alone = _priced(engine, erp)
+    assert alone.target_inr, "the engine didn't price the invented offer"
+    assert (r.price_source, r.quote_inr, r.target_inr) == ("ERP", 20000.0, round(20000.0 / CFG.cash_gst_factor, 2))
+    assert "erp_priced" in r.flags and r.target_grade_a_inr == alone.target_grade_a_inr and len(calls) == 1
+    a, alone_a = _priced(engine, erp, condition_norm="grade_a")
+    assert (a.target_inr, a.price_source) == (alone_a.target_inr, "engine: Grade A isn't in the ERP yet")
+
+
+@pytest.mark.parametrize("on, unavailable, model, source, flag, gap", [
+    (True, False, "X999", "engine: MODEL X999 has no laptop price in the ERP", "erp_value_missing", "X999"),
+    (True, True, "Latitude 5490", "engine: the ERP didn't price it: the ERP didn't answer (ConnectTimeout)",
+     "erp_unavailable", None),
+    (False, False, "Latitude 5490", "engine", None, None),
+])
+def test_the_engine_prices_what_the_erp_cant(engine, on, unavailable, model, source, flag, gap):
+    """DEC-196: a value the ERP lacks, or an ERP that doesn't answer, leaves the engine's target, says why, and names
+    the value for NJT (one Escalations row per value); with the switch off the ERP is never asked."""
+    erp, calls = _erp_pricing(on=on, unavailable=unavailable)
+    r, alone = _priced(engine, erp, model_raw=model)
+    assert r.target_inr == alone.target_inr and r.price_source == source, (r.price_source, r.flags)
+    assert flag is None or flag in r.flags
+    assert [g["name"] for g in r.erp_gaps] == ([gap] if gap else [])
+    if not on or gap:
+        assert not calls  # off: never asked; a value the names say is missing: nothing to ask
+
+
+def test_one_escalation_row_per_missing_erp_value(tmp_path):
+    """DEC-196: however many offers wait on a value, it is one Escalations row, counting them; once the ERP holds it
+    the row says so, and an offer needing it again opens it again."""
+    from purchase_agent.core.store import Store
+    from purchase_agent.njt import erp_pricing as ep
+
+    store = Store(tmp_path / "t.db")
+    gap = {"key": "MODEL|x999|laptop_value", "attribute": "MODEL", "name": "X999", "issue": "no_value",
+           "column": "laptop_value"}
+    for offer, at in (("o1", "2026-11-28T10:00:00+05:30"), ("o2", "2026-11-28T11:00:00+05:30"),
+                      ("o1", "2026-11-28T12:00:00+05:30"), ("o3", "2026-11-29T09:00:00+05:30")):
+        store.add_gap(gap, offer, at)
+    rows = ep.gap_rows(store.gaps(unsynced_only=True))
+    assert len(rows) == 1 and rows[0]["offer_id"] == "erp-gap:MODEL|x999|laptop_value"
+    assert "3 offers" in rows[0]["summary"] and "2026-11-29" in rows[0]["summary"] and rows[0]["date"] == "2026-11-28"
+    store.mark_gaps_synced([gap["key"]])
+    assert not store.gaps(unsynced_only=True)
+    store.close_gap(gap["key"], "2026-11-30T10:00:00+05:30")
+    done = ep.gap_rows(store.gaps(unsynced_only=True))[0]
+    assert done["summary"].startswith("Added in the ERP") and done["suggested_next_step"].startswith("Nothing")
+    store.add_gap(gap, "o4", "2026-12-01T10:00:00+05:30")
+    assert not store.gaps()[0].get("closed_at")
+

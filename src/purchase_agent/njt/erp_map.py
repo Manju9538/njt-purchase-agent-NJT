@@ -439,7 +439,7 @@ def map_offer(q: PriceQuery, names: ErpNames, cfg: PricingConfig) -> ErpRequest:
         req.missing.append("device_type")
         return req
     if q.ram_gb == 0 or (q.storage_gb == 0 and not q.storage2_gb):
-        req.engine_only = "barebone"  # no RAM or no disk: the engine prices it (Vishal, 28 Nov)
+        req.engine_only = "barebone"  # no RAM or no disk: the engine prices it (DEC-209)
         req.flags.append("erp_barebone_engine")
         return req
     req.model = _model(q, names, req)

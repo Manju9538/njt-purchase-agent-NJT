@@ -181,6 +181,7 @@ class Secrets(BaseSettings):
     erp_api_secret: SecretStr | None = None
     erp_username: SecretStr | None = None
     erp_password: SecretStr | None = None
+    erp_mcp_api_key: SecretStr | None = None  # NJT's internal MCP key: the ERP's pricing API takes it too (DEC-209)
 
 
 @lru_cache(maxsize=1)

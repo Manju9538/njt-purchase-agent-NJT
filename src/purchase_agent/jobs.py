@@ -52,7 +52,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
-from purchase_agent.njt import guardrails, holidays, memory, plain, po_tracking, profiles, replies, sources
+from purchase_agent.njt import erp_pricing, guardrails, holidays, memory, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
@@ -1126,6 +1126,21 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
             if rows[t.name]:  # each write reads the tab first: skip the empty ones (Sheets' read quota)
                 write(t.name, rows[t.name], t.columns, t.buyer_columns)
         store.mark_synced([r["record_id"] for r in pending])
+    erp = erp_pricing.shared(s)  # DEC-196: one Escalations row per value the ERP lacks, however many offers wait on it
+    for r in pending:
+        for g in r.get("erp_gaps") or []:
+            store.add_gap(g, r.get("thread_id") or r["record_id"], r["sent_at"])
+    if erp.on and (open_gaps := [g for g in store.gaps() if not g.get("closed_at")]):
+        names = erp.names()
+        for g in open_gaps:
+            if erp_pricing.holds(names, g):  # NJT added it: the row says so, and the agent prices from the ERP
+                store.close_gap(g["key"], datetime.now(IST).isoformat(timespec="seconds"))
+    if gaps := store.gaps(unsynced_only=True):
+        esc = next(t for t in TABS if t.name == ESCALATIONS)
+        write(ESCALATIONS, erp_pricing.gap_rows(gaps), esc.columns, esc.buyer_columns)
+        store.mark_gaps_synced([g["key"] for g in gaps])
+    if erp.on and erp.unavailable:
+        warning = " | ".join(w for w in (warning, f"ERP: {erp.unavailable}; our engine prices meanwhile") if w)
     pushes = store.unsynced_pushes()
     if pushes:
         rows = [{"push_id": p["push_id"], "date": (p["sent_at"] or p["created_at"])[:16].replace("T", " "),
@@ -1244,7 +1259,7 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         return Pipeline(s, _loaded("pricing", paths, lambda: PriceTemplate.load(s.pricing, *paths)),
                         _llm(s, key.get_secret_value()),
                         _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None,
-                        check_specs=True)
+                        check_specs=True, erp=erp_pricing.shared(s))
 
     jobs = Jobs(s, store, channel(s), pipeline, media_folder(s))
     lap("start")

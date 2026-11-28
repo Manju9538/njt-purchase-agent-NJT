@@ -33,6 +33,7 @@ from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
                                         FileLayout, extract, extract_document, guess_models, read_layout)
 from purchase_agent.njt.normalise import PER_PIECE_IN_BAND, normalise
+from purchase_agent.njt import erp_pricing
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
 INBOUND_ROLES = {"trader", "unknown"}
@@ -41,6 +42,8 @@ SYNTHETIC = ROOT / "eval" / "synthetic"  # invented chats: the only ones a non-N
 
 class Record(BaseModel):
     record_id: str
+    price_source: str | None = None  # DEC-195: "ERP", or the engine and why (the Offers Log's price_source)
+    erp_gaps: list[dict] = []  # DEC-196: values the ERP lacks for this offer, one Escalations row each (njt/erp_pricing)
     message_id: str
     chat: str
     chat_id: str | None = None  # DEC-147: tells a group's record from a DM's on the sheet (the channel column)
@@ -177,8 +180,10 @@ def _summary(i: ExtractedItem) -> str:
 
 class Pipeline:
     def __init__(self, settings: Settings, sheet: PriceTemplate, llm: LLM, demand: Demand | None = None,
-                 export_files: bool = False, check_specs: bool = False) -> None:
+                 export_files: bool = False, check_specs: bool = False,
+                 erp: erp_pricing.ErpPricing | None = None) -> None:
         self.s = settings
+        self.erp = erp  # DEC-195: the ERP's prices, when erp_pricing.source is "erp"; None or off: the engine's
         self.check_specs = check_specs  # DEC-095: the web spec check, on the live path (jobs) and the simulator
         self.sheet = sheet
         self.llm = llm
@@ -196,6 +201,13 @@ class Pipeline:
             config_hash=self.s.config_hash, sheet_hash=self.sheet.sheet_hash, media_ref=m.media_ref,
             demand_hash=self.demand.source_hash if self.demand else "",
         )
+
+    def _erp_quote(self, q, listed: bool, priced) -> erp_pricing.ErpQuote | None:
+        """The ERP's price for an offer the engine priced or can't price (Ask NJT), when switched on. A stock list's
+        rows and an offer still missing details stay the engine's for now."""
+        if not (self.erp and self.erp.on) or listed or priced.status not in ("priced", "ask_njt"):
+            return None
+        return self.erp.quote(q)
 
     def _mail(self, m: Message, versions: dict) -> Record | None:
         """DEC-176: the trader wrote an email address, or says they sent (or will send) something by email: a row on
@@ -711,7 +723,13 @@ class Pipeline:
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
                           flags=", ".join(dict.fromkeys(n.flags)))
         priced = self.sheet.price(n.query)
-        flags = n.flags + priced.flags
+        erp = self._erp_quote(n.query, listed, priced)  # DEC-195: the ERP's As Is price, when switched on
+        if erp and erp.status == "priced":
+            priced = erp_pricing.apply(priced, erp, self.s)
+            if n.condition == "grade_a" and "grade_a" not in priced.targets:  # no Grade A in the ERP yet (DEC-198)
+                priced = priced.model_copy(update={
+                    "status": "ask_njt", "reason": "Grade A isn't in the ERP yet, and our engine can't price this offer"})
+        flags = n.flags + priced.flags + (erp.flags if erp and erp.status != "priced" else [])
         missing = list(dict.fromkeys(priced.missing_fields + n.missing))
         basis = target = quote = ratio = None
         grades: dict = {}
@@ -760,6 +778,9 @@ class Pipeline:
             flags.append("spec_mismatch")
         rec = Record(
             **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
+            price_source=_price_source(erp, priced, basis, bool(self.erp and self.erp.on)),
+            erp_gaps=[dict(key=erp_pricing.gap_key(p), attribute=p.attribute, name=p.name, issue=p.issue,
+                           column=p.column) for p in (erp.problems if erp else [])],
             item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
             extracted=item.model_dump(), battery=item.battery_raw, display=item.display_raw, paint=item.paint_raw,
             paint_check=item.paint_check, screen_check=item.screen_check, battery_check=item.battery_check,
@@ -778,8 +799,23 @@ class Pipeline:
                                     "assumed_result": assumed.model_dump(mode="json") if assumed else None,
                                     "basis": basis, "target_inr": target, "quote_inr": quote, "ratio": ratio, "grades": grades,
                                     "gst_divisor": cfg.gst_compare_divisors.get(n.gst_terms, 1.0),
+                                    "erp": {"status": erp.status, "reason": erp.reason, "flags": erp.flags,
+                                            "request": erp.request.payload() if erp.request else None,
+                                            "base_cost": erp.base_cost, "selling_price": erp.selling_price,
+                                            "problems": [p.__dict__ for p in erp.problems]} if erp else None,
                                     "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
         return rec
+
+
+def _price_source(erp: erp_pricing.ErpQuote | None, priced, basis: str | None, on: bool) -> str:
+    """The Offers Log's price_source (DEC-195): whose target this is, and why the engine's when the ERP is on."""
+    if priced.status != "priced":
+        return ""
+    if not on or erp is None:
+        return "engine"
+    if erp.status == "priced":
+        return "engine: Grade A isn't in the ERP yet" if basis == "grade_a" else "ERP"
+    return f"engine: {erp.reason}"
 
 
 STANDING_FILLS = (("gst_terms", "gst_terms", "gst_terms_from_memory"), ("grade", "condition_norm", "condition_from_memory"))
