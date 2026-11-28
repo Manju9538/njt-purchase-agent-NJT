@@ -259,6 +259,13 @@ def _parsed(body: str):
         return body
 
 
+def _moment(text: str):
+    """A stored time as a moment: Meta's are UTC, the agent's India time; one without an offset is UTC."""
+    from datetime import datetime, timezone
+    t = datetime.fromisoformat(text)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
 class Store:
     def __init__(self, path: Path, read_only: bool = False) -> None:
         if read_only:  # a look from outside while the agent runs: no write, no schema change (WAL: never in its way)
@@ -563,6 +570,31 @@ class Store:
     def mark_synced(self, record_ids: list[str]) -> None:
         now = _now()
         self.db.executemany("UPDATE records SET synced_at = ? WHERE record_id = ?", [(now, i) for i in record_ids])
+
+    # --- the webhook watchdog's reads (purchase_agent/watchdog.py) --------------------------------------------------
+
+    def last_event_at(self, kinds: tuple[str, ...] | None = None):
+        """When the latest webhook event arrived (of these kinds), as a moment; None when there is none."""
+        q = "SELECT received_at FROM events" + (f" WHERE kind IN ({','.join('?' * len(kinds))})" if kinds else "")
+        rows = [_moment(r[0]) for r in self.db.execute(q + " ORDER BY id DESC LIMIT 50", kinds or ())]
+        return max(rows) if rows else None
+
+    def sent_since(self, since) -> list:
+        """The moments messages went (sent), since then."""
+        rows = self.db.execute("SELECT sent_at FROM outbox WHERE status = 'sent' AND sent_at IS NOT NULL "
+                               "ORDER BY rowid DESC LIMIT 300")
+        return [t for t in (_moment(r[0]) for r in rows) if t >= since]
+
+    def account_events(self, since) -> list[tuple]:
+        """(moment, name) of Meta's account events (account_update) since then."""
+        from purchase_agent.watchdog import account_event_names
+        out = []
+        for r in self.db.execute("SELECT received_at, body FROM events WHERE body LIKE '%account_update%' "
+                                 "ORDER BY id DESC LIMIT 50"):
+            at = _moment(r[0])
+            if at >= since:
+                out += [(at, name) for name in account_event_names(r[1])]
+        return out
 
     # --- gaps: values a price source lacks, one row each however many offers wait on it --------------------------
 

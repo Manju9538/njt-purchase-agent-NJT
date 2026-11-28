@@ -28,6 +28,16 @@ sources:                              # DEC-037: NJT's files on Google, read-onl
   check_every_minutes: 15             # the live loop's timer checks this often; every offline run checks at its start
   versions_dir: data/raw/sources      # every version fetched, never overwritten, and current.json (gitignored)
 
+watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing arrived for a day, unnoticed): warnings on the Control tab
+  enabled: true
+  active_hours: ["10:00", "20:00"]    # India time: the day's silence counts only in these hours (nights are quiet anyway)
+  silent_hours: 3                     # no webhook event at all for this long within active_hours: a warning
+  unanswered_sends: 3                 # this many messages sent, with no delivery status back from Meta since the first: a warning
+  status_grace_minutes: 20            #   a send younger than this isn't counted yet
+  sends_window_minutes: 120           #   only the sends of this window count
+  subscription_check_minutes: 60      # Meta's subscribed apps for the WhatsApp account read this often (the agent's app must be on it)
+  account_event_hours: 48             # Meta's account events (a number added, the phone link changed) shown this long
+
 erp_pricing:                           # DEC-195 to DEC-209: target prices from NJT's ERP, through our API inside it
   source: engine                      # engine until NJT deploys the API and the ERP's prices are checked; erp: the ERP's
   # As Is price, the engine for the rest (a barebone, no model, a value the ERP lacks, Grade A, the ERP not answering)

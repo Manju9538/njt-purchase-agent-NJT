@@ -1966,3 +1966,46 @@ def test_bank_holidays_come_from_rbi_at_most_every_two_weeks(tmp_path):
     assert "2027-11-16" in days and "2026-11-27" in days  # fetched, and config's fallback
     assert holidays.warning(s, datetime(2028, 1, 5, tzinfo=IST_TZ), tmp_path).startswith("no bank holiday list for 2028")
     assert holidays.warning(s, datetime(2027, 3, 1, tzinfo=IST_TZ), tmp_path) == ""
+
+
+def test_the_webhook_watch_warns_before_messages_go_missing(tmp_path):
+    """DEC-211 (20-21 Nov: the app dropped off the WhatsApp account and nothing arrived for a day, unnoticed): the
+    Control tab warns of a quiet day (nights don't count), of sends with no delivery status back, of the app off the
+    account's subscribed apps and of Meta's account changes; a normal day gives no warning. Invented events."""
+    import json as _json
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+    from purchase_agent import watchdog
+    from purchase_agent.core.store import Store
+
+    s = get_settings()
+    ist = _tz(_td(hours=5, minutes=30))
+    noon = _dt(2026, 11, 20, 13, 0, tzinfo=ist)
+
+    def store_with(events=(), sends=()):
+        st = Store(tmp_path / f"w{len(list(tmp_path.iterdir()))}.db")
+        for n, (kind, at, body) in enumerate(events):
+            st.db.execute("INSERT INTO events (key, provider, kind, received_at, body) VALUES (?, 'meta', ?, ?, ?)",
+                          (f"k{n}", kind, at.astimezone(_tz.utc).isoformat(), body))
+        for n, at in enumerate(sends):
+            st.db.execute("INSERT INTO outbox (reply_id, chat_id, offer_ids, action, mode, text, status, created_at, sent_at) "
+                          "VALUES (?, 'c', '[]', 'ask_missing', 'auto', 'x', 'sent', ?, ?)", (f"r{n}", at.isoformat(), at.isoformat()))
+        return st
+
+    busy = store_with([("delivery", noon - _td(minutes=5), "{}")], [noon - _td(minutes=40)])
+    assert watchdog.warnings(s, busy, noon, True) == []
+    quiet = store_with([("inbound", noon - _td(hours=4), "{}")])
+    assert any("no message or status from Meta" in w for w in watchdog.warnings(s, quiet, noon, True))
+    night = noon.replace(hour=7)  # the night before 10:00: no warning, however long
+    assert watchdog.warnings(s, store_with([("inbound", night - _td(hours=9), "{}")]), night, True) == []
+    silent = store_with([("inbound", noon - _td(minutes=10), "{}"), ("delivery", noon - _td(hours=2), "{}")],
+                        [noon - _td(minutes=m) for m in (90, 60, 30)])
+    assert any("no delivery status back" in w for w in watchdog.warnings(s, silent, noon, True))
+    assert any("subscribed apps" in w for w in watchdog.warnings(s, busy, noon, False))
+    change = {"entry": [{"changes": [{"field": "account_update", "value": {"event": "PHONE_LINK_CHANGED"}}]}]}
+    ours = {"entry": [{"changes": [{"field": "account_update", "value": {"event": "WEBHOOK_CONFIG_UPDATED"}}]}]}
+    moved = store_with([("delivery", noon - _td(minutes=5), "{}"), ("inbound", noon - _td(hours=1), _json.dumps(change)),
+                        ("inbound", noon - _td(hours=2), _json.dumps(ours))])
+    said = watchdog.warnings(s, moved, noon, True)
+    assert len(said) == 1 and "PHONE_LINK_CHANGED" in said[0] and "WEBHOOK_CONFIG_UPDATED" not in said[0], said
+

@@ -52,6 +52,7 @@ from purchase_agent.core.llm import LLM
 from purchase_agent.core.message import Message
 from purchase_agent.core.sinks import GoogleSheet
 from purchase_agent.core.store import Event, Store
+from purchase_agent import watchdog
 from purchase_agent.njt import erp_pricing, guardrails, holidays, memory, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
@@ -1250,6 +1251,12 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         warning = " | ".join(w for w in (warning, shipping) if w)
     if days_off and (missing := holidays.warning(s, datetime.now(IST))):
         warning = " | ".join(w for w in (warning, missing) if w)
+    try:  # DEC-211: the webhooks watched (a quiet day, sends with no status back, the app off the account, account changes)
+        watched = watchdog.warnings(s, store, datetime.now(timezone.utc), watchdog.subscribed(s))
+    except Exception as e:  # the watch never holds a run up
+        watched = [f"the webhook watch failed ({type(e).__name__})"]
+    if watched:
+        warning = " | ".join(w for w in (warning, *[f"Webhooks: {w}" for w in watched]) if w)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")
