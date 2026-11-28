@@ -1,5 +1,7 @@
 # Pricing logic
 
+**Being replaced as the main source (28 Nov 2026):** target prices are to come from NJT's ERP, through an API inside the ERP on its own calculation. What this page describes stays, unchanged, as the fallback when the ERP can't price an offer.
+
 How `njt/pricing.py` prices an offer with NJT's Target-ROCE model (DEC-019, DEC-031, DEC-033). Symbolic on purpose: every number is read from NJT's sheets at runtime. Updated 14 Nov 2026: details assumed after two asks, and lots.
 
 **Two sheets (DEC-033).**

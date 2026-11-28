@@ -72,7 +72,7 @@ Meta reports no WhatsApp call made from the WhatsApp Business app (and a phone c
 
 ## 2d. NJT's FAQ
 
-The FAQ tab holds NJT's own questions and answers (`question`, `answer`, `answer_hinglish`, ticked `active`). When a trader asks something the agent has no fixed answer for (a general question, pickup or inspection), the model only picks the FAQ row that answers it, or none (prompt `faq_v1`); the agent then drafts NJT's answer word for word, in Hinglish when the row has one and the trader writes so, for a buyer's tick in Approve Replies (`autonomy.faq_reply`: approve; auto once NJT trusts it). An answer naming a price, or reading like a commitment (payment, PO, advance, confirmed), never goes: the question goes to Trader Questions saying why, so NJT can reword the row. No row answers it: as before, a person.
+The FAQ tab holds NJT's own questions and answers (`question`, `answer`, `answer_hinglish`, ticked `active`). When a trader asks something the agent has no fixed answer for (a general question, pickup or inspection), the model only picks the FAQ row that answers it, or none (prompt `faq_v1`); the agent then sends NJT's answer word for word, in Hinglish when the row has one and the trader writes so, on its own (`autonomy.faq_reply`: auto; approve puts it in Approve Replies for a buyer's tick). An answer naming a price, or reading like a commitment (payment, PO, advance, confirmed), never goes: the question goes to Trader Questions saying why, so NJT can reword the row. No row answers it: as before, a person.
 
 ## 3. Running it
 
@@ -229,6 +229,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
+- Target prices from NJT's ERP: being built (an API inside NJT's ERP on its own price calculation, which takes an offer's attributes and returns the target price; the current engine stays as the fallback, and every value the ERP lacks is raised for NJT to add). Until it is switched on, prices come from the master quotation sheet as described in `pricing_logic.md`.
 - Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
