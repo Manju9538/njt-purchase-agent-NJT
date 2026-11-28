@@ -68,7 +68,9 @@ def shared(s: Settings) -> ErpPricing:
 
 
 def gap_key(p: Problem) -> str:
-    return f"{p.attribute}|{p.name.strip().lower()}|{p.column}"
+    """One row per value: a model by its core ("PROBOOK 440" and "ProBook 440" alike), anything else by its name."""
+    name = (erp_map.model_parts(p.name)[0] or p.name) if p.attribute == erp_map.MODEL else p.name
+    return f"{p.attribute}|{name.strip().lower()}|{p.column}"
 
 
 def problem_words(p: Problem) -> str:
@@ -259,6 +261,18 @@ def apply(priced: PriceResult, quote: ErpQuote, s: Settings) -> PriceResult:
 
 
 # -- one row for NJT per value the ERP lacks (DEC-196)
+def _next_step(p: Problem, done: bool) -> str:
+    column = "laptop" if p.column == "laptop_value" else "desktop"
+    if done:
+        return "Nothing: the agent prices it from the ERP now"
+    if p.issue == "not_mapped":  # e.g. a newer processor the agent's reading has no name for (Core Ultra)
+        return "A processor the agent can't name in the ERP: if NJT buys it, add it to the ERP and tell Vero its name"
+    if p.attribute == erp_map.MODEL and p.issue == "missing_in_erp":  # the trader's own words, maybe misspelt
+        return (f"As the trader wrote it: if NJT buys this model, add it to the ERP's MODEL with a {column} price; "
+                f"if the ERP has it under another name, tell Vero")
+    return f"Add the {column} price for \"{p.name}\" under {p.attribute} in the ERP"
+
+
 def gap_rows(gaps: list[dict]) -> list[dict]:
     """Escalations rows for the values the ERP lacks, keyed by the value (not by an offer): how many offers waited on
     it, and, once the ERP holds it (closed_at), that it is done."""
@@ -273,10 +287,7 @@ def gap_rows(gaps: list[dict]) -> list[dict]:
             "offer_id": f"erp-gap:{g['key']}", "date": g["first_seen"][:10], "trader": "NJT's ERP",
             "reason": "ERP value missing", "summary": ("Added in the ERP: " if done else "") + summary,
             "media_link": "",
-            "suggested_next_step": ("Nothing: the agent prices it from the ERP now" if done else
-                                    f"Add the {'laptop' if p.column == 'laptop_value' else 'desktop'} price for "
-                                    f"\"{p.name}\" under {p.attribute} in the ERP" if p.issue != "not_mapped" else
-                                    "Tell Vero how the ERP names this"),
+            "suggested_next_step": _next_step(p, done),
             "channel": "",
         })
     return rows
