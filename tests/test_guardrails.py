@@ -2716,7 +2716,9 @@ def test_an_faq_row_answers_in_njts_own_words(tmp_path):
     c.talk.faq_picker = lambda m, summary, questions: asked.append(questions) or next(picks)
     c.says("q1", 0, "office timing kya hai?", asks=("other",))
     [faq] = [r for r in c.step(2) if r["action"] == "faq_reply"]
-    assert (faq["text"], faq["mode"], faq["status"]) == ("We work 10 am to 7 pm, Monday to Saturday.", "approve", "waiting"), faq
+    # DEC-203 (28 Nov): on its own (autonomy.faq_reply auto); here only the test's kill switch holds it, never its words
+    assert (faq["text"], faq["mode"]) == ("We work 10 am to 7 pm, Monday to Saturday.", "auto"), faq
+    assert faq["status"] == "sent" or "sending is switched off" in (faq["detail"] or ""), faq
     assert asked[0] == ["What are your working hours?", "When do you pay?"]
     c.says("q2", 5, "payment kab karoge?", asks=("payment_pickup_po",))
     assert not [r for r in c.step(7) if r["action"] == "faq_reply" and r["reply_to"] == "q2"]

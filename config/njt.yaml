@@ -177,7 +177,7 @@ autonomy:                             # off | suggest | approve | auto
   price_high: auto                    # DEC-156 (28 Nov): above our band, before our first counter: "Your price is high sir, please share your best price.", once per offer; no number, so on its own
   ask_best_price: auto                # DEC-046: "thoda badhao" after our counter: "please share your best price for ...", once per counter
   promise_reminder: auto              # memory: one reminder when a trader's promise falls due (inside their 24 hours)
-  faq_reply: approve                  # 26 Nov (Vishal): a question a row of NJT's FAQ tab answers: NJT's answer word for word, a buyer's tick first; auto once NJT trusts it
+  faq_reply: auto                     # DEC-203 (28 Nov; was approve, 26 Nov): a question a row of NJT's FAQ tab answers: NJT's answer word for word, on its own (no buyer ticks the drafts); the guardrails still check it
   llm_reply: approve                  # DEC-046: a plain question the LLM can answer from the facts in prompt reply_v1: a draft a buyer approves (pilot week 1); auto once buyers approve them unchanged
   document_items: suggest             # PDF/Excel items never get automatic counters
   requirement_list: auto              # the full list, after a reply to a push that showed "+N more", or "LIST"
@@ -492,4 +492,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.96.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.96.1"             # on every record, with the model, prompt version and config hash
