@@ -22,8 +22,6 @@ from purchase_agent.njt.vocabulary import MODEL_FAMILIES, RYZEN_TIERS, clean, de
 
 PROCESSOR, RAM, STORAGE, MODEL = "Processor Type1", "RAM Capacity", "Storage Capacity", "MODEL"
 LAPTOP_GROUPS = {"Laptops", "Chromebooks", "MacBooks"}  # priced on laptop_value; every other group on desktop_value
-# A barebone's rows: worth nothing by right, so 0 is their value, not a gap (NJT's own sum adds 0 for them)
-ZERO_OK = {RAM: {"no ram"}, STORAGE: {"no disk", "no hdd"}}
 _ORD = {1: "st", 2: "nd", 3: "rd"}
 
 
@@ -54,6 +52,7 @@ class ErpRequest:
     problems: list[Problem] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # offer fields the trader hasn't given (asked as today)
     flags: list[str] = field(default_factory=list)
+    engine_only: str | None = None  # priced on the agent's engine with nothing for NJT to add: "barebone"
 
     @property
     def column(self) -> str:
@@ -62,7 +61,7 @@ class ErpRequest:
     @property
     def priceable(self) -> bool:
         return bool(self.item_group and self.model and not self.problems and not self.missing
-                    and {PROCESSOR, RAM, STORAGE} <= set(self.attributes))
+                    and not self.engine_only and {PROCESSOR, RAM, STORAGE} <= set(self.attributes))
 
     def payload(self) -> dict[str, Any]:
         """One offer as the API takes it."""
@@ -270,7 +269,7 @@ def _pick(names: ErpNames, attribute: str, candidates: list[str], column: str, r
     """The first candidate the ERP holds with a value; else a Problem naming what NJT should add."""
     have = [n for c in candidates if (n := names.exists(attribute, c))]
     for n in have:
-        if names.valued(attribute, n, column) or clean(n) in ZERO_OK.get(attribute, ()):
+        if names.valued(attribute, n, column):
             return n
     if have:
         req.problems.append(Problem(attribute, have[0], "no_value", column))
@@ -313,8 +312,6 @@ def _ram(q: PriceQuery, processor: str | None, names: ErpNames, req: ErpRequest)
     if q.ram_gb is None:
         req.missing.append("ram_gb")
         return None
-    if q.ram_gb == 0:
-        return _pick(names, RAM, ["NO RAM"], req.column, req)
     gb = _size(q.ram_gb)
     stated = q.ram_type
     if stated == "ddr5":  # DDR5 on 12th and 13th gen at DDR4 rates for now (27 Nov; DEC-172)
@@ -355,8 +352,6 @@ def _storage(q: PriceQuery, names: ErpNames, cfg: PricingConfig, req: ErpRequest
     if q.storage_gb is None:
         req.missing.append("storage_gb")
         return None
-    if q.storage_gb == 0 and not q.storage2_gb:
-        return _pick(names, STORAGE, ["NO DISK"], req.column, req)
     drives, gen = [], q.cpu_gen if q.cpu_tier in ("i3", "i5", "i7", "i9") else None
     for gb, kind in ((q.storage_gb, q.storage_type), (q.storage2_gb, q.storage2_type)):
         if not gb:
@@ -442,6 +437,10 @@ def map_offer(q: PriceQuery, names: ErpNames, cfg: PricingConfig) -> ErpRequest:
     req = ErpRequest(item_group=item_group(q), model=None)
     if not req.item_group:
         req.missing.append("device_type")
+        return req
+    if q.ram_gb == 0 or (q.storage_gb == 0 and not q.storage2_gb):
+        req.engine_only = "barebone"  # no RAM or no disk: the engine prices it (Vishal, 28 Nov)
+        req.flags.append("erp_barebone_engine")
         return req
     req.model = _model(q, names, req)
     processor = _processor(q, names, req)

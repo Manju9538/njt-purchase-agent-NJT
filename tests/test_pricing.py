@@ -930,8 +930,6 @@ def _q(**kw):
     ({"storage_gb": 1000, "storage_type": "hdd"}, "Storage Capacity", "1 TB"),
     ({"storage_gb": 500, "storage_type": "hdd", "storage2_gb": 256, "storage2_type": "ssd"}, "Storage Capacity",
      "500 GB-256 GB SSD"),
-    ({"ram_gb": 0, "storage_gb": 0}, "RAM Capacity", "NO RAM"),  # a barebone: 0 is these rows' value, not a gap
-    ({"ram_gb": 0, "storage_gb": 0}, "Storage Capacity", "NO DISK"),
     ({}, "MODEL", "T480"),
     ({"touch": True}, "MODEL", "T480 TOUCH"),  # the touch answer picks the touch row
     ({"brand": "HP", "model": "ProBook 450 G7"}, "MODEL", "PB 450 G7(I5)"),  # the ERP's short form, the i5's row
@@ -959,6 +957,14 @@ def test_erp_gaps_name_what_njt_should_add(kw, attribute, name, issue):
     r = em.map_offer(_q(**kw), names, CFG)
     assert not r.priceable
     assert any(p.attribute == attribute and p.name == name and p.issue == issue for p in r.problems), r.problems
+
+
+@pytest.mark.parametrize("kw", [{"ram_gb": 0, "storage_gb": 0}, {"ram_gb": 0}, {"storage_gb": 0}])
+def test_a_barebone_goes_to_the_engine(kw):
+    """Vishal, 28 Nov: every barebone (no RAM or no disk) is priced on the engine; nothing for NJT to add."""
+    em, names = _erp()
+    r = em.map_offer(_q(**kw), names, CFG)
+    assert r.engine_only == "barebone" and not r.priceable and not r.problems
 
 
 def test_erp_asks_what_the_trader_hasnt_given():
