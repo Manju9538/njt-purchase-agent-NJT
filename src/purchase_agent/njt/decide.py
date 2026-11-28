@@ -67,6 +67,8 @@ def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | No
         return Decision("not_an_offer", OFFERS_LOG)
     if status in ("needs_human", "grade_b") or VALIDATION & set(flags):  # rule 3; Grade B (DEC-023)
         return Decision("needs_human", ESCALATIONS)
+    if status == "old_generation":  # DEC-201, DEC-210: a single i3 of 5th gen or older: NJT doesn't buy it
+        return Decision("not_bought", OFFERS_LOG)
     if status == "ask_njt":  # rule 4
         return Decision("ask_njt", ESCALATIONS)
     if status == "impossible_config":  # rule 5, flagged impossible_config

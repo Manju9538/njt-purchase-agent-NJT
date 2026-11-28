@@ -41,7 +41,7 @@ from pydantic import BaseModel
 
 from purchase_agent.config import ROOT, PricingConfig
 from purchase_agent.njt import pricing_extras
-from purchase_agent.njt.pricing_legacy import ram_check, sheets_round
+from purchase_agent.njt.pricing_legacy import ram_check, sheet_generation, sheets_round
 from purchase_agent.njt.vocabulary import INTEL_TIERS, CpuTier, Pick, RoceVocabulary, clean, device_kind
 
 SUMMARY = "Summary"
@@ -612,7 +612,8 @@ class PriceTemplate:
         if brand.reason:
             return PriceResult(status="ask_njt", reason=brand.reason, flags=flags)
         # The old Proposal Form's RAM check (DEC-031): no price for an impossible CPU/RAM combination.
-        if proc.label and ram_type and (warning := ram_check(proc.label, f"{q.ram_gb:g}GB {ram_type.upper()}")):
+        if proc.label and ram_type and (warning := ram_check(proc.label, f"{q.ram_gb:g}GB {ram_type.upper()}"))                 and not (sheet_generation(proc.label) in cfg.ddr4_and_ddr5_gens and ram_type in ("ddr4", "ddr5")):
+            # DEC-168: 12th and 13th gen take DDR4 or DDR5 (the old form allowed one each)
             return PriceResult(status="impossible_config", reason=warning, flags=flags)
         if device_unknown:  # other lookups wait for the answer: laptop and desktop tables differ
             missing = ["device_type"] + [p.missing for p in picks if p.missing]

@@ -91,6 +91,7 @@ class ErpPricing:
         self._names_at = 0.0
         self.unavailable: str | None = None  # the last failure, for the Control tab; None once the ERP answers
         self._lock = threading.Lock()
+        self._answers: dict[str, ErpQuote] = {}  # the ERP's answer per request: a stock list asked in one call (DEC-197)
 
     @property
     def on(self) -> bool:
@@ -182,19 +183,22 @@ class ErpPricing:
             else:
                 send.append(i)
         if send:
+            unique = list(dict.fromkeys(_key(reqs[i]) for i in send))  # the same config asked once
+            payloads = {k: next(reqs[i].payload() for i in send if _key(reqs[i]) == k) for k in unique}
             try:
-                results = self._price_batch([{**reqs[i].payload(), "ref": str(i)} for i in send])
+                got = self._price_batch([{**payloads[k], "ref": str(n)} for n, k in enumerate(unique)])
+                answer = dict(zip(unique, got))
                 self.unavailable = None
             except ErpUnavailable as e:
                 self.unavailable = str(e)
-                results = None
-            for n, i in enumerate(send):
+                answer = None
+            for i in send:
                 r = reqs[i]
-                if results is None:
+                if answer is None:
                     out[i] = ErpQuote("engine", reason=f"the ERP didn't price it: {self.unavailable}",
                                       flags=r.flags + ["erp_unavailable"], request=r)
                     continue
-                res = results[n] or {}
+                res = answer[_key(r)] or {}
                 if res.get("status") == "success" and (res.get("base_cost") or 0) > 0:
                     out[i] = ErpQuote("priced", base_cost=float(res["base_cost"]),
                                       selling_price=res.get("selling_price"), flags=r.flags + ["erp_priced"], request=r)
@@ -204,10 +208,29 @@ class ErpPricing:
                         str(e.get("issue")) for e in res.get("errors") or []) or "no price"
                     out[i] = ErpQuote("engine", reason=words, problems=probs,
                                       flags=r.flags + ["erp_value_missing"], request=r)
+        for i in send:
+            if out[i] is not None and "erp_unavailable" not in out[i].flags:
+                if len(self._answers) > 5000:
+                    self._answers.clear()
+                self._answers[_key(reqs[i])] = out[i]
         return [q for q in out if q is not None]
 
+    def prefetch(self, queries: list[PriceQuery]) -> None:
+        """A stock list's rows asked in one call (DEC-197); each row's quote() then finds its answer."""
+        if self.on and queries:
+            self.quote_many(queries)
+
     def quote(self, q: PriceQuery) -> ErpQuote:
+        names = self.names()
+        if names is not None:
+            req = erp_map.map_offer(q, names, self.s.pricing)
+            if req.priceable and (hit := self._answers.get(_key(req))) is not None:
+                return hit
         return self.quote_many([q])[0]
+
+
+def _key(req: ErpRequest) -> str:
+    return json.dumps(req.payload(), sort_keys=True)
 
 
 def _problem(error: dict, req: ErpRequest) -> Problem | None:

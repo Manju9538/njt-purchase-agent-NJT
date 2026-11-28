@@ -2676,6 +2676,18 @@ def test_the_model_is_asked_once_when_the_offer_names_none(tmp_path):
     assert not any(q in r["text"] for r in named.step(2) for q in replies.QUESTIONS["which_model"]["en"])
 
 
+def test_a_single_old_i3_hears_we_dont_buy_them(tmp_path):
+    """DEC-201, DEC-210: a single i3 of 5th gen or older (the pipeline's not_bought) hears "Sorry sir, we don't buy i3
+    5th gen and older.", once; nothing else is asked or countered. Invented messages."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 3440 i3 4th 4/500 10 pcs 4k", [item(outcome="not_bought", tab="Offers Log", missing="")])
+    out = c.step(2)
+    said = [r["text"] for r in out]
+    assert sum(t in replies.NOT_BOUGHT["en"] + replies.NOT_BOUGHT["hi"] for t in said) == 1, said
+    assert not any(r["action"] in ("ask_missing", "counter_at_target") for r in out), out
+    assert not problems(msg(said[0], "not_bought", walk=None), ctx())
+
+
 def test_a_price_above_our_band_first_hears_it_is_high(tmp_path):
     """DEC-156 (NJT's feedback, 21 Nov; 18-27 Nov no counter reached a trader: each waited for a buyer's tick): a price
     above our band first hears "Your price is high sir, please share your best price.", on its own (no number), once

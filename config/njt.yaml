@@ -54,6 +54,7 @@ pricing:
     unknown: 1.0                      # treated as cash, flagged gst_terms_assumed_cash
   priced_brands: [Dell, HP, Lenovo]   # TBC: the template has no brand term; other brands → Ask NJT. Apple only through extras.mac
   ram_ddr4_from_gen: 6                # DEC-021: RAM type not stated → DDR3 below 6th gen, DDR4 6th-12th,
+  ddr4_and_ddr5_gens: [12, 13]        # DEC-168 (27 Nov): both DDR4 and DDR5 valid on these; the rest keep the old form's check
   ram_ddr5_from_gen: 13               #   DDR5 13th and above (no DDR5 rates yet: Ask NJT). A stated type wins, but the old sheet's RAM check still rejects impossible ones
   storage_ssd_sizes_gb: [128, 240, 256, 480, 512]    # DEC-022: storage type not stated → SSD at these sizes,
   storage_hdd_sizes_gb: [160, 320, 500, 750, 1000]   #   HDD at these (1 TB HDD), flagged storage_type_assumed
@@ -174,6 +175,7 @@ autonomy:                             # off | suggest | approve | auto
       - matched_pushed_requirement
       - details_carried_over          # DEC-060: an answer laid over its offer by code, nothing assumed
   acknowledge: auto                   # DEC-065: a greeting on its own ("hi sir", "good morning") gets "Hello sir, please share your stock and rates."; thanks and ok get nothing
+  not_bought: auto                    # DEC-210: a single old i3 hears "Sorry sir, we don't buy i3 5th gen and older." (DEC-201)
   not_needed: auto                    # DEC-075 (TBC): an offer not in NJT's To Purchase hears "we don't need this right now", once, quoting it; its items named when the message had others NJT needs
   escalation_hold: auto               # DEC-046: a question only a person can answer gets a holding reply ("Sure sir, will check and get back to you"); by kind, DEC-058 (conversation.hold_same_kind_minutes)
   offer_hold: auto                    # DEC-056: an offer or photo that goes to a person: "Noted sir, will check and get back to you"
@@ -352,6 +354,8 @@ lots:                                 # DEC-091: a stock list sent as a file is 
   quotation_dir: data/out/quotations  # each lot's quotation workbook, named <trader>-<units>-dd-Mon-yyyy.xlsx
   quotation_folder_id: "1LgUVfjxPVNNb0HItgk3v1WzfNSfaDKny"  # DEC-103: Quotations in NJT's shared drive "NJT Quotations". NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
+  old_i3_max_gen: 5                   # DEC-201 (NJT, 28 Nov): an i3 of this generation or older: in a lot, old_i3_unit_inr a unit;
+  old_i3_unit_inr: 500                #   a single one, "we don't buy these" (DEC-210)
   guess_cpu: true                     # DEC-092: a lot row's processor guessed from its model when NJT's table doesn't have it (one call per lot), flagged for the buyer; the guess the model isn't sure of is left out
   check_generation: true              # DEC-120: a lot row's stated generation outside its model's in model_cpu is flagged for the buyer (the quotation's Spec Check); NJT's skill calls vendors' generation columns unreliable
   model_cpu:                          # DEC-092, from NJT's lot-quotation skill: a model's processor (tier and generation, or the generation only) when a lot row doesn't say. A model that straddles two generations takes the lower. Add models here; a family word ("thinkpad") may be left out of the trader's text when the brand matches
@@ -502,4 +506,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.97.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.98.0"             # on every record, with the model, prompt version and config hash

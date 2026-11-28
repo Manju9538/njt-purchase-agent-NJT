@@ -88,6 +88,7 @@ class PricingConfig(BaseModel):
     priced_brands: list[str] = ["Dell", "HP", "Lenovo"]
     ram_ddr4_from_gen: int = 6
     ram_ddr5_from_gen: int = 13
+    ddr4_and_ddr5_gens: list[int] = [12, 13]  # DEC-168: these take DDR4 or DDR5, both valid (each at its own rate)
     storage_ssd_sizes_gb: list[float] = [128, 240, 256, 480, 512]
     storage_hdd_sizes_gb: list[float] = [160, 320, 500, 750, 1000]
     storage_250_ssd_from_gen: int = 10

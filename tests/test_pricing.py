@@ -125,6 +125,8 @@ def _refusal(template: PriceTemplate, labels: RowLabels, q: PriceQuery) -> str |
     """The agreed rule that refuses to price this row's offer, if any."""
     gen = template.generation("Desktop" if labels.type == "Desktop" else "Laptop", labels.processor)
     if gen >= CFG.ram_ddr5_from_gen and q.ram_type != "ddr5":
+        if gen in CFG.ddr4_and_ddr5_gens and q.ram_type == "ddr4":
+            return "dec168"  # the template still refuses it; DEC-168 prices it: nothing of the template's to compare
         return "impossible_config"  # the old sheet's RAM check (DEC-031)
     if q.cpu_tier == "pentium":
         return "ask_njt"  # P16
@@ -143,6 +145,10 @@ def test_offers_price_like_the_template(oracle):
         if (q := _roce_query(labels)) is None:
             continue
         got, refusal = oracle.price(q), _refusal(oracle, labels, q)
+        if refusal == "dec168":
+            if got.status != "priced":
+                problems.append(f"row {r}: {got.status} ({got.reason}), expected priced (DEC-168)")
+            continue
         if refusal or got.status != "priced":
             if got.status != refusal:
                 problems.append(f"row {r}: {got.status} ({got.reason}), expected {refusal or 'priced'}")
@@ -169,7 +175,8 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"ram_type": "ddr4", "cpu_gen": 6}, "priced", (8.0, "ddr4"), None, None),
     ({"ram_type": "ddr3", "cpu_gen": 10}, "impossible_config", None, None, None),  # old sheet's RAM check
     ({"ram_type": "ddr5", "cpu_gen": 10}, "impossible_config", None, None, None),
-    ({"ram_type": "ddr4", "cpu_gen": 13}, "impossible_config", None, None, None),
+    ({"ram_type": "ddr4", "cpu_gen": 13}, "priced", None, None, None),  # DEC-168: 12th and 13th take DDR4 or DDR5
+    ({"ram_type": "ddr3", "cpu_gen": 13}, "impossible_config", None, None, None),
     ({"storage_type": None, "storage_gb": 256}, "priced", None, (256.0, True), "storage_type_assumed"),  # DEC-022
     ({"storage_type": None, "storage_gb": 500}, "priced", None, (500.0, False), "storage_type_assumed"),
     ({"storage_type": None, "storage_gb": 1000}, "priced", None, (1000.0, False), "storage_type_assumed"),
@@ -1090,4 +1097,48 @@ def test_the_model_is_asked_only_when_none_was_named_and_once(engine):
     off = Pipeline(get_settings(), engine, llm=None).item(m, "-2", _offer(model_raw=None, price_text="15000",
                                                                          price_kind="per_unit"), versions)
     assert "which_model" not in (off.missing or "")  # the engine alone never asks it
+
+
+def test_an_old_i3_is_not_bought_alone_and_500_a_unit_in_a_lot(engine):
+    """DEC-201, DEC-210: a single i3 of 5th gen or older is not bought (the Offers Log only, its own reply); in a lot it
+    counts at lots.old_i3_unit_inr a unit, whatever the ERP or the engine says; a 6th gen is priced as any."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.pipeline import Pipeline
+
+    pipe = Pipeline(get_settings(), engine, llm=None)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    old = pipe.decided(pipe.item(m, "-0", _offer(cpu_tier="i3", cpu_gen=4, ram_type="ddr3", price_text="3500",
+                                                 price_kind="per_unit"), versions))
+    assert (old.outcome, old.tab) == ("not_bought", "Offers Log") and "old_i3_not_bought" in old.flags, old.outcome
+    newer = pipe.decided(pipe.item(m, "-1", _offer(cpu_tier="i3", cpu_gen=6, price_text="9000", price_kind="per_unit"),
+                                   versions))
+    assert newer.outcome != "not_bought"
+    row = pipe.item(m, "-2", _offer(cpu_tier="i3", cpu_gen=3, ram_type="ddr3"), versions, listed=True)
+    unit = get_settings().lots["old_i3_unit_inr"]
+    assert (row.quote_as_is_inr, row.quote_grade_a_inr) == (unit, unit) and "old_i3_lot_value" in row.flags
+    assert row.price_source.startswith("fixed")
+
+
+def test_a_stock_lists_rows_go_to_the_erp_in_one_call(engine):
+    """DEC-197: with the ERP on, a list's rows are priced by the ERP line by line, all asked in one call before they are
+    priced; each row says whose price it is."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.pipeline import Pipeline
+
+    erp, calls = _erp_pricing()
+    pipe = Pipeline(get_settings(), engine, llm=None, erp=erp)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    rows = [_offer(qty=5), _offer(qty=7, ram_gb=None)]  # the second leaves its RAM to the list's assumptions
+    pipe._prefetch_erp(rows)
+    out = [pipe.item(m, f"-{n}", it, versions, listed=True) for n, it in enumerate(rows)]
+    assert len(calls) == 1, calls
+    assert out[0].quote_as_is_inr == 20000.0 and out[0].price_source == "ERP", (out[0].quote_as_is_inr, out[0].price_source)
 

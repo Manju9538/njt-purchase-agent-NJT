@@ -425,6 +425,8 @@ def closing(records: list[dict], todo: dict[str, str], lang: str = "en") -> str:
 # DEC-157 (NJT's feedback, G6, 21 Nov; was DEC-075's "Thanks sir, we don't need this right now. Will message you when
 # we do."): NJT's own words, the door left open
 NOT_NEEDED = {"en": ["Ok sir, will be checking."], "hi": ["Ok ji, check karte hain."]}
+NOT_BOUGHT = {"en": ["Sorry sir, we don't buy i3 5th gen and older."],  # DEC-201, DEC-210
+              "hi": ["Sorry sir, hum i3 5th gen aur usse purane nahi lete."]}
 NOT_NEEDED_SOME = {"en": ["Ok sir, will be checking the {items}."], "hi": ["Ok ji, {items} check karte hain."]}
 
 

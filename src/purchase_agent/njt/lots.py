@@ -171,6 +171,7 @@ class QuoteLine:
     grades: Counter = field(default_factory=Counter)  # the seller's grades and their units
     their: list[tuple[float, int]] = field(default_factory=list)  # the seller's own price per unit, and its units
     spec: dict | None = None  # DEC-095: the web spec check of its rows (a mismatch wins over ok)
+    source: str = ""  # DEC-197: whose price it is: the ERP's, the engine's (and why), or DEC-201's fixed value
 
     @property
     def their_price(self) -> str:
@@ -222,7 +223,7 @@ def quote_lines(records: list[dict]) -> list[QuoteLine]:
             line = lines[key] = QuoteLine(brand, model, labels, quote_as_is=r.get("quote_as_is_inr"),
                                           quote_grade_a=r.get("quote_grade_a_inr"), note=_note(r),
                                           assumed=plain.flags(", ".join(f for f in _flags(r) if f in ASSUMED)),
-                                          as_listed=ex.get("raw_span") or r["item"])
+                                          as_listed=ex.get("raw_span") or r["item"], source=r.get("price_source") or "")
         line.qty += qty
         line.grades[grade] += qty
         if r.get("their_price_inr"):

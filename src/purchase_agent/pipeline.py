@@ -208,12 +208,30 @@ class Pipeline:
         """DEC-210: while the ERP prices, an offer that names no model is asked for it, once; a stock list's rows never."""
         return bool(self.erp and self.erp.on and not listed and not model_asked and not (item.model_raw or "").strip())
 
-    def _erp_quote(self, q, listed: bool, priced) -> erp_pricing.ErpQuote | None:
-        """The ERP's price for an offer the engine priced or can't price (Ask NJT), when switched on. A stock list's
-        rows and an offer still missing details stay the engine's for now."""
-        if not (self.erp and self.erp.on) or listed or priced.status not in ("priced", "ask_njt"):
+    def _erp_quote(self, q, priced) -> erp_pricing.ErpQuote | None:
+        """The ERP's price for an offer, or a list's row, the engine priced or can't price (Ask NJT), when switched on.
+        An offer still missing details is the engine's to ask about first."""
+        if not (self.erp and self.erp.on) or priced.status not in ("priced", "ask_njt"):
             return None
         return self.erp.quote(q)
+
+    def _prefetch_erp(self, items: list[ExtractedItem]) -> None:
+        """DEC-197: a stock list's rows go to the ERP in one call before they are priced, each as it is and with what
+        the list's assumptions give it; each row then finds its answer."""
+        if not (self.erp and self.erp.on):
+            return
+        queries = []
+        for it in items:
+            q = normalise(it, self.s.pricing).query
+            if not q.brand and (brand := brand_from_lot_model(it.model_raw)):
+                q = q.model_copy(update={"brand": brand})
+            queries.append(q)
+            if fill := self._list_assumptions(q):
+                queries.append(q.model_copy(update=fill))
+        try:
+            self.erp.prefetch(queries)
+        except Exception:  # each row asks on its own instead
+            pass
 
     def _mail(self, m: Message, versions: dict) -> Record | None:
         """DEC-176: the trader wrote an email address, or says they sent (or will send) something by email: a row on
@@ -310,6 +328,7 @@ class Pipeline:
         rows = []
         resolved = self._model_cpus(m, items)
         self._prefetch_specs([it for it, _ in resolved])
+        self._prefetch_erp([it for it, _ in resolved])
         for n, (it, flag) in enumerate(resolved, start=1):
             r = self.item(m, f"-{n}", it, versions, listed=True)
             flags = ", ".join(dict.fromkeys(filter(None, [*_split(flag), *_split(r.flags), TEXT_LIST if text_list else ""])))
@@ -399,6 +418,7 @@ class Pipeline:
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
         cpus = self._model_cpus(m, [it for _, it, *_ in read], [chunk.sheet for chunk, *_ in read])
         self._prefetch_specs([it for it, _ in cpus])
+        self._prefetch_erp([it for it, _ in cpus])
         for (chunk, _, versions, page, row, merged), (it, cpu_flag) in zip(read, cpus):
             n = sum(r.item_index is not None for r in records) + 1
             r = self.item(m, f"-d{n}", it, versions, listed=True)
@@ -740,7 +760,7 @@ class Pipeline:
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
                           flags=", ".join(dict.fromkeys(n.flags)))
         priced = self.sheet.price(n.query)
-        erp = self._erp_quote(n.query, listed, priced)  # DEC-195: the ERP's As Is price, when switched on
+        erp = self._erp_quote(n.query, priced)  # DEC-195: the ERP's As Is price, when switched on; list rows too (DEC-197)
         if erp and erp.status == "priced":
             priced = erp_pricing.apply(priced, erp, self.s)
             if n.condition == "grade_a" and "grade_a" not in priced.targets:  # no Grade A in the ERP yet (DEC-198)
@@ -761,6 +781,10 @@ class Pipeline:
             missing = [f for f in missing if f not in filled]  # what wasn't filled still shows as missing
             if priced.status == "incomplete":
                 again = self.sheet.price(q.model_copy(update=fill))
+                if (erp_again := self._erp_quote(q.model_copy(update=fill), again)) is not None:
+                    erp = erp_again  # DEC-197: the ERP prices the row on what the list's assumptions give it too
+                    if erp_again.status == "priced":
+                        again = erp_pricing.apply(again, erp_again, self.s)
                 flags += [ASSUMED_FLAGS[k] for k in fill if k in ASSUMED_FLAGS] + [f for f in again.flags if f not in flags]
                 if again.status == "priced":
                     grades, reference, assumed = _both_grades(again, cfg), True, again
@@ -790,6 +814,17 @@ class Pipeline:
         status = priced.status  # priced, incomplete, ask_njt or impossible_config: decide() applies §9
         if reference:  # priced only by assuming: nothing to compare; asked only what the list must state
             status = "incomplete" if missing else "reference_priced"
+        source = _price_source(erp, assumed or priced, None if listed else basis, bool(self.erp and self.erp.on))
+        if old := _old_i3(q, self.s):
+            if listed:  # DEC-201: an old i3 in a lot at a fixed value a unit, the ERP's and the engine's aside
+                cash = round(old / cfg.cash_gst_factor, 2) if cfg.target_includes_gst else old
+                grades = {**grades, "quote_as_is_inr": old, "quote_grade_a_inr": old, "target_as_is_inr": cash,
+                          "target_grade_a_inr": cash}
+                flags.append("old_i3_lot_value")
+                source = f"fixed: an old i3, {old:g} a unit (DEC-201)"
+            elif status not in ("needs_human", "grade_b"):  # DEC-201, DEC-210: a single one, NJT doesn't buy
+                status = "old_generation"
+                flags.append("old_i3_not_bought")
         shown = assumed or priced
         labels = shown.labels.model_dump(exclude_none=True) if shown.labels else {}
         spec = self._spec_check(m, q, listed)
@@ -797,7 +832,7 @@ class Pipeline:
             flags.append("spec_mismatch")
         rec = Record(
             **self._base(m, suffix), **versions, **demand, item_index=item.item_index,
-            price_source=_price_source(erp, priced, basis, bool(self.erp and self.erp.on)),
+            price_source=source,
             erp_gaps=[dict(key=erp_pricing.gap_key(p), attribute=p.attribute, name=p.name, issue=p.issue,
                            column=p.column) for p in (erp.problems if erp else [])],
             item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty, llm_confidence=item.llm_confidence,
@@ -824,6 +859,15 @@ class Pipeline:
                                             "problems": [p.__dict__ for p in erp.problems]} if erp else None,
                                     "demand": {"result": dm.result, "req_ids": list(dm.req_ids), "flags": list(dm.flags)} if dm else None})
         return rec
+
+
+def _old_i3(q, s: Settings) -> float | None:
+    """DEC-201: an i3 of lots.old_i3_max_gen or older: its lot value a unit (lots.old_i3_unit_inr), else None."""
+    cfg = getattr(s, "lots", None) or {}
+    top, value = cfg.get("old_i3_max_gen"), cfg.get("old_i3_unit_inr")
+    if top and value and q.cpu_tier == "i3" and q.cpu_gen and 1 <= q.cpu_gen <= top:
+        return float(value)
+    return None
 
 
 def _price_source(erp: erp_pricing.ErpQuote | None, priced, basis: str | None, on: bool) -> str:

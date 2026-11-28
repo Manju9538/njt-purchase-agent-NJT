@@ -50,7 +50,7 @@ TEMPLATE_HEADERS = [
     "ROE at Quote"]
 # The agent's columns after them (AH onward)
 AGENT_HEADERS = ["Agent Quote As Is", "Agent Quote Grade A", "Check", "Seller Grade", "Their Price", "Fits To Purchase",
-                 "Assumed", "Note", "Spec Check", "As Listed"]
+                 "Assumed", "Note", "Price Source", "Spec Check", "As Listed"]  # Price Source: DEC-197
 COL = {name: get_column_letter(i) for i, name in enumerate([*TEMPLATE_HEADERS, *AGENT_HEADERS], start=1) if name}
 WORKING = ["N", "O", *[get_column_letter(c) for c in range(18, 34)]]  # the template's formula columns: N, O, R..AG
 FIRST = 2  # the first line's row, as in the template
@@ -221,6 +221,7 @@ def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_
             "Working/Not Working": lab.get("working", ""), "GPU (GB)": lab.get("gpu_gb"), "Qty": q.qty, "Grade": "As Is",
             "Agent Quote As Is": q.quote_as_is, "Agent Quote Grade A": q.quote_grade_a, "Seller Grade": q.seller_grade,
             "Their Price": q.their_price, "Fits To Purchase": q.fits or None, "Assumed": q.assumed, "Note": q.note,
+            "Price Source": q.source,
             "Spec Check": specs_words(q.spec), "As Listed": q.as_listed,
         }
         for name, value in values.items():

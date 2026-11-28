@@ -9,7 +9,7 @@ import re
 OUTCOMES = {
     "above_band": "Above our price", "near_target": "Within 5% of our target (Winning)",
     "at_or_below_target": "At or below our target (Winning)", "accepted_counter": "Accepted our counter (Winning)",
-    "incomplete": "Details missing", "not_in_demand": "Not in NJT's To Purchase", "not_an_offer": "Not an offer",
+    "incomplete": "Details missing", "not_in_demand": "Not in NJT's To Purchase", "not_bought": "Not bought: i3 5th gen or older", "not_an_offer": "Not an offer",
     "needs_human": "Needs a person", "ask_njt": "Not in the pricing sheet", "unclear_after_ask": "Question not answered",
     "needs_negotiation": "Negotiation", "large_lot": "Large lot", "attachment_linked": "Photo or file",
     "lost": "Lost", "details_added": "Details added to a Winning offer", "reference_target": "Priced for reference",
@@ -32,6 +32,7 @@ FLAGS = {
     "erp_nvme_as_ssd": "an NVMe on the ERP's SSD row", "ram_ddr5_as_ddr4": "DDR5 at DDR4 rates for now",
     "grade_a_from_engine": "Grade A from our engine (not in the ERP yet)",  # DEC-195 to DEC-209
     "model_not_given": "the model asked once, not given: our engine priced it",  # DEC-210
+    "old_i3_lot_value": "an old i3: the lot's fixed value a unit", "old_i3_not_bought": "an old i3: NJT doesn't buy it",
     "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176
     "touch_mixed": "touch and non-touch mixed (priced as non-touch)",  # DEC-187
     "condition_mixed": "grades mixed (priced as As Is)",
@@ -95,7 +96,7 @@ ACTIONS = {
     "llm_reply": "Reply to their question", "faq_reply": "NJT's FAQ answer", "ask_best_price": "Asked for their best price",
     "escalation_hold": "Holding reply", "offer_hold": "Holding reply", "list_hold": "Holding reply",
     "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Recap",
-    "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "lot_quote": "Our offer for a lot", "handover_reply": "Closing message (to a person)", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation", "who_reply": "Who we are", "stock_reply": "Asked which models they have", "lot_ack": "Noted (lot details)", "call_reply": "We'll call you", "referral_reply": "Noted (another number)",
+    "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "not_bought": "Not bought reply", "lot_quote": "Our offer for a lot", "handover_reply": "Closing message (to a person)", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation", "who_reply": "Who we are", "stock_reply": "Asked which models they have", "lot_ack": "Noted (lot details)", "call_reply": "We'll call you", "referral_reply": "Noted (another number)",
 }
 MODES = {"auto": "Sent by the agent", "approve": "Needs your approval", "suggest": "For you to send from the app"}
 SEND_STATUS = {

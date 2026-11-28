@@ -106,6 +106,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "list": ("list_hold", replies.LIST_HOLD),  # holding replies by kind (DEC-058): the action and its wording
          "greeting": ("acknowledge", replies.GREETING_REPLY),  # a greeting on its own: hello back (DEC-065)
          "not_needed": ("not_needed", None),  # an offer NJT doesn't need: said so, its items named (DEC-074)
+         "not_bought": ("not_bought", replies.NOT_BOUGHT),  # a single old i3: NJT doesn't buy these (DEC-201, DEC-210)
          "who": ("who_reply", replies.WHO_REPLY),  # "who is this?": NJT's fixed answer (DEC-133)
          "number": ("who_reply", replies.NUMBER_REPLY),  # "how did you get my number?": who we are, and from where (DEC-161)
          "email": ("who_reply", replies.EMAIL_REPLY),  # "your email id?", "your details": who we are and our email (DEC-175)
@@ -437,7 +438,8 @@ class Conversation:
         if status == CLOSED and st.get("which"):
             return "Closed: the price went to their earlier offer" if st.get("moved") else "Closed: the trader didn't say which offer it was for"
         if status == CLOSED:
-            return "Closed: not in NJT's To Purchase" if r.get("outcome") == "not_in_demand" else "Closed"
+            return {"not_in_demand": "Closed: not in NJT's To Purchase",
+                    "not_bought": "Closed: NJT doesn't buy i3 5th gen and older"}.get(r.get("outcome") or "", "Closed")
         row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
         what = "counter" if row and row["action"] == "counter_at_target" else "message"
         if st.get("waiting") == "draft" and row:
@@ -613,6 +615,10 @@ class Conversation:
                 and not a_list and not text_list \
                 and any(r.get("item_index") is not None and r.get("outcome") == "not_in_demand" for r in out):
             self.store.set_hold(m.chat_id, "not_needed", m.message_id)  # "we don't need this right now" (DEC-074)
+        if mode(self.s, "not_bought") != "off" and not (until and datetime.fromisoformat(until) > m.sent_at) \
+                and not a_list and not text_list \
+                and any(r.get("item_index") is not None and r.get("outcome") == "not_bought" for r in out):
+            self.store.set_hold(m.chat_id, "not_bought", m.message_id)  # "we don't buy i3 5th gen and older" (DEC-210)
         quoted = self._quoted(m)
         about = next(iter(quoted)) if len(quoted) == 1 else None  # a question about the offer it quotes (26 Oct)
         # a new price during a negotiation: its question ("can we do 15k?") is part of it, answered by the counter
