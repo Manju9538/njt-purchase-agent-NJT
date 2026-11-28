@@ -891,3 +891,79 @@ def test_a_laptop_with_no_screen_written_takes_its_models_one_size(engine, monke
     two = pipe.item(m, "-2", _offer(screen_in=None, brand="HP", model_raw="ProBook 450 G5", price_text="15000",
                                     price_kind="per_unit"), versions)
     assert "screen_from_model" not in two.flags and "screen_in" in (two.missing or ""), (two.flags, two.missing)
+
+
+# --- The ERP's names (DEC-195, DEC-196, DEC-199): an invented names table, no NJT values ------------------------
+
+def _erp():
+    from purchase_agent.njt import erp_map as em
+    v, z, d = [True, True], [False, False], [False, True]  # a value in both columns, at 0, the desktop column only
+    attrs = {
+        em.PROCESSOR: {"CORE I5 - 8TH GEN": v, "Core i5 - 4th Gen": v, "AMD RYZEN 5": v, "RYZEN 5": v,
+                       "AMD Ryzen 5 - 5000 Series": v, "Intel Celeron N4100": v},
+        em.RAM: {"8 GB": v, "8 GB DDR4": v, "32 GB": z, "32 GB DDR4": v, "4 GB DDR3": v, "NO RAM": z, "12 GB": z},
+        em.STORAGE: {"256 GB SSD": v, "256 GB": v, "1 TB": v, "1 TB HDD": v, "500 GB-256 GB SSD": v, "NO DISK": z},
+        em.MODEL: {"T480": v, "T480 TOUCH": v, "PB 450 G7(I5)": v, "PB 450 G7": z, "Optiplex 7010 SFF": d, "X999": z},
+    }
+    models = {"T480": {"brand": "Lenovo", "uses": 9}, "PB 450 G7(I5)": {"brand": "HP", "uses": 3}}
+    return em, em.ErpNames(attrs, models)
+
+
+def _q(**kw):
+    base = dict(device_type="laptop", brand="Lenovo", model="ThinkPad T480", cpu_vendor="intel", cpu_tier="i5",
+                cpu_gen=8, ram_gb=8, storage_gb=256, storage_type="ssd", touch=False)
+    return PriceQuery(**{**base, **kw})
+
+
+@pytest.mark.parametrize("kw, field, name", [
+    ({}, "Processor Type1", "CORE I5 - 8TH GEN"),  # the ERP's own spelling, matched without case
+    ({}, "RAM Capacity", "8 GB DDR4"),  # 5th gen and later: the file's DDR4 row, nothing written
+    ({"ram_type": "ddr3"}, "RAM Capacity", "8 GB DDR4"),  # the file's rule, whatever was written
+    ({"ram_gb": 32}, "RAM Capacity", "32 GB DDR4"),  # the plain row at 0 isn't a gap: the file uses the DDR4 row
+    ({"cpu_gen": 4, "ram_gb": 4, "ram_type": "ddr3"}, "RAM Capacity", "4 GB DDR3"),
+    ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd"}, "RAM Capacity", "8 GB"),  # AMD: the plain row
+    ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd", "ram_type": "ddr4"}, "RAM Capacity", "8 GB DDR4"),
+    ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd", "ram_type": "ddr5"}, "RAM Capacity", "8 GB DDR4"),
+    ({"cpu_tier": "ryzen_5", "cpu_gen": 5, "cpu_vendor": "amd"}, "Processor Type1", "AMD Ryzen 5 - 5000 Series"),
+    ({"cpu_tier": "ryzen_5", "cpu_gen": None, "cpu_vendor": "amd"}, "Processor Type1", "AMD RYZEN 5"),
+    ({}, "Storage Capacity", "256 GB SSD"),
+    ({"storage_gb": 1000, "storage_type": "hdd"}, "Storage Capacity", "1 TB"),
+    ({"storage_gb": 500, "storage_type": "hdd", "storage2_gb": 256, "storage2_type": "ssd"}, "Storage Capacity",
+     "500 GB-256 GB SSD"),
+    ({"ram_gb": 0, "storage_gb": 0}, "RAM Capacity", "NO RAM"),  # a barebone: 0 is these rows' value, not a gap
+    ({"ram_gb": 0, "storage_gb": 0}, "Storage Capacity", "NO DISK"),
+    ({}, "MODEL", "T480"),
+    ({"touch": True}, "MODEL", "T480 TOUCH"),  # the touch answer picks the touch row
+    ({"brand": "HP", "model": "ProBook 450 G7"}, "MODEL", "PB 450 G7(I5)"),  # the ERP's short form, the i5's row
+    ({"device_type": "desktop", "brand": "Dell", "model": "OptiPlex 7010 SFF"}, "MODEL", "Optiplex 7010 SFF"),
+])
+def test_erp_names_for_an_offer(kw, field, name):
+    em, names = _erp()
+    r = em.map_offer(_q(**kw), names, CFG)
+    got = r.model if field == em.MODEL else r.attributes.get(field)
+    assert got == name, (got, r.problems, r.missing)
+    assert not r.problems and r.priceable, (r.problems, r.missing)
+
+
+@pytest.mark.parametrize("kw, attribute, name, issue", [
+    ({"ram_gb": 12}, "RAM Capacity", "12 GB", "no_value"),  # neither row holds a value: the one there is named
+    ({"cpu_tier": "celeron", "cpu_gen": None}, "Processor Type1", "Intel Celeron", "missing_in_erp"),
+    ({"brand": "HP", "model": "ProBook 450 G7", "cpu_tier": "i7"}, "MODEL", "PB 450 G7", "no_value"),  # not the i5 row
+    ({"brand": None, "model": "X999"}, "MODEL", "X999", "no_value"),  # the row is there at 0
+    ({"model": "Latitude 9999", "brand": "Dell"}, "MODEL", "Latitude 9999", "missing_in_erp"),
+])
+def test_erp_gaps_name_what_njt_should_add(kw, attribute, name, issue):
+    """DEC-196: a value the ERP lacks is never priced from another row: the engine prices the offer and NJT is told
+    exactly what to add. Another processor's model row never stands in (an i7 offer, the ERP holding only the i5's)."""
+    em, names = _erp()
+    r = em.map_offer(_q(**kw), names, CFG)
+    assert not r.priceable
+    assert any(p.attribute == attribute and p.name == name and p.issue == issue for p in r.problems), r.problems
+
+
+def test_erp_asks_what_the_trader_hasnt_given():
+    """No model, no generation: asked as today, never an ERP gap (DEC-196: the model asked once, then the engine)."""
+    em, names = _erp()
+    r = em.map_offer(_q(model=None, cpu_gen=None), names, CFG)
+    assert {"model", "cpu_gen"} <= set(r.missing) and not r.problems
+
