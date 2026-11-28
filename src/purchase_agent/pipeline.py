@@ -120,6 +120,8 @@ AFTER_ASKS_FLAGS = {"touch": "touch_assumed", "gpu_gb": "gpu_assumed", "working"
                     "screen_in": "screen_assumed", "ram_gb": "ram_assumed_none", "storage_gb": "storage_assumed_none",
                     "gst_terms": "gst_terms_assumed_cash", "condition": "condition_assumed_as_is"}
 AFTER_ASKS_KEYS = {"condition": "condition_norm"}  # a missing detail's name → the reading's field it fills
+WHICH_MODEL = "which_model"  # DEC-210: the model asked, once, when the offer names none (the ERP prices by model)
+MODEL_NOT_GIVEN = "model_not_given"  # asked once, not given: the engine prices it, never asked again
 UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
             "gst_terms": "unknown"}  # an item field's "not written", besides null
 READING_ONLY = {"item_index", "raw_span", "references_previous", "llm_confidence"}  # each reading's own: never carried
@@ -201,6 +203,10 @@ class Pipeline:
             config_hash=self.s.config_hash, sheet_hash=self.sheet.sheet_hash, media_ref=m.media_ref,
             demand_hash=self.demand.source_hash if self.demand else "",
         )
+
+    def _asks_model(self, item: ExtractedItem, listed: bool, model_asked: bool) -> bool:
+        """DEC-210: while the ERP prices, an offer that names no model is asked for it, once; a stock list's rows never."""
+        return bool(self.erp and self.erp.on and not listed and not model_asked and not (item.model_raw or "").strip())
 
     def _erp_quote(self, q, listed: bool, priced) -> erp_pricing.ErpQuote | None:
         """The ERP's price for an offer the engine priced or can't price (Ask NJT), when switched on. A stock list's
@@ -620,11 +626,13 @@ class Pipeline:
                 return p
         return None
 
-    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
+    def item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
+             model_asked: bool = False) -> Record:
         """One offer item's record, before decide(). The eval also runs gold items through here. `listed`: a row of a
-        lot, a file's or a text's (DEC-091, DEC-094): both grades' targets, the list's assumptions, NJT's lot rules."""
+        lot, a file's or a text's (DEC-091, DEC-094): both grades' targets, the list's assumptions, NJT's lot rules.
+        `model_asked`: the model was asked once and not given (DEC-210): never asked again, the engine prices it."""
         try:
-            return self._price_item(m, suffix, item, versions, listed)
+            return self._price_item(m, suffix, item, versions, listed, model_asked)
         except Exception as e:
             return self._failed(m, suffix, "pricing", e, intent=versions["intent"], asks=versions.get("asks", []), model=versions["model"],
                                 prompt_version=versions["prompt_version"], item_index=item.item_index, item=_summary(item),
@@ -647,9 +655,12 @@ class Pipeline:
             return None
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
-        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions), True)
+        asked = MODEL_NOT_GIVEN in _split(before_flags)  # DEC-210: asked once already
+        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions,
+                                     model_asked=asked), True)
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), "details_carried_over",
-                                                                                     *kept, *filled])))})
+                                                                                     *kept, *filled,
+                                                                                     MODEL_NOT_GIVEN if asked else ""])))})
 
     def assumed(self, m: Message, r: dict, fields: list[str], standing: dict | None = None) -> Record | None:
         """DEC-117 (finish the flow, DEC-085): an offer whose questions ran out, laid over the offer as it was read with
@@ -661,20 +672,25 @@ class Pipeline:
         if before:  # memory: a term the trader said for all their stock comes before an agreed default
             filled, flags = _standing_fill(before, standing, {AFTER_ASKS_KEYS.get(f, f) for f in fields})
             update = {k: v for k, v in filled.items() if before.get(k) != v}
+        asked = WHICH_MODEL in fields or MODEL_NOT_GIVEN in _split(r.get("flags"))  # DEC-210: asked once, not given
+        if WHICH_MODEL in fields:
+            flags.append(MODEL_NOT_GIVEN)
         for f in (f for f in fields if f in values and before and AFTER_ASKS_KEYS.get(f, f) not in update):
+            if f == WHICH_MODEL:
+                continue  # nothing to fill: the engine prices it as it is
             if f == "screen_in" and (size := self._model_screen(before.get("brand"), before.get("model_raw"))):
                 update[f], flag = size, "screen_from_model"
             else:
                 update[AFTER_ASKS_KEYS.get(f, f)] = values[f]
                 flag = f"condition_assumed_{values[f]}" if f == "condition" else AFTER_ASKS_FLAGS[f]
             flags.append(flag)
-        if not update:
+        if not update and not (WHICH_MODEL in fields and before):
             return None
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
         item = ExtractedItem(**{**before, **update})
         flags = [*_kept_from_memory(r.get("flags"), before, {**before, **update}), *flags]
-        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions), True)
+        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions, model_asked=asked), True)
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), *flags])))})
 
     def _model_screen(self, brand: str | None, model: str | None, fetch: bool = False, line: int | None = None) -> float | None:
@@ -696,7 +712,8 @@ class Pipeline:
         sizes = sorted(set(spec.screen_sizes_in or [])) if spec and spec.found else []
         return sizes[0] if len(sizes) == 1 else None
 
-    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False) -> Record:
+    def _price_item(self, m: Message, suffix: str, item: ExtractedItem, versions: dict, listed: bool = False,
+                    model_asked: bool = False) -> Record:
         cfg = self.s.pricing
         n = normalise(item, cfg)
         if listed and not n.query.brand and (brand := brand_from_lot_model(item.model_raw)):  # DEC-110: L470 is Lenovo's
@@ -731,6 +748,8 @@ class Pipeline:
                     "status": "ask_njt", "reason": "Grade A isn't in the ERP yet, and our engine can't price this offer"})
         flags = n.flags + priced.flags + (erp.flags if erp and erp.status != "priced" else [])
         missing = list(dict.fromkeys(priced.missing_fields + n.missing))
+        if self._asks_model(item, listed, model_asked):
+            missing.append(WHICH_MODEL)  # DEC-210: no model named, the ERP pricing: asked once, in the first message
         basis = target = quote = ratio = None
         grades: dict = {}
         reference = False

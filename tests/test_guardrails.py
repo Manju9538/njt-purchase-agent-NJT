@@ -2646,6 +2646,36 @@ def test_fewer_questions_and_the_small_details_asked_once(tmp_path):
     assert sum(_asks_for("touch", r["text"]) for r in later) == 1, [r["text"] for r in later]  # never a second time
 
 
+def test_the_model_is_asked_once_when_the_offer_names_none(tmp_path):
+    """DEC-210 (Vishal, 28 Nov: "asking for models should only come if they did not list models, and it should only
+    be once"): an offer the pipeline marks as naming no model (which_model, while the ERP prices) is asked "Which model
+    is it, sir?" in the first message, with the deal-breakers; not answered, it is never asked again and the offer goes
+    on, priced on the engine (DEC-117's step, the pipeline's model_not_given). Invented messages."""
+    c = Chat(tmp_path, fewer=True)
+    given_up = []
+
+    def assume(r, fields):  # as the pipeline prices it once the model is given up (Pipeline.assumed)
+        given_up.append(fields)
+        left = [f for f in (r.get("missing") or "").split(", ") if f and f not in fields]
+        return {**r, "missing": ", ".join(left), "outcome": "incomplete" if left else "above_band",
+                "flags": "model_not_given"}
+
+    c.talk.assume = assume
+    c.says("offer", 0, "Dell i5 8th 8/256 20 pcs 15k cash as is", [item(outcome="incomplete", missing="which_model")])
+    first = c.step(2)[-1]["text"]
+    assert any(q in first for q in replies.QUESTIONS["which_model"]["en"] + replies.QUESTIONS["which_model"]["hi"]), first
+    c.sent(2)
+    c.says("other", 3, "ok sir", [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    later = c.step(60 * 13)  # past decide.ask_timeout_hours
+    asked = [r for r in c.store.outgoing(EVERY_SEND, c.chat)
+             if any(q in r["text"] for q in replies.QUESTIONS["which_model"]["en"])]
+    assert len(asked) == 1, [r["text"] for r in c.store.outgoing(EVERY_SEND, c.chat)]
+    assert given_up and "which_model" in given_up[0] and not any(o["status"] == "escalated" for o in c.store.offers(c.chat)), later
+    named = Chat(tmp_path / "named", fewer=True)
+    named.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash as is", [item(outcome="incomplete", missing="touch")])
+    assert not any(q in r["text"] for r in named.step(2) for q in replies.QUESTIONS["which_model"]["en"])
+
+
 def test_a_price_above_our_band_first_hears_it_is_high(tmp_path):
     """DEC-156 (NJT's feedback, 21 Nov; 18-27 Nov no counter reached a trader: each waited for a buyer's tick): a price
     above our band first hears "Your price is high sir, please share your best price.", on its own (no number), once

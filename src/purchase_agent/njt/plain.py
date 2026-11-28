@@ -31,6 +31,7 @@ FLAGS = {
     "erp_processor_series_generic": "the ERP's plain Ryzen row (none for its series)",
     "erp_nvme_as_ssd": "an NVMe on the ERP's SSD row", "ram_ddr5_as_ddr4": "DDR5 at DDR4 rates for now",
     "grade_a_from_engine": "Grade A from our engine (not in the ERP yet)",  # DEC-195 to DEC-209
+    "model_not_given": "the model asked once, not given: our engine priced it",  # DEC-210
     "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176
     "touch_mixed": "touch and non-touch mixed (priced as non-touch)",  # DEC-187
     "condition_mixed": "grades mixed (priced as As Is)",
@@ -66,7 +67,7 @@ FLAGS = {
     "group_member_unlisted": "from a group member on neither list of the group's row: not answered",
 }
 FIELDS = {
-    "price": "price", "device_type": "laptop or desktop", "brand": "brand", "cpu_tier": "processor",
+    "price": "price", "which_model": "model", "device_type": "laptop or desktop", "brand": "brand", "cpu_tier": "processor",
     "cpu_gen": "generation", "ram_gb": "RAM", "ram_type": "RAM type", "storage_gb": "storage", "storage_type": "SSD or HDD",
     "condition": "grade", "working": "working", "screen_in": "screen size", "touch": "touch", "gpu_gb": "graphics card",
     "price_kind": "per piece or lot", "gst_terms": "GST terms", "qty": "quantity", "paint": "body scratches",

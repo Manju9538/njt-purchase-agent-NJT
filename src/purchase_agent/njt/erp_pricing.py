@@ -177,7 +177,8 @@ class ErpPricing:
                 out[i] = ErpQuote("engine", reason="; ".join(problem_words(p) for p in r.problems),
                                   problems=r.problems, flags=r.flags + ["erp_value_missing"], request=r)
             elif r.missing:
-                out[i] = ErpQuote("engine", reason="not given yet: " + ", ".join(r.missing), flags=r.flags, request=r)
+                why = "no model named" if r.missing == ["model"] else "not given yet: " + ", ".join(r.missing)
+                out[i] = ErpQuote("engine", reason=why, flags=r.flags, request=r)
             else:
                 send.append(i)
         if send:

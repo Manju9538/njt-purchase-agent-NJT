@@ -1062,3 +1062,32 @@ def test_one_escalation_row_per_missing_erp_value(tmp_path):
     store.add_gap(gap, "o4", "2026-12-01T10:00:00+05:30")
     assert not store.gaps()[0].get("closed_at")
 
+
+def test_the_model_is_asked_only_when_none_was_named_and_once(engine):
+    """DEC-210: while the ERP prices, an offer naming no model is missing which_model (asked in the first message);
+    one naming a model isn't; once asked and not given, the offer is priced on the engine and never asked again,
+    an answer to another question keeping it so."""
+    from datetime import datetime, timezone
+
+    from purchase_agent.core.message import Message
+    from purchase_agent.pipeline import Pipeline
+
+    erp, _ = _erp_pricing()
+    pipe = Pipeline(get_settings(), engine, llm=None, erp=erp)
+    m = Message(message_id="m", source="live", chat_id="c", chat_name="c", sender=None, sender_role="trader",
+                direction="inbound", sent_at=datetime.now(timezone.utc), text="", msg_type="text")
+    versions = dict(model="stub", prompt_version="stub", intent="new_offer")
+    bare = pipe.decided(pipe.item(m, "-0", _offer(model_raw=None, price_text="15000", price_kind="per_unit"), versions))
+    assert "which_model" in bare.missing and bare.outcome == "incomplete", (bare.missing, bare.outcome)
+    named = pipe.item(m, "-1", _offer(price_text="15000", price_kind="per_unit"), versions)
+    assert "which_model" not in (named.missing or "")
+    given_up = pipe.assumed(m, bare.model_dump(), ["which_model"])
+    assert given_up and "which_model" not in (given_up.missing or "") and "model_not_given" in given_up.flags
+    assert given_up.target_inr and given_up.price_source.startswith("engine"), given_up.price_source
+    answer = {**given_up.extracted, "qty": 30, "cpu_gen": None}  # an answer: the quantity, the rest left out
+    later = pipe.carried(m, {**given_up.model_dump(), "extracted": answer}, given_up.extracted, given_up.flags)
+    assert later and "which_model" not in (later.missing or "") and "model_not_given" in later.flags
+    off = Pipeline(get_settings(), engine, llm=None).item(m, "-2", _offer(model_raw=None, price_text="15000",
+                                                                         price_kind="per_unit"), versions)
+    assert "which_model" not in (off.missing or "")  # the engine alone never asks it
+

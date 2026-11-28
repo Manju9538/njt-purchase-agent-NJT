@@ -53,6 +53,7 @@ def pick(options: dict[str, list[str]], lang: str, seed: int) -> str:
 
 QUESTIONS = {
     "price": {"en": ["What's your rate?", "What's the price?"], "hi": ["Rate kya hai?", "Aapka rate kya hai?"]},
+    "which_model": {"en": ["Which model is it, sir?"], "hi": ["Kaunsa model hai sir?"]},  # DEC-210: asked once
     "device_type": {"en": ["Laptop or desktop?"], "hi": ["Laptop hai ya desktop?"]},
     "brand": {"en": ["Which brand?"], "hi": ["Kaunsa brand hai?"]},
     "cpu_tier": {"en": ["Which processor, i3, i5 or i7?"], "hi": ["Processor kaunsa hai, i3, i5 ya i7?"]},

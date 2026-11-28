@@ -99,7 +99,7 @@ decide:
   text_list_over_items: 15            # DEC-061, DEC-094: a text message offering more items than this is a lot pasted as text: quoted on the Lots tab like a file, the list reply, no counters
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_questions: 4                   # DEC-190 (28 Nov): at most this many questions in one message, deal-breakers first; the rest in the next
-  ask_once: [touch, gpu_gb, screen_in]  # DEC-190: asked once; not answered, DEC-117's default (non-touch, no graphics card, the model's screen) instead of a second ask
+  ask_once: [touch, gpu_gb, screen_in, which_model]  # DEC-210: the model too (once; not given, the engine prices it). DEC-190: asked once; not answered, DEC-117's default (non-touch, no graphics card, the model's screen) instead of a second ask
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up
   max_ask_rounds: 3                  # DEC-084: question messages per offer; still missing after this many, a detail the price needs goes to a person, a minor one (Grade A checks, quantity) is noted as not answered
   assume_after_asks:                 # DEC-117 (finish the flow, DEC-085; NJT's ask, 11 Nov): a detail still not given after the asks is assumed, flagged and named in our messages, instead of a person. A detail not listed here (the grade, the processor...) still goes to a person
@@ -111,15 +111,16 @@ decide:
     storage_gb: 0                     # no SSD/HDD: the template's no-drive row
     gst_terms: cash                   # the conservative one (DEC-054)
     condition: as_is                  # DEC-119: the grade, As Is (the lower target)
+    which_model: none                 # DEC-210: the model not given after its one ask: the engine prices it as it is
   max_idle_replies: 2                # DEC-084: replies in a row that settle none of our questions; then the asking stops, as above
   # DEC-034: questions to traders go one per message; only a linked pair shares one, never more than 2.
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
   ask_max_questions_per_message: 2
   ask_together: [[screen_in, touch], [condition, working]]  # one question each: "Screen size? And touch or non-touch?"; DEC-064: "Grade A or as-is? And are all pieces working?". The Grade A checks go one per message (DEC-069)
-  ask_first: [price, price_kind, condition, working, gst_terms, qty]  # DEC-154 (20 Nov): the deal-breakers, asked first: the rate (per piece or the lot), grade and working, GST, quantity. The rest (processor, RAM, storage, screen, touch, graphics card, the Grade A checks) once these went: the next message asks what is left of them and everything else. [] = everything in one message (DEC-084)
+  ask_first: [which_model, price, price_kind, condition, working, gst_terms, qty]  # DEC-210: the model with them, when none was named (ERP pricing on). DEC-154 (20 Nov): the deal-breakers, asked first: the rate (per piece or the lot), grade and working, GST, quantity. The rest (processor, RAM, storage, screen, touch, graphics card, the Grade A checks) once these went: the next message asks what is left of them and everything else. [] = everything in one message (DEC-084)
   ask_first_unnamed: [device_type, brand, cpu_tier]  # DEC-154: with the deal-breakers when the offer names no model or brand: what the item is
   ask_quantity: true                  # DEC-056: "How many pcs?" after the missing details, before a counter; it never holds the offer back as incomplete
-  ask_order: [price, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms]  # deal-breakers first; DEC-064: DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
+  ask_order: [price, which_model, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms]  # deal-breakers first; DEC-064: DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
   lost_after_hours: 48               # No reply after a counter → Lost (no_reply)
   reopen_within_hours: 24            # DEC-071 (TBC): a new price naming no item, with no open offer, reopens the trader's latest offer if it was last discussed within this many hours; an older one: the agent asks whether the price is for it or a new offer
 
