@@ -1044,7 +1044,8 @@ RYZEN = {"item": "ryzen_5 8/512", "their_price_inr": None, "ratio": None, "extra
 @pytest.mark.parametrize("second, minute, offers", [
     ("ryzen 5 good condition 8gb 512", 0.1, 1),  # the same machine again, a moment later: one offer
     ("ryzen 5 8gb 512gb 15k", 0.1, 2),  # a price one doesn't have: two offers (two batches)
-    ("ryzen 5 8gb 512gb", 40, 2),  # long after: maybe another batch, kept apart
+    ("ryzen 5 8gb 512gb", 40, 1),  # DEC-211: with no price, within the hour, still that offer
+    ("ryzen 5 8gb 512gb", 90, 2),  # long after: maybe another batch, kept apart
 ])
 def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second, minute, offers):
     """DEC-106: "ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512" made two offers, since the same item needed a brand and a model; the trader's answer then fit both and went to a person.
@@ -1055,6 +1056,31 @@ def test_the_same_bare_item_sent_twice_in_a_burst_is_one_offer(tmp_path, second,
     priced = {**RYZEN, "their_price_inr": 15000.0, "extracted": {**RYZEN["extracted"], "price_text": "15k"}}
     c.says("b", minute, second, [asking("price", **(priced if "15k" in second else RYZEN))])
     assert len({o["thread_id"] for o in c.store.offers(c.chat, ("open",))}) == offers
+
+
+AIO = {"item": "HP aio i5 8th 8/256", "their_price_inr": 18000.0, "condition": "grade_a", "extracted": {
+    "brand": "HP", "model_raw": None, "device_type": "aio", "cpu_tier": "i5", "cpu_gen": 8, "ram_gb": 8, "storage_gb": 256,
+    "price_text": "18000", "price_kind": "per_unit", "gst_terms": "cash"}}
+SAID_AGAIN = {"item": "aio i5 8th 8/256", "their_price_inr": None, "condition": None, "extracted": {
+    "brand": None, "model_raw": None, "device_type": "aio", "cpu_tier": "i5", "cpu_gen": 8, "ram_gb": 8, "storage_gb": 256,
+    "price_text": None, "price_kind": "unknown", "gst_terms": "unknown"}}
+
+
+@pytest.mark.parametrize("minute, change, offers", [
+    (20, {}, 1),  # at the recap, said again with no model or price: its offer
+    (90, {}, 2),  # long after: maybe another batch
+    (20, {"cpu_tier": "i7"}, 2),  # another processor: another item
+])
+def test_an_item_said_again_with_no_model_or_price_is_its_offer(tmp_path, minute, change, offers):
+    """DEC-211 (20 Nov: the trader corrected our recap by restating the item with no model; a new offer with no price
+    opened and everything was asked again): within conversation.restated_item_minutes, an item with no model and no
+    price whose processor, RAM and storage are its offer's is that offer, one at the recap too. Invented messages."""
+    c = Chat(tmp_path)
+    c.says("a", 0, "HP all in one i5 8th 8/256 18000 cash A grade", [item(outcome="at_or_below_target", tab="Winning", **AIO)])
+    again = {**SAID_AGAIN, "extracted": {**SAID_AGAIN["extracted"], **change}}
+    c.says("b", minute, "aio i5 8th 8/256", [item(outcome="incomplete", missing="price", **again)])
+    threads = {o["thread_id"] for o in c.store.offers(c.chat, ("open", "winning_pending_confirmation"))}
+    assert len(threads) == offers, threads
 
 
 @pytest.mark.parametrize("old_row", [{"attachment_kind": "spreadsheet", "row": 5}, {"flags": "text_stock_list"}],

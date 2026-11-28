@@ -32,6 +32,7 @@ FLAGS = {
     "erp_nvme_as_ssd": "an NVMe on the ERP's SSD row", "ram_ddr5_as_ddr4": "DDR5 at DDR4 rates for now",
     "grade_a_from_engine": "Grade A from our engine (not in the ERP yet)",  # DEC-195 to DEC-209
     "model_not_given": "the model asked once, not given: our engine priced it",  # DEC-210
+    "restated_item": "the item said again, with no model or price: its offer",  # DEC-211
     "answer_specs_not_in_message": "specs the answer's reading had but its message didn't say: the offer's kept",  # DEC-211
     "old_i3_lot_value": "an old i3: the lot's fixed value a unit", "old_i3_not_bought": "an old i3: NJT doesn't buy it",
     "trader_email": "wrote an email address", "mail_sent": "says it went by email",  # DEC-176

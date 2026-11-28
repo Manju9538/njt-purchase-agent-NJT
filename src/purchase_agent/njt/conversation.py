@@ -303,6 +303,26 @@ def _same_item(r: dict, other: dict, within_minutes: float = 0) -> bool:
     return gap <= timedelta(minutes=within_minutes)
 
 
+def _restated(r: dict, other: dict, within_minutes: float) -> bool:
+    """DEC-211 (20 Nov: the trader corrected our recap by restating the item, an i5 8th all-in-one 8/256 with no model;
+    it became a new offer with no price, and everything was asked again): an item with no model and no price, sent
+    within `within_minutes` of an offer of the chat, is that offer when its processor, RAM and storage are stated and
+    the same, and its generation, brand and device agree wherever both say them, with no other grade."""
+    if not within_minutes or _model_key(r) or r.get("their_price_inr") or (r.get("extracted") or {}).get("price_text"):
+        return False
+    graded = {x.get("condition") for x in (r, other)} - {None, "", "unknown"}
+    if len(graded) > 1:
+        return False
+    keys = ("brand", "device_type", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb")
+    a, b = ([v if v != "unknown" else "" for v in _stated(x, keys)] for x in (r, other))
+    if not all(a[i] and a[i] == b[i] for i in (2, 4, 5)):  # the processor, RAM and storage: stated, the same
+        return False
+    if any(a[i] and b[i] and a[i] != b[i] for i in (0, 1, 3)):  # brand, device, generation: never against
+        return False
+    gap = abs(datetime.fromisoformat(r["sent_at"]) - datetime.fromisoformat(other["sent_at"]))
+    return gap <= timedelta(minutes=within_minutes)
+
+
 def _fit(r: dict, other: dict) -> int:
     """How well an offer fits a reply's processor, generation, RAM, storage, touch and screen size (DEC-079, DEC-082):
     -1 when a value both state differs, else how many they share."""
@@ -505,6 +525,11 @@ class Conversation:
             if prev is None and pool and r.get("intent") == "new_offer" and TEXT_LIST not in _flags(r):
                 same = [o for o in pool if o["status"] == OPEN
                         and _same_item(r, o["record"], self.s.conversation.get("same_item_minutes") or 0)]
+                if not same:  # DEC-211: restated with no model and no price, within the hour, the recap's offer too
+                    same = [o for o in pool if o["status"] in (OPEN, WINNING_PENDING)
+                            and _restated(r, o["record"], self.s.conversation.get("restated_item_minutes") or 0)]
+                    if len(same) == 1:
+                        r = {**r, "flags": _with_flag(r.get("flags"), "restated_item")}
                 prev = same[0] if len(same) == 1 else None  # the same item offered again: that offer (DEC-078)
             if isinstance(prev, list) and one_item and not _names_any(m.text, prev) \
                     and len({o["state"].get("reply_id") for o in prev}) == 1 \
