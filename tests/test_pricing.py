@@ -1142,3 +1142,29 @@ def test_a_stock_lists_rows_go_to_the_erp_in_one_call(engine):
     assert len(calls) == 1, calls
     assert out[0].quote_as_is_inr == 20000.0 and out[0].price_source == "ERP", (out[0].quote_as_is_inr, out[0].price_source)
 
+
+@pytest.mark.parametrize("text, now, kept, changed", [
+    # 20 Nov: answers whose readings carried the other offer's specs, copied from the chat around them
+    ("Cash I have 200 quantity", {"device_type": "aio", "ram_gb": 8.0, "storage_gb": 256.0, "gst_terms": "cash", "qty": 200},
+     {"device_type": "desktop", "ram_gb": 0.0, "storage_gb": 0.0}, {"gst_terms": "cash", "qty": 200}),
+    ("No scratches no marks Cash If gst want 18% extra", {"ram_gb": 0.0, "storage_gb": 0.0, "gst_terms": "plus_gst"},
+     {"ram_gb": 8.0, "storage_gb": 256.0}, {"gst_terms": "plus_gst"}),
+    # what an answer does say still changes the offer
+    ("No PROCESSOR no ram No hard disk", {"ram_gb": 0.0, "storage_gb": 0.0}, {}, {"ram_gb": 0.0, "storage_gb": 0.0}),
+    ("16/512 hai sir", {"ram_gb": 16.0, "storage_gb": 512.0}, {}, {"ram_gb": 16.0, "storage_gb": 512.0}),
+    ("i7 10th gen", {"cpu_tier": "i7", "cpu_gen": 10}, {}, {"cpu_tier": "i7", "cpu_gen": 10}),
+    ("all in one sir", {"device_type": "aio"}, {}, {"device_type": "aio"}),
+])
+def test_an_answer_changes_only_the_specs_its_message_says(text, now, kept, changed):
+    """DEC-211 (20 Nov: a desktop and an all-in-one offered minutes apart; each answer's reading copied the other's
+    device, RAM and disk from the chat, so each offer took the other's): an answer laid over an offer changes a spec
+    only when its own message says something of it; the rest of what it says (terms, quantity) as before."""
+    from purchase_agent.pipeline import carry_over, evidenced
+
+    before = {"device_type": "desktop" if "ram_gb" in kept and kept["ram_gb"] == 0.0 else "aio",
+              "ram_gb": 0.0 if kept.get("ram_gb") == 0.0 else 8.0, "storage_gb": 0.0 if kept.get("storage_gb") == 0.0 else 256.0,
+              "cpu_tier": "i5", "cpu_gen": 8, "gst_terms": "unknown", "qty": None}
+    reading = {**{k: None for k in before}, **now}
+    merged = carry_over(before, evidenced(reading, before, text)[0])
+    assert {k: merged[k] for k in kept} == kept and {k: merged[k] for k in changed} == changed, merged
+

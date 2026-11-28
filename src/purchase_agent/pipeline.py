@@ -142,6 +142,53 @@ def carry_over(before: dict, now: dict) -> dict:
             for k, v in now.items()}
 
 
+# DEC-211: what a message must say for an answer's reading to change the offer's spec (code, not the LLM's word)
+_CONFIG = r"\b\d{1,2}\s*/\s*\d{2,4}\b"  # "8/256"
+_SAYS = {
+    "device_type": r"laptop|desktop|\baio\b|all\s*-?\s*in\s*-?\s*one|\bpc\b|tower|\bsff\b|\btiny\b|\bcpu\b|chrome\s*book|"
+                   r"mac\s*book|imac|notebook|workstation",
+    "brand": r"\bdell\b|\bhp\b|lenovo|apple|asus|acer|samsung|microsoft|toshiba|fujitsu|thinkpad|latitude|elitebook|probook|"
+             r"optiplex|thinkcentre|elitedesk|prodesk|vostro|inspiron|macbook|zbook|precision|thinkbook|ideapad",
+    "cpu": r"\bi[3579]\b|\bi[3579](?=[\s-]|\d)|ryzen|celeron|pentium|xeon|athlon|\bcore\b|\bm[1-5]\b|processor|"
+           r"\b\d{1,2}\s*(?:st|nd|rd|th)\b|\bgen\b",
+    "ram": r"\bram\b|ddr\s*\d|\b\d{1,2}\s*gb\b|\b\d{1,2}\s*g\b|" + _CONFIG,
+    "storage": r"ssd|hdd|nvme|emmc|m\.2|hard\s*disk|\bdisk\b|\bdrive\b|storage|\b\d{2,4}\s*(?:gb|tb)\b|\b\d\s*tb\b|" + _CONFIG,
+    "screen_in": r"inch|\"|screen|display|\b1[1-7]\.\d\b",
+    "touch": r"touch",
+    "gpu_gb": r"graphic|gpu|nvidia|radeon|\bgtx\b|\brtx\b|dedicated|\bvga\b",
+}
+_SPEC_SAYS = {"device_type": "device_type", "brand": "brand", "cpu_vendor": "cpu", "cpu_tier": "cpu", "cpu_gen": "cpu",
+              "ram_gb": "ram", "ram_type": "ram", "storage_gb": "storage", "storage_type": "storage",
+              "storage2_gb": "storage", "storage2_type": "storage", "screen_in": "screen_in", "touch": "touch",
+              "gpu_gb": "gpu_gb"}
+
+
+def evidenced(now: dict, before: dict, text: str | None) -> tuple[dict, list[str]]:
+    """DEC-211: an answer's reading, keeping only the specs its own message says something of. A spec it would change
+    with nothing in the message about it (the reading copied it from the chat around) is left to the offer. No text
+    (a picture, a file): nothing to judge by, the reading as it is."""
+    if not (text or "").strip():
+        return now, []
+    import re as _re
+
+    said = text.lower()
+    out, dropped = dict(now), []
+    for field, kind in _SPEC_SAYS.items():
+        new, old = now.get(field), before.get(field)
+        if new is None or new == UNSTATED.get(field) or new == old:
+            continue
+        if not _re.search(_SAYS[kind], said):
+            out[field] = None
+            dropped.append(field)
+    model, old_model = now.get("model_raw"), before.get("model_raw")
+    if model and model != old_model:
+        tokens = [t for t in _re.findall(r"[a-z0-9]+", str(model).lower()) if any(c.isdigit() for c in t)]
+        if tokens and not any(t in said for t in tokens) and old_model:
+            out["model_raw"] = None
+            dropped.append("model_raw")
+    return out, dropped
+
+
 def _both_grades(priced, cfg) -> dict:
     """Grade A and As Is cash targets, for the buyer (DEC-045), and the template's quotes behind them (DEC-091)."""
     both = {g: target_for(priced, g, cfg)[1] for g in ("grade_a", "as_is")}
@@ -668,6 +715,7 @@ class Pipeline:
         now = r.get("extracted")
         if not (now and before):
             return None
+        now, unsaid = evidenced(now, before, m.text)  # DEC-211: never another offer's specs from the chat around
         item = carry_over(before, now)
         kept = _kept_from_memory(before_flags, before, item, now)
         item, filled = _standing_fill(item, standing)
@@ -680,7 +728,8 @@ class Pipeline:
                                      model_asked=asked), True)
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), "details_carried_over",
                                                                                      *kept, *filled,
-                                                                                     MODEL_NOT_GIVEN if asked else ""])))})
+                                                                                     MODEL_NOT_GIVEN if asked else "",
+                                                                                     "answer_specs_not_in_message" if unsaid else ""])))})
 
     def assumed(self, m: Message, r: dict, fields: list[str], standing: dict | None = None) -> Record | None:
         """DEC-117 (finish the flow, DEC-085): an offer whose questions ran out, laid over the offer as it was read with
