@@ -30,7 +30,7 @@ DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns
 ASSUMED = ("brand_not_stated", "device_from_model_words", "storage_not_in_template", "storage_as_256_ssd",
            "cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
            "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed", "device_from_model",
-           "brand_from_model", "brand_from_erp_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
+           "brand_from_model", "brand_from_erp_model", "row_alternatives_lower", "device_from_erp_model", "brand_from_model_words", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
            "gst_terms_assumed_cash")
 GUESSED = "cpu_guessed_from_model"
 LOT_NEVER_NEEDS = {"price", "condition", "gst_terms", "qty"}  # asked of an offer, never what stops a lot line's price
@@ -64,7 +64,9 @@ def _read(layout: FileLayout, raw: dict[str, list[Line]]) -> list[SheetLayout]:
     return keep
 
 
-JOINED_ROLES = ("ram", "storage", "working", "grade")  # what an inspection found wins over the list (DEC-114)
+# what an inspection found wins over the list (DEC-114); the processor too (DEC-220, F4: "inspection wins where it
+# exists", NJT's skill)
+JOINED_ROLES = ("ram", "storage", "working", "grade", "processor", "generation")
 CARRIED_ROLES = (*JOINED_ROLES, "detail")  # an inspection's columns that go with each unit
 
 
@@ -275,6 +277,10 @@ def lakh(rupees: float | None) -> str:
 _DEVICE_WORDS = (
     ("laptop", ("chromebook", "macbook")),
     ("desktop", ("imac", "mac mini", "mac pro")),
+    # DEC-220 (F3): desktop families a list doesn't call desktops, before the laptop lines (Vostro makes both)
+    ("desktop", ("prodesk", "elitedesk", "veriton", "ideacentre", "pro 400 g", "pro 600 g", "pro 800 g",
+                 "elite 600 g", "elite 800 g", "desktop pro", "280 g", "290 g", "z230", "z240", "precision t",
+                 "precision tower", "vostro 32", "vostro 36", "vostro 38")),
     ("laptop", ("laptop", "notebook", "thinkpad", "latitude", "elitebook", "probook", "inspiron", "vostro",
                 "ideapad", "zbook", "xps", "yoga", "carbon")),
     ("aio", ("aio", "all in one", "all-in-one")),

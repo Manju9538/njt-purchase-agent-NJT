@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from purchase_agent.config import PricingConfig
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.pricing import PriceQuery
-from purchase_agent.njt.vocabulary import brand_from_model, brand_from_number, canonical_brand, device_from_model
+from purchase_agent.njt.vocabulary import (brand_from_model, brand_from_number, canonical_brand, device_from_model,
+                                           gen_from_processor_number)
 
 BINARY_TB = {1024.0: 1000.0, 2048.0: 2000.0, 4096.0: 4000.0}  # "1024 GB" is 1 TB, which the sheet calls 1000
 
@@ -127,9 +128,14 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
     if device_type in (None, "unknown") and cfg.device_from_model and not big_screen and device_from_model(brand, item.model_raw):
         device_type = "laptop"  # "dell 5420" is a Latitude: NJT's buyers never ask (code, not the LLM; DEC-080)
         flags.append("device_from_model")
+    cpu_tier, cpu_gen, cpu_vendor = item.cpu_tier, item.cpu_gen, item.cpu_vendor
+    if cpu_gen is None and cpu_tier in (None, "i3", "i5", "i7", "i9") and (
+            found := gen_from_processor_number(item.raw_span, cpu_tier)):  # "i5-10310U": 10th (DEC-220, F1)
+        (cpu_tier, cpu_gen), cpu_vendor = found, cpu_vendor or "intel"
+        flags.append("gen_from_processor_number")
     query = PriceQuery(
-        device_type=device_type, brand=brand, model=item.model_raw, cpu_vendor=item.cpu_vendor,
-        cpu_tier=item.cpu_tier, cpu_gen=item.cpu_gen, ram_gb=item.ram_gb, ram_type=item.ram_type,
+        device_type=device_type, brand=brand, model=item.model_raw, cpu_vendor=cpu_vendor,
+        cpu_tier=cpu_tier, cpu_gen=cpu_gen, ram_gb=item.ram_gb, ram_type=item.ram_type,
         storage_gb=BINARY_TB.get(item.storage_gb, item.storage_gb), storage_type=item.storage_type,
         storage2_gb=BINARY_TB.get(item.storage2_gb, item.storage2_gb), storage2_type=item.storage2_type,
         screen_in=item.screen_in, touch=item.touch,

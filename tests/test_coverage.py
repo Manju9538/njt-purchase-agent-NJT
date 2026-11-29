@@ -808,6 +808,78 @@ def test_a_lists_inspection_sheet_is_joined_by_serial(monkeypatch, tmp_path):
     assert not any("512GB" in str(c) for r in src.iter_rows(values_only=True) for c in r)  # the seller's sheet as it was
 
 
+def _list_file(tmp_path, monkeypatch, sheet_rows, layout_roles, items_for_row, name="list.xlsx", qc=None):
+    """A spreadsheet read through the pipeline's own file reader, with the layout and the reading stubbed: each sheet
+    row's items as items_for_row gives them. Returns (records, the text sent to the reader)."""
+    from openpyxl import Workbook
+
+    from purchase_agent.njt.extract import ColumnOf, FileLayout, SheetLayout
+
+    wb = Workbook()
+    wb.active.title = "List"
+    for row in sheet_rows:
+        wb.active.append(row)
+    sheets = [SheetLayout(sheet="List", kind="stock_list", header_row=1,
+                          columns=[ColumnOf(column=j, role=r) for j, r in enumerate(layout_roles, 1)])]
+    if qc:
+        ws = wb.create_sheet("QC")
+        for row in qc[0]:
+            ws.append(row)
+        sheets.append(SheetLayout(sheet="QC", kind="inspection_report", header_row=1,
+                                  columns=[ColumnOf(column=j, role=r) for j, r in enumerate(qc[1], 1)]))
+    wb.save(tmp_path / name)
+    monkeypatch.setattr(pipeline, "read_layout", lambda llm, m, preview: SimpleNamespace(
+        parsed=FileLayout(sheets=sheets), from_cache=True, usage=None))
+    sent = []
+
+    def read(llm, message, chunk, context, model=None, max_output_tokens=None):
+        sent.append(chunk.text)
+        rows = [int(line.split(":")[0].split()[1]) for line in chunk.text.split("ROWS:\n")[1].splitlines()[1:]]
+        items = [DocumentItem(**{**ITEM, "item_index": i, "page": None, "row": r, **it})
+                 for r in rows for i, it in enumerate(items_for_row(r))]
+        return SimpleNamespace(parsed=DocumentExtraction(document_kind="stock_list", items=items, list_price_text=None,
+                                                         no_items_reason=None), from_cache=True, model="stub", usage=None)
+
+    monkeypatch.setattr(pipeline, "extract_document", read)
+    base = get_settings()
+    settings = base.model_copy(update={"documents": {**base.documents, "xlsx_enabled": True},
+                                       "lots": {"quotation_dir": str(tmp_path / "quotations")}})
+    pipe = pipeline.Pipeline(settings, BrokenSheet(), llm=object(), export_files=True)
+    msg = _messages()[0].model_copy(update={"message_id": "list", "text": "", "msg_type": "document",
+                                            "attachment_kind": "spreadsheet", "media_ref": str(tmp_path / name)})
+    return pipe.process(msg, []), sent
+
+
+def test_a_list_row_with_alternatives_is_one_line_its_quantity_once(monkeypatch, tmp_path):
+    """DEC-220 (F2; a "Working Laptops" sheet, 29 Nov: "i3/i5, 10th/11th" read as every combination, each with the
+    row's whole quantity, 1,419 units for 1,091): one line, its quantity once, the lower option, flagged; a row of one
+    item is as read. Invented rows."""
+    alts = {2: [("i7", 7), ("i7", 8)], 3: [("i3", 10), ("i3", 11), ("i5", 10), ("i5", 11)], 4: [("i5", 8)]}
+    qty = {2: 38, 3: 18, 4: 5}
+    out, _ = _list_file(tmp_path, monkeypatch,
+                        [["Brand", "Model", "Processor", "Gen", "Qty"], ["Lenovo", "X1 Carbon", "i7", "7th/8th", 38],
+                         ["HP", "250 G8", "i3/i5", "10th/11th", 18], ["Dell", "5490", "i5", "8th", 5]],
+                        ["brand", "model", "processor", "generation", "quantity"],
+                        lambda r: [{"cpu_tier": t, "cpu_gen": g, "qty": qty[r], "raw_span": f"row {r}", "model_raw": f"m{r}"}
+                                   for t, g in alts.get(r, [])])
+    rows = sorted((r for r in out if r.lot_id), key=lambda r: r.row)
+    assert [(r.row, r.qty, r.extracted["cpu_tier"], r.extracted["cpu_gen"]) for r in rows] == [
+        (2, 38, "i7", 7), (3, 18, "i3", 10), (4, 5, "i5", 8)], [(r.row, r.qty, r.extracted) for r in rows]
+    assert ["row_alternatives_lower" in r.flags for r in rows] == [True, True, False], [r.flags for r in rows]
+    lot = next(r for r in out if r.record_id.endswith("-att")).lot
+    assert lot["units"] == 61, lot
+
+
+def test_an_inspection_sheets_processor_wins_too(monkeypatch, tmp_path):
+    """DEC-220 (F4; 15 inspected units kept the processor NJT's model table guessed): the inspection's processor goes
+    with its unit, as its RAM and storage do (NJT's skill: "inspection wins where it exists"). Invented rows."""
+    _, sent = _list_file(tmp_path, monkeypatch,
+                         [["Serial No", "Model"], ["SN00001", "Latitude 3440"], ["SN00002", "Latitude 3440"]],
+                         ["unit_id", "model"], lambda r: [{"raw_span": f"row {r}"}],
+                         qc=([["Serial", "Processor", "RAM"], ["SN00001", "I5/4", "8GB"]], ["unit_id", "processor", "ram"]))
+    assert "I5/4" in sent[0] and "8GB" in sent[0], sent[0]
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the

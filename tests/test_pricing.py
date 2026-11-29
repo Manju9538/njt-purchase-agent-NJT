@@ -1146,6 +1146,68 @@ def test_touch_is_asked_only_when_the_erp_prices_it_apart(engine):
     assert t.price_source == "ERP" and calls[-1][0]["model"] == "5490 TOUCH", (t.price_source, calls)
 
 
+@pytest.mark.parametrize("text, tier, want", [
+    ("Intel(R) Core(TM) i5-10310U", None, ("i5", 10)), ("Core i5 8365U", "i5", ("i5", 8)),
+    ("i7-1165G7", None, ("i7", 11)), ("i5-6500", "i5", ("i5", 6)), ("i3-2120", None, ("i3", 2)),
+    ("i5 1000 pcs", None, None),  # no maker's letter, no dash: a quantity, not a processor
+    ("i5 8th 8/256", None, None), ("i5-8350U / i7-8650U", None, None), ("i5-8350U / i7-8650U", "i5", ("i5", 8)),
+])
+def test_a_processor_numbers_generation_is_read(text, tier, want):
+    """DEC-220 (F1; a picture's "Intel(R) Core(TM) i5-10310U" left without a generation, then filled in as 8th from
+    NJT's model table): a processor number written gives its generation; two that differ give none."""
+    from purchase_agent.njt.vocabulary import gen_from_processor_number
+    assert gen_from_processor_number(text, tier) == want
+
+
+def test_an_offers_processor_number_gives_its_generation():
+    """DEC-220 (F1): a text offer too. Invented offer."""
+    from purchase_agent.njt.normalise import normalise
+    n = normalise(_offer(cpu_gen=None, raw_span="ThinkPad X390 i5-10310U 8/256 16 pcs"), CFG)
+    assert n.query.cpu_gen == 10 and "gen_from_processor_number" in n.flags, (n.query.cpu_gen, n.flags)
+    stated = normalise(_offer(cpu_gen=8, raw_span="ThinkPad X390 i5-10310U 8th gen"), CFG)
+    assert stated.query.cpu_gen == 8 and "gen_from_processor_number" not in stated.flags  # what the reader read stands
+
+
+@pytest.mark.parametrize("model, device", [
+    ("HP PRO 400 G4", "desktop"), ("Dell Vostro 3669", "desktop"), ("Vostro 3591", "laptop"),
+    ("Acer Veriton M4660G", "desktop"), ("HP 280 G3", "desktop"), ("HP Desktop Pro A G3", "desktop"),
+    ("Latitude 5490", "laptop"),
+])
+def test_desktop_families_a_list_doesnt_call_desktops(model, device):
+    """DEC-220 (F3; 157 of a picture's 202 barebone desktops priced as laptops): desktop families are desktops."""
+    from purchase_agent.njt import lots
+    assert lots.device_from_words(None, model) == device
+
+
+def test_an_erp_priced_lot_line_shows_the_erps_price(engine, tmp_path):
+    """DEC-220 (E1): in a lot's quotation, a line the ERP priced (or a fixed value) shows that price, the grade choosing
+    between the agent's two quotes, never the template's formulas (they would work out the engine's): the lot's total
+    is the ERP's. A line the engine priced keeps the template's formulas. Invented lines."""
+    import openpyxl
+
+    from purchase_agent.njt import lot_workbook, lots
+
+    def record(n, q, source):
+        t = engine.price(q).targets
+        return dict(record_id=f"m-d{n}", item_index=n, qty=3, units=[], sheet="List", status="priced", flags="",
+                    labels=engine.price(q).labels.model_dump(), item=f"line {n}", demand_match="none",
+                    quote_as_is_inr=20000.0 if source == "ERP" else t["as_is"].quote_inr,
+                    quote_grade_a_inr=t["grade_a"].quote_inr, price_source=source,
+                    extracted={"brand": q.brand, "model_raw": q.model, "raw_span": f"line {n}"})
+
+    q = lots.quote_lines([record(1, PriceQuery(**ROCE_BASE, model="Latitude 5490"), "ERP"),
+                          record(2, PriceQuery(**ROCE_BASE, model="Latitude 5480"), "engine: a barebone")])
+    path = lot_workbook.write(tmp_path / "q.xlsx", title="invented", lines=q, totals=lots.summary(q, CFG.cash_gst_factor),
+                              cash_factor=CFG.cash_gst_factor, raw={}, layout=None, basis=[("Pricing", "invented")],
+                              engine=engine)
+    s = openpyxl.load_workbook(path)["Summary"]
+    rows = {s[f"C{r}"].value: r for r in range(2, 4)}
+    erp, own = rows["Dell Latitude 5490"], rows["Dell Latitude 5480"]
+    assert s[f"N{erp}"].value == f'=IF($P{erp}="Grade A",AI{erp},AH{erp})' and s[f"R{erp}"].value is None, s[f"N{erp}"].value
+    assert s[f"AH{erp}"].value == 20000.0 and s[f"AP{erp}"].value == "ERP"
+    assert str(s[f"R{own}"].value).startswith("=") and "AH" not in str(s[f"N{own}"].value)  # the engine's: the template
+
+
 def test_the_model_is_asked_only_when_none_was_named_and_once(engine):
     """DEC-210: while the ERP prices, an offer naming no model is missing which_model (asked in the first message);
     one naming a model isn't; once asked and not given, the offer is priced on the engine and never asked again,

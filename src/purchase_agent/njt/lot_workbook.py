@@ -227,7 +227,8 @@ def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_
         for name, value in values.items():
             ws[f"{c[name]}{r}"] = value
         if q.priced:
-            if tpl:
+            engine_line = not q.source or q.source.startswith("engine")  # DEC-220 (E1): the ERP's price, or a fixed
+            if tpl and engine_line:  # value, stands as it is: the template's formulas would work out the engine's
                 for col, formula in tpl.row(type_, r).items():
                     ws[f"{col}{r}"] = formula or None
                 table = "Desktop" if type_ == "Desktop" else "Laptop"
@@ -237,7 +238,7 @@ def write(path: Path, *, title: str, lines: list[QuoteLine], totals: dict, cash_
                     by_type[table, kind].add(f"{col}{r}")
                 fixed["touch"].add(f"I{r}")
                 fixed["working"].add(f"K{r}")
-            else:  # no template: the engine's quotes, the grade choosing between them
+            else:  # no template, or the ERP's or a fixed price: the agent's quotes, the grade choosing between them
                 ws[f"N{r}"] = f'=IF($P{r}="Grade A",{c["Agent Quote Grade A"]}{r},{c["Agent Quote As Is"]}{r})'
                 ws[f"O{r}"] = f'=IF($N{r}="","",$N{r}*$M{r})'
             agent = f'IF($P{r}="Grade A",{c["Agent Quote Grade A"]}{r},{c["Agent Quote As Is"]}{r})'

@@ -216,6 +216,27 @@ _LENOVO_LAPTOP = re.compile(r"(?:[txl]\d{2,3}[a-z]?|e(?:1[4-6]|4[01]|[45]\d0)[a-
                             r"|v1[457](?:g\d)?|slim[357]")  # V14/V15/V17 (not V50s, V530), IdeaPad Slim
 
 
+# DEC-220 (F1): an Intel processor number, as written: "i5-8350U", "Core i5 10310U", "i7-1165G7", "i5-6500".
+# With a dash any number; without one, only with the maker's letter after it ("i5 1000 pcs" is no processor)
+_PROCESSOR_NUMBER = re.compile(r"(?<![a-z0-9])i([3579])(?:\s*-\s*(\d{4,5})(?:[a-z]{1,2}\d?)?|\s*(\d{4,5})[a-z]{1,2}\d?)(?![a-z0-9])",
+                               re.IGNORECASE)
+
+
+def gen_from_processor_number(text: str | None, tier: str | None = None) -> tuple[str, int] | None:
+    """(tier, generation) a processor number written in the text gives: the 4- or 5-digit number's first digit, or its
+    first two when it begins with 1 (10th to 14th gen: "10310", "1135", "1235"). Only the tier given, when one is;
+    None when there is none, or two that differ (DEC-220: reading what is written, not a guess)."""
+    found = set()
+    for m in _PROCESSOR_NUMBER.finditer(text or ""):
+        number = m[2] or m[3]
+        gen = int(number[:2]) if number.startswith("1") else int(number[0])
+        if 2 <= gen <= 14:
+            found.add((f"i{m[1]}", gen))
+    if tier:
+        found = {f for f in found if f[0] == tier}
+    return found.pop() if len(found) == 1 else None
+
+
 def device_from_model(brand: str | None, model: str | None) -> str | None:
     """"laptop" for a model of a laptop-only line, written with its line or as traders write it without ("Latitude
     5490", "5420" from Dell, "840 G7" from HP, "T480" from Lenovo); None when it can't be told (asked)."""

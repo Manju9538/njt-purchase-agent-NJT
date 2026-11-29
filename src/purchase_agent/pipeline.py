@@ -27,7 +27,7 @@ from purchase_agent.core.sinks import GoogleSheet, write_csv
 from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
 from purchase_agent.njt import lot_workbook, lots, replies, specs
-from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand
+from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand, gen_from_processor_number
 from purchase_agent.njt.decide import TABS, Rules, decide, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
@@ -267,6 +267,15 @@ class Pipeline:
             return None
         brands = names.brands_for(model)
         return next(iter(brands)) if len({b.lower() for b in brands}) == 1 else None
+
+    def _erp_device(self, model: str | None) -> str | None:
+        """DEC-220 (F3): while the ERP prices, a list row's device from the ERP's own record of its model: the item
+        group of every row it holds for it, when they agree; None otherwise."""
+        if not (self.erp and self.erp.on and (model or "").strip()) or not (names := self.erp.names()):
+            return None
+        groups = {(names.models.get(n) or {}).get("group") for n in names.rows_for(model)} - {None}
+        devices = {ERP_GROUP_DEVICE.get(g) for g in groups}
+        return devices.pop() if len(devices) == 1 and None not in devices else None
 
     def _erp_quote(self, q, priced, condition: str | None = None, listed: bool = True) -> erp_pricing.ErpQuote | None:
         """The ERP's price for an offer, or a list's row, the engine priced or can't price (Ask NJT), when switched on.
@@ -510,7 +519,9 @@ class Pipeline:
                 read.append((chunk, it, versions, page, row, merged))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
+        read, alternatives = _one_line_each(read, (getattr(self.s, "lots", None) or {}).get("row_alternatives", "lower"))
         cpus = self._model_cpus(m, [it for _, it, *_ in read], [chunk.sheet for chunk, *_ in read])
+        cpus = [(it, ", ".join(filter(None, [flag, alternatives.get(n, "")]))) for n, (it, flag) in enumerate(cpus)]
         self._prefetch_specs([it for it, _ in cpus])
         self._prefetch_erp([it for it, _ in cpus])
         for (chunk, _, versions, page, row, merged), (it, cpu_flag) in zip(read, cpus):
@@ -695,12 +706,21 @@ class Pipeline:
         out, pending = [], {}
         for n, it in enumerate(items):
             flag = ""
+            named = canonical_brand((it.model_raw or "").split()[0]) if (it.model_raw or "").split() else None
+            if named in BRAND_NAMES and named != canonical_brand(it.brand):  # "DELL VOSTRO 3669" in an "HP" maker
+                it, flag = it.model_copy(update={"brand": named}), "brand_from_model_words"  # column (DEC-220, F3)
+            if it.cpu_gen is None and it.cpu_tier in (None, "i3", "i5", "i7", "i9") and (
+                    found := gen_from_processor_number(it.raw_span, it.cpu_tier)):  # DEC-220 (F1): before the table
+                it = it.model_copy(update={"cpu_tier": found[0], "cpu_gen": found[1], "cpu_vendor": it.cpu_vendor or "intel"})
+                flag = ", ".join(filter(None, [flag, "gen_from_processor_number"]))
+            if it.device_type in (None, "unknown") and (device := self._erp_device(it.model_raw)):
+                it, flag = it.model_copy(update={"device_type": device}), ", ".join(filter(None, [flag, "device_from_erp_model"]))
             if it.device_type in (None, "unknown"):  # DEC-093: laptop or desktop from the model's words (NJT's skill);
                 # words that don't tell: priced as a laptop, as the skill's builder prices its "Others"
                 if device := lots.device_from_words(it.brand, it.model_raw, (sheets or [""] * len(items))[n]):
-                    it, flag = it.model_copy(update={"device_type": device}), "device_from_model_words"
+                    it, flag = it.model_copy(update={"device_type": device}), ", ".join(filter(None, [flag, "device_from_model_words"]))
                 else:
-                    it, flag = it.model_copy(update={"device_type": "laptop"}), "device_type_assumed"
+                    it, flag = it.model_copy(update={"device_type": "laptop"}), ", ".join(filter(None, [flag, "device_type_assumed"]))
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw:
                 brand = canonical_brand(it.brand) or brand_from_lot_model(it.model_raw)  # DEC-110: "L14" is a ThinkPad
                 found = lots.model_cpu(cfg.get("model_cpu") or {}, brand, it.model_raw)
@@ -1045,6 +1065,42 @@ def _not_in_message(r: Record, it, m: Message) -> Record:
 def _compact(text: str | None) -> str:
     """Letters and digits only, lower case: "840 G5" and "840g5" alike."""
     return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+TIER_ORDER = {"celeron": 0, "pentium": 1, "i3": 2, "ryzen_3": 2, "m5": 2, "i5": 3, "ryzen_5": 3, "ryzen_5_pro": 3,
+              "m7": 3, "i7": 4, "ryzen_7": 4, "ryzen_7_pro": 4, "i9": 5}
+ERP_GROUP_DEVICE = {"Laptops": "laptop", "Chromebooks": "laptop", "MacBooks": "laptop", "Desktops": "desktop",
+                    "Full Set Desktops": "desktop", "Chromeboxes": "desktop", "AIO": "aio"}
+BRAND_NAMES = {"Dell", "HP", "Lenovo", "Acer", "Asus", "Apple"}
+
+
+def _one_line_each(read: list[tuple], mode: str) -> tuple[list[tuple], dict[int, str]]:
+    """DEC-220 (F2; a "Working Laptops" sheet, 29 Nov: rows of "i3/i5, 10th/11th" read as every combination, each with
+    the row's whole quantity, 1,419 units for 1,091): the items read from one line of a list (same sheet, page and row,
+    same words, same quantity) are one line, its quantity once: the lower option (lots.row_alternatives: lower), or
+    with the fields they differ in left blank, so a person prices it (none). The rest as read; each kept one's flag,
+    by its new index."""
+    groups: dict[tuple, list[int]] = {}
+    for n, (chunk, it, _, page, row, _) in enumerate(read):
+        if row is not None:
+            key = (getattr(chunk, "sheet", None), page, row, " ".join((it.raw_span or "").lower().split()), it.qty)
+            groups.setdefault(key, []).append(n)
+    drop, flags = set(), {}
+    fields = ("cpu_tier", "cpu_gen", "ram_gb", "storage_gb", "model_raw")
+    for idx in groups.values():
+        if len(idx) < 2:
+            continue
+        items = [read[i][1] for i in idx]
+        keep = min(idx, key=lambda i: (TIER_ORDER.get(read[i][1].cpu_tier or "", 9), read[i][1].cpu_gen or 99,
+                                       read[i][1].ram_gb or 0, read[i][1].storage_gb or 0))
+        if mode == "none":
+            differ = {f: None for f in fields if f != "model_raw" and len({getattr(it, f) for it in items}) > 1}
+            chunk, it, *rest = read[keep]
+            read[keep] = (chunk, it.model_copy(update=differ), *rest)
+        flags[keep] = "row_alternatives_lower" if mode != "none" else "row_alternatives_unpriced"
+        drop |= set(idx) - {keep}
+    kept = [n for n in range(len(read)) if n not in drop]
+    return [read[n] for n in kept], {new: flags[old] for new, old in enumerate(kept) if old in flags}
 
 
 def _with_cpu(it, tier: str | None, gen: int | None):
