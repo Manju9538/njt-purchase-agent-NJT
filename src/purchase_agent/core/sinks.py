@@ -99,6 +99,9 @@ class GoogleSheet:
         self.h = header_row
         self._tabs: dict[str, gspread.Worksheet] = {}
         self._ensured: set[str] = set()
+        self._locked: set[tuple[str, str]] = set()
+        # the account this writes as (a service account's address): the one editor of a locked column
+        self.email = getattr(getattr(client.http_client, "auth", None), "service_account_email", None)
 
     def _ws(self, tab: str) -> gspread.Worksheet:
         """The tab, looked up once; raises gspread.WorksheetNotFound."""
@@ -166,9 +169,10 @@ class GoogleSheet:
         return len(hits)
 
     @_sheet_call
-    def set_each(self, tab: str, column: str, values: dict[str, dict], key=lambda v: v) -> set[str]:
+    def set_each(self, tab: str, column: str, values: dict[str, dict], key=lambda v: v,
+                 changed_only: bool = False) -> set[str]:
         """set_where for many rows in one read and one write: values maps a row's key (key of its `column` cell) to
-        the cells to set on it. Returns the keys found."""
+        the cells to set on it. changed_only: only cells that don't already show the value. Returns the keys found."""
         ws = self._ws(tab)
         rows = ws.get_all_values()
         header = rows[self.h - 1]
@@ -179,7 +183,8 @@ class GoogleSheet:
             if k in values:
                 found.add(k)
                 updates += [{"range": rowcol_to_a1(n, header.index(c) + 1), "values": [[v]]}
-                            for c, v in values[k].items() if c in header]
+                            for c, v in values[k].items() if c in header and not (
+                                changed_only and (row[header.index(c)] if header.index(c) < len(row) else "") == _cell(v))]
         if updates:
             ws.batch_update(updates)
         return found
@@ -290,6 +295,28 @@ class GoogleSheet:
                 done.append("removed the empty Sheet1")
         self.book.batch_update({"requests": requests})
         return done
+
+    @_sheet_call
+    def lock_column(self, tab: str, column: str, description: str) -> bool:
+        """A column only this account (and the spreadsheet's owner, always) may edit: one protected range over the
+        whole column, added once and found again by its description. False when the tab, the column or this
+        account's address isn't there (nothing locked: this account must stay an editor)."""
+        if (tab, column) in self._locked:
+            return True
+        if not self.email:
+            return False
+        try:
+            ws = self._ws(tab)
+        except gspread.WorksheetNotFound:
+            return False
+        header = ws.row_values(self.h)
+        if column not in header:
+            return False
+        if not any(p.get("description") == description for p in self.book.list_protected_ranges(ws.id)):
+            letter = rowcol_to_a1(1, header.index(column) + 1).rstrip("0123456789")
+            ws.add_protected_range(f"{letter}:{letter}", editor_users_emails=[self.email], description=description)
+        self._locked.add((tab, column))
+        return True
 
     def checkbox(self, tab: str, column: str) -> None:
         """Make a column (below the header) a checkbox, so buyers tick rather than type."""

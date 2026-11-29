@@ -882,6 +882,11 @@ class Store:
         capture.record("memory_changed", ids={"chat_id": chat_id}, payload={"change": "end", "fact_id": fact_id,
                                                                             "at": at, "by": by})
 
+    def memory_facts_of_kind(self, kind: str) -> list[dict]:
+        """Every trader's facts of one kind not ended, oldest first."""
+        return [dict(r) for r in self.db.execute("SELECT * FROM memory_facts WHERE kind = ? AND ended_at IS NULL "
+                                                 "ORDER BY julianday(said_at)", (kind,))]
+
     def open_promises(self, now: str) -> list[dict]:
         """Every trader's promises still open (not ended, not expired), oldest first."""
         when = datetime.fromisoformat(now)

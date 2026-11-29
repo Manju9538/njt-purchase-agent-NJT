@@ -267,9 +267,85 @@ def card(store, key: str, chat_id: str, now: datetime, cfg: dict) -> str:
 
 
 def standing_terms(store, key: str, now: datetime) -> dict:
-    """The trader's terms said for all their stock (GST terms, grade): {"gst_terms": ..., "grade": ...}."""
-    return {f["subject"]: f["value"] for f in store.memory_facts(key, now.isoformat())
-            if f["kind"] == "terms" and f["scope"] == "all_stock" and f["subject"] in ("gst_terms", "grade") and f["value"]}
+    """The trader's terms said for all their stock (GST terms, grade): {"gst_terms": ..., "grade": ...}; "from_note":
+    those a buyer's note gave (DEC-217: said back "as discussed")."""
+    facts = [f for f in store.memory_facts(key, now.isoformat())
+             if f["kind"] == "terms" and f["scope"] == "all_stock" and f["subject"] in ("gst_terms", "grade") and f["value"]]
+    out: dict = {f["subject"]: f["value"] for f in facts}
+    if noted := sorted({f["subject"] for f in facts if f["origin"] == NOTE_ORIGIN}):
+        out["from_note"] = noted
+    return out
+
+
+# --- a buyer's note read into facts (DEC-217) -------------------------------------------------------------------
+NOTE_ORIGIN = "buyer_note"  # the facts a buyer's note gave (and the note itself, kind buyer_note)
+NOTE_RUN = "note:"  # memory_runs' key for a note read: "note:" + the note's fact id
+NOTE_SUBJECTS = {"profile": {"language", "city", "prefers_calls", "best_time"}, "terms": {"gst_terms", "grade", "sells_as"}}
+
+
+def notes_to_read(store, runs: dict[str, dict], now: datetime, retry_minutes: int = 30) -> list[dict]:
+    """Buyers' notes not read yet (each note as written, not the trader's own words), oldest first; one that failed
+    is tried again after retry_minutes, three times at most."""
+    out = []
+    for note in store.memory_facts_of_kind("buyer_note"):
+        run = runs.get(NOTE_RUN + note["fact_id"]) or {}
+        if run.get("covered_until") or (run.get("failures") or 0) >= 3:
+            continue
+        if run.get("failures") and now - _dt(run["updated_at"]) < timedelta(minutes=retry_minutes):
+            continue
+        out.append(note)
+    return out
+
+
+def note_input(note: str) -> str:
+    """What the note reader sees: the note, its amounts hidden."""
+    return "BUYER'S NOTE:\n" + _AMOUNT.sub("[amount]", note)
+
+
+def check_note_fact(f, note: str) -> str | None:
+    """Why a fact read from a note can't be kept; None when it can: memory's own kinds and values, the note's own
+    words, no money; never another number, a promise or stock."""
+    quote, subject, value = _norm(f.quote), _norm(f.subject), _norm(f.value)
+    if len(quote) < 2 or quote not in _norm(_AMOUNT.sub("[amount]", note)):
+        return "quote not in the note"
+    if not subject:
+        return "no subject"
+    if f.kind in NOTE_SUBJECTS and subject not in NOTE_SUBJECTS[f.kind]:
+        return "subject not allowed"
+    allowed = VALUES.get((f.kind, subject)) or KIND_VALUES.get(f.kind)
+    if allowed is not None and value not in allowed:
+        return "value not allowed"
+    if _MONEY.search(f.value or "") or _MONEY.search(f.subject or "") or "[amount]" in value:
+        return "money in a fact"
+    return None
+
+
+def apply_note_facts(store, note: dict, facts, now: datetime) -> Counter:
+    """DEC-217: the facts a buyer's note states, each checked: a new value ends the one before it, whoever said it (the
+    note wins over what the chats gave before it; the trader's own later word ends it again, as memory does). A fact
+    the note doesn't restate stays: a cleared or shorter note never ends one (Vishal, 29 Nov)."""
+    counts: Counter = Counter()
+    key, now_iso = note["trader_key"], now.isoformat()
+    for f in facts:
+        if reason := check_note_fact(f, note["value"] or ""):
+            counts[f"memory: note fact dropped: {reason}"] += 1
+            continue
+        subject, value = _norm(f.subject), _norm(f.value)
+        scope = (f.scope or "all_stock") if f.kind == "terms" else None
+        current = [x for x in store.memory_facts(key, now_iso) if x["kind"] == f.kind and _norm(x["subject"]) == subject]
+        if any((x["value"] or None) == value and x["scope"] == scope for x in current):
+            counts["memory: note fact already known"] += 1
+            continue
+        for x in current:
+            store.end_memory_fact(x["fact_id"], now_iso, f"replace:note:{note['fact_id']}")
+            counts["memory: ended"] += 1
+        store.add_memory_fact({
+            "fact_id": hashlib.sha1(f"{key}|{f.kind}|{subject}|{value}|note:{note['fact_id']}".encode()).hexdigest()[:20],
+            "trader_key": key, "kind": f.kind, "subject": subject, "value": value, "scope": scope,
+            "said_at": note["said_at"], "source_message_id": f"note:{note['fact_id']}", "quote": f.quote[:200],
+            "origin": NOTE_ORIGIN, "due_at": None, "expires_at": None, "created_at": now_iso})
+        counts["memory: note fact added"] += 1
+    return counts
 
 
 def reminders_due(store, now: datetime, window_hours: float, quiet_hours: list[str] | None,
@@ -423,7 +499,8 @@ def open_offers(offers: list[dict]) -> str:
 
 def _fact_line(f: dict, masked: bool = False) -> str:
     """One fact in words. masked (the reader's card): amounts in a buyer's note hidden, so none can fill an offer."""
-    when = f"said {_day(f['said_at'])}" if f["origin"] == "trader" else f"noted {_day(f['said_at'])}"
+    when = (f"said {_day(f['said_at'])}" if f["origin"] == "trader" else f"noted {_day(f['said_at'])}"
+            if f["kind"] == "buyer_note" or f["origin"] != NOTE_ORIGIN else f"from a buyer's note, {_day(f['said_at'])}")
     subject, value = f["subject"], f["value"] or ""
     if f["kind"] == "buyer_note":
         return f"Buyer's note: {_AMOUNT.sub('[amount]', value) if masked else value} ({when})"

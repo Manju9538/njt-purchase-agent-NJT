@@ -134,10 +134,12 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
                         "hand them back: the agent reads memory_notes first and carries on only if it says the offers "
                         "you handled are done (closed, bought, dropped); if not, Trader Questions asks you.",
         "memory_notes": "Your notes about this trader: what was agreed on a call, how they like to deal. The agent "
-                        "reads them with the trader's messages (amounts in them are hidden from it, and it never acts "
-                        "on them), and checks them before it takes a trader back from buyer_has_it.",
+                        "takes from them what it acts on (the language, GST terms or grade for all their stock, what "
+                        "they deal in, singles or lots, calls) and keeps it in memory even if you clear the note; write "
+                        "a new note to change one. Amounts in them are hidden from it and never used. It also checks "
+                        "them before it takes a trader back from buyer_has_it.",
         "memory": "What the agent remembers about this trader, written by the agent (their terms, what they deal in, "
-                  "stock, promises). Don't edit: write in memory_notes instead.",
+                  "stock, promises), and what it took from your notes. Locked: write in memory_notes instead.",
         "opted_in": "Tick when they've agreed to get NJT's requirement messages on WhatsApp. Requirement messages go only to traders ticked here.",
         "opted_in_at": "When they opted in.",
         "pilot": "Tick to let the agent reply to them during the pilot.",

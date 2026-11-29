@@ -989,6 +989,7 @@ def _price_source(erp: erp_pricing.ErpQuote | None, priced, basis: str | None, o
 
 STANDING_FILLS = (("gst_terms", "gst_terms", "gst_terms_from_memory"), ("grade", "condition_norm", "condition_from_memory"))
 MEMORY_FLAGS = {flag: field for _, field, flag in STANDING_FILLS}  # memory's flags → the reading's field each fills
+TERMS_FROM_NOTE = "terms_from_buyer_note"  # DEC-217: a filled term came from a buyer's note
 
 
 def _standing_fill(item: dict, standing: dict | None, only: set[str] | None = None) -> tuple[dict, list[str]]:
@@ -999,14 +1000,17 @@ def _standing_fill(item: dict, standing: dict | None, only: set[str] | None = No
         if standing and standing.get(key) and item.get(field) in (None, "unknown") and (only is None or field in only):
             update[field] = standing[key]
             why.append(flag)
-    return {**item, **update}, why
+            if key in (standing.get("from_note") or ()):  # DEC-217: a buyer's note gave it: said back "as discussed"
+                why.append(TERMS_FROM_NOTE)
+    return {**item, **update}, list(dict.fromkeys(why))
 
 
 def _kept_from_memory(flags: str | None, before: dict, item: dict, now: dict | None = None) -> list[str]:
     """Memory's flags on an offer whose remembered value still stands: the field unchanged, and not stated by the
     new reading (now)."""
-    return [flag for flag, field in MEMORY_FLAGS.items() if flag in _split(flags or "") and item.get(field) == before.get(field)
+    kept = [flag for flag, field in MEMORY_FLAGS.items() if flag in _split(flags or "") and item.get(field) == before.get(field)
             and (now is None or now.get(field) in (None, "unknown"))]
+    return kept + ([TERMS_FROM_NOTE] if kept and TERMS_FROM_NOTE in _split(flags or "") else [])
 
 
 def _with_standing(items: list, standing: dict | None) -> tuple[list, list[list[str]]]:

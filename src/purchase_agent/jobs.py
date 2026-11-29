@@ -62,7 +62,8 @@ from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, FAQ_COLUM
                                        NEEDS_REPLY, NOTES,
                                        PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
-from purchase_agent.njt.extract import draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_profile
+from purchase_agent.njt.extract import (draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_note_facts,
+                                       read_profile)
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.pricing import PriceTemplate
 from purchase_agent.njt.pushes import Pushes
@@ -208,6 +209,7 @@ class Jobs:
         if self.talk.sheet_read and self.talk.sending_enabled:  # memory: a trader's promise fallen due
             self._safely("promise reminders", self.talk.remind_promises, now)
         self._safely("memory", self._memory, now)  # after the replies: memory never holds a reply up
+        self._safely("buyer notes", self._note_facts, now)  # DEC-217
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
             self.alerts.tick(now, self.talk.sending_enabled)
         for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts):
@@ -691,6 +693,43 @@ class Jobs:
             self.counts["memory updated"] += 1
         self.took["memory"] = time.monotonic() - mark
 
+    def _note_facts(self, now: datetime) -> None:
+        """DEC-217: each buyer's note not read yet (the Traders tab's memory_notes, as last read): one small AI call
+        each, at most memory.per_pass in a pass, in parallel; the facts it states checked and kept (njt/memory.py).
+        A note that fails is tried again 30 minutes later, three times at most."""
+        c = self._memory_cfg()
+        if not (c.get("enabled") and c.get("read_notes")):
+            return
+        runs = self.store.memory_runs()
+        notes = memory.notes_to_read(self.store, runs, now)[: int(c.get("per_pass", 6))]
+        if not notes:
+            return
+        llm = self._pipe.llm if isinstance(self._pipe, Pipeline) else None
+        if llm is None:
+            key = get_secrets().openai_api_key
+            if not key:
+                return
+            llm = _llm(self.s, key.get_secret_value())
+
+        def read(note):
+            try:
+                return read_note_facts(llm, memory.note_input(note["value"] or ""), c.get("model"))
+            except Exception as e:
+                return e
+
+        with ThreadPoolExecutor(max(1, len(notes))) as pool:
+            results = list(pool.map(read, notes))
+        for note, result in zip(notes, results):
+            run_key = memory.NOTE_RUN + note["fact_id"]
+            if isinstance(result, Exception):
+                failures = ((runs.get(run_key) or {}).get("failures") or 0) + 1
+                self.store.set_memory_run(run_key, None, now.isoformat(), failures)
+                self.counts[f"memory: a buyer's note not read: {type(result).__name__}"] += 1
+                continue
+            self.counts.update(memory.apply_note_facts(self.store, note, result.parsed.facts, now))
+            self.store.set_memory_run(run_key, now.isoformat(), now.isoformat())
+            self.counts["memory: a buyer's note read"] += 1
+
     def _fetch(self, m: Message) -> tuple[Message, bool]:
         """Download and store the message's file. (message, False) when it is still only at the provider."""
         if not (m.media_ref and m.media_ref.startswith("http")):
@@ -1164,9 +1203,19 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
         stamp = datetime.now(IST)
         changed = {key: text for key in store.memory_trader_keys()
                    if (text := memory.summary(store, key, stamp)) != (store.memory_card_written(key) or "")}
+        recheck = MEMORY_COLUMN["checked"] is None or stamp - MEMORY_COLUMN["checked"] >= timedelta(minutes=30)
+        if recheck:  # DEC-217: every 30 minutes each cell as the agent holds it, whoever changed it
+            changed = {**{key: memory.summary(store, key, stamp) for key in store.memory_trader_keys()}, **changed}
+        try:
+            if not sheet.lock_column("Traders", "memory", MEMORY_LOCK):  # DEC-217: only the agent writes it
+                print("sheet tab Traders: the memory column isn't locked (no column, or no account address)")
+        except Exception as e:  # tried again on the next sync
+            print(f"sheet tab Traders: the memory column couldn't be locked ({_why(e)})")
         try:
             found = sheet.set_each("Traders", "phone", {k: {"memory": t} for k, t in changed.items() if not k.startswith(GROUP)},
-                                   key=memory._phone) if any(not k.startswith(GROUP) for k in changed) else set()
+                                   key=memory._phone, changed_only=recheck) if any(not k.startswith(GROUP) for k in changed) else set()
+            if recheck:
+                MEMORY_COLUMN["checked"] = stamp
             for key, text in changed.items():  # a number with no Traders row: never a new row, and not tried again
                 store.set_memory_card(key, text, stamp.isoformat())  # until its summary changes
             if missing := [k for k in changed if not k.startswith(GROUP) and k not in found]:
@@ -1217,6 +1266,8 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
             sheet.checkbox(CONTROL.name, "sending_enabled")
 
 
+MEMORY_COLUMN: dict[str, datetime | None] = {"checked": None}  # DEC-217: when the memory column was last checked whole
+MEMORY_LOCK = "Written by the purchase agent (memory): write in memory_notes instead"
 WATCH: dict[str, datetime | None] = {"approvals_until": None}  # purchase_agent.serve reads the sheet more often until then
 
 

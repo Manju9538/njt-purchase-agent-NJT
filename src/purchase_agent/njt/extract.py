@@ -357,6 +357,29 @@ def read_buyer_note(llm: LLM, text: str) -> LLMResult[NoteVerdict]:
                      purpose="buyer note")
 
 
+NOTE_FACTS_PROMPT_VERSION = "note_facts_v1"  # DEC-217 (29 Nov): a buyer's note read into the facts the agent acts on
+NOTE_FACTS_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{NOTE_FACTS_PROMPT_VERSION}.md").read_text(encoding="utf-8")
+
+
+class NoteFact(BaseModel):
+    kind: Literal["profile", "terms", "deals"]
+    subject: str
+    value: str
+    scope: Literal["all_stock", "some"] | None  # terms only
+    quote: str  # the note's exact words it rests on
+
+
+class NoteFacts(BaseModel):
+    facts: list[NoteFact]  # empty when the note says nothing lasting
+
+
+def read_note_facts(llm: LLM, text: str, model: str | None = None) -> LLMResult[NoteFacts]:
+    """DEC-217: the facts a buyer's note states about a trader, in memory's kinds (njt/memory.py checks each before
+    it is kept). Amounts in the note are hidden from it."""
+    return llm.parse(instructions=NOTE_FACTS_INSTRUCTIONS, input=text, schema=NoteFacts,
+                     prompt_version=NOTE_FACTS_PROMPT_VERSION, model=model, purpose="buyer note facts")
+
+
 FAQ_PROMPT_VERSION = "faq_v1"  # 26 Nov: which of NJT's FAQ rows answers a trader's question
 FAQ_INSTRUCTIONS = (Path(__file__).parent / "prompts" / f"{FAQ_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 

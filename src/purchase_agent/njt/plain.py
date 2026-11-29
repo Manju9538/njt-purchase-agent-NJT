@@ -40,6 +40,7 @@ FLAGS = {
     "condition_mixed": "grades mixed (priced as As Is)",
     "gst_terms_from_memory": "GST terms from what the trader said earlier for all their stock",  # memory (24 Nov)
     "condition_from_memory": "grade from what the trader said earlier for all their stock",
+    "terms_from_buyer_note": "the GST terms or grade from a buyer's note",  # DEC-217
     "item_not_in_message": "an item not in this message (from the chat's history)",
     "ram_type_from_gen_rule": "RAM type from the generation", "storage_type_assumed": "SSD or HDD from the size",
     "storage_250_as_256_ssd": "250 GB read as a 256 GB SSD", "series_not_stated": "series not stated",

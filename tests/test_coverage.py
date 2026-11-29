@@ -1599,6 +1599,94 @@ def test_standing_terms_fill_an_offer_and_are_said_back(monkeypatch):
     assert line.count("(as you mentioned)") == 2, line
 
 
+def _note_fact(**kw):
+    from purchase_agent.njt.extract import NoteFact
+    base = dict(kind="terms", subject="gst_terms", value="cash", scope="all_stock", quote="cash party")
+    return NoteFact(**{**base, **kw})
+
+
+def test_a_buyers_note_becomes_facts_kept_until_a_new_note_says_otherwise(tmp_path):
+    """DEC-217 (29 Nov): a buyer's note is read into the facts the agent acts on, each checked as memory's are (its
+    own words, allowed kinds and values, no money, never another number); a cleared note keeps them; a new note
+    changes only what it restates; the trader's own later word ends a note's fact. Invented note and number."""
+    from purchase_agent.njt import memory
+    store, key = Store(tmp_path / "m.db"), "919800000001"
+    d0 = datetime(2026, 11, 29, 11, 0, tzinfo=IST_TZ)
+    memory.sync_buyer_notes(store, [{"phone": "+91 98000 00001", "memory_notes": "Cash party, no Macs, rate 17.5k"}], d0)
+    note = store.memory_facts_of_kind("buyer_note")[0]
+    assert memory.note_input(note["value"]).endswith("rate [amount]")  # amounts hidden from the reader
+    counts = memory.apply_note_facts(store, note, [
+        _note_fact(), _note_fact(kind="deals", subject="mac", value="not_in", scope=None, quote="no Macs"),
+        _note_fact(subject="grade", value="grade_a", quote="all grade A"),  # words the note doesn't hold
+        _note_fact(kind="profile", subject="other_number", value="9800000002", scope=None, quote="Cash party"),
+        _note_fact(kind="profile", subject="best_time", value="rate [amount]", scope=None, quote="rate [amount]")], d0)
+    held = lambda at: {(f["kind"], f["subject"]): (f["value"], f["origin"]) for f in store.memory_facts(key, at.isoformat())
+                       if f["kind"] != "buyer_note"}
+    assert held(d0) == {("terms", "gst_terms"): ("cash", "buyer_note"), ("deals", "mac"): ("not_in", "buyer_note")}, counts
+    assert memory.standing_terms(store, key, d0) == {"gst_terms": "cash", "from_note": ["gst_terms"]}
+    d1 = d0 + timedelta(days=1)
+    memory.sync_buyer_notes(store, [{"phone": "+91 98000 00001", "memory_notes": ""}], d1)  # cleared
+    assert held(d1) == held(d0) and not store.memory_facts_of_kind("buyer_note")
+    d2 = d1 + timedelta(days=1)
+    memory.sync_buyer_notes(store, [{"phone": "+91 98000 00001", "memory_notes": "Now gives a GST bill"}], d2)
+    new = store.memory_facts_of_kind("buyer_note")[0]
+    memory.apply_note_facts(store, new, [_note_fact(value="plus_gst", quote="gives a GST bill")], d2)
+    assert held(d2) == {("terms", "gst_terms"): ("plus_gst", "buyer_note"), ("deals", "mac"): ("not_in", "buyer_note")}
+    d3 = d2 + timedelta(hours=2)
+    said = _msg("m1", "inbound", "sir ab sab cash me hi dunga", d3)
+    memory.apply_changes(store, key, key, [_change(value="cash", quote="sab cash me")], [said], d3, {})
+    assert held(d3)[("terms", "gst_terms")] == ("cash", "trader")  # the trader's own later word wins
+    store.close()
+
+
+def test_a_buyers_note_is_read_once(tmp_path, monkeypatch):
+    """DEC-217: each new or changed note gets one small AI call, after the replies; read, it isn't read again."""
+    from types import SimpleNamespace as NS
+    from purchase_agent.njt import memory
+    from purchase_agent.njt.extract import NoteFacts
+    jobs.ROOT = tmp_path
+    s = get_settings()
+    s = s.model_copy(update={"memory": {**s.memory, "enabled": True, "read_notes": True}})
+    store = Store(tmp_path / "live.db")
+    now = datetime(2026, 11, 29, 11, 0, tzinfo=IST_TZ)
+    memory.sync_buyer_notes(store, [{"phone": "+91 98000 00001", "memory_notes": "Only deals in lots"}], now)
+    seen = []
+
+    def fake_read(llm, text, model=None):
+        seen.append(text)
+        return NS(parsed=NoteFacts(facts=[_note_fact(subject="sells_as", value="lots", quote="deals in lots")]))
+
+    monkeypatch.setattr(jobs, "read_note_facts", fake_read)
+    pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=object())
+    j = jobs.Jobs(s, store, meta(), pipe)
+    j._note_facts(now)
+    j._note_facts(now + timedelta(minutes=5))
+    assert len(seen) == 1 and seen[0].startswith("BUYER'S NOTE:"), seen
+    facts = [(f["subject"], f["value"]) for f in store.memory_facts("919800000001", now.isoformat()) if f["kind"] == "terms"]
+    assert facts == [("sells_as", "lots")], facts
+    store.close()
+
+
+def test_terms_from_a_buyers_note_are_said_back_as_discussed(monkeypatch):
+    """DEC-217: a term a buyer's note gave fills an offer that leaves it out, flagged, and is said back "(as
+    discussed)": the trader never said it to the agent. Invented offer."""
+    from purchase_agent.njt import replies
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=IST_TZ)
+    unstated = {**ITEM, "gst_terms": "unknown", "condition_norm": "unknown"}
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**unstated)], asks=[]),
+        from_cache=True, model="stub", prompt_version="extract_v17", usage=None))
+    pipe = pipeline.Pipeline(get_settings(), SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+    first, = pipe.process(_msg("m1", "inbound", "5490 i5 8th 8/256 17.5", now), [], None,
+                          background="TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)",
+                          standing={"gst_terms": "cash", "grade": "as_is", "from_note": ["gst_terms", "grade"]})
+    assert "terms_from_buyer_note" in first.flags and "gst_terms_from_memory" in first.flags, first.flags
+    line = replies.recap_line({**first.model_dump(), "their_price_inr": 17500})
+    assert line.count("(as discussed)") == 2 and "(as you mentioned)" not in line, line
+
+
 def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     from purchase_agent.njt import memory
     store, key, quiet = Store(tmp_path / "m.db"), "919800000001", ["21:00", "08:00"]

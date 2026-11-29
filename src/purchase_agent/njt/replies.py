@@ -342,11 +342,12 @@ def recap_line(r: dict, price: bool = True) -> str:
     if r.get("qty"):
         parts.append(f"{r['qty']} pcs")
     flags = str(r.get("flags") or "")
+    told = "(as discussed)" if "terms_from_buyer_note" in flags else "(as you mentioned)"  # DEC-217: a buyer's note
     if "condition_from_memory" in flags and r.get("condition") in ("grade_a", "as_is"):  # memory: said back, once
         parts[0] = label({**r, "condition": None})
-        parts.append(f"{'Grade A' if r['condition'] == 'grade_a' else 'As Is'} (as you mentioned)")
+        parts.append(f"{'Grade A' if r['condition'] == 'grade_a' else 'As Is'} {told}")
     if price and r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
-        said = " (as you mentioned)" if "gst_terms_from_memory" in flags else ""
+        said = f" {told}" if "gst_terms_from_memory" in flags else ""
         parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}{said}")
     return ", ".join(parts)
 
