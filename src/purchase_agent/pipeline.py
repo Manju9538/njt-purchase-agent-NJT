@@ -519,6 +519,10 @@ class Pipeline:
                 read.append((chunk, it, versions, page, row, merged))
             list_prices += [ex.list_price_text] if ex.list_price_text else []
             notes += [ex.no_items_reason] if ex.no_items_reason and not ex.items else []
+        # DEC-221: a row naming a server, a switch, a printer... (and no computer), read with no device: not an item; its
+        # line goes to the quotation for a person to price, as every line the reader leaves out does (DEC-111)
+        read = [t for t in read if not (t[1].device_type in (None, "unknown")
+                                        and lots.not_a_computer(t[1].raw_span, t[1].model_raw, t[1].brand))]
         read, alternatives = _one_line_each(read, (getattr(self.s, "lots", None) or {}).get("row_alternatives", "lower"))
         cpus = self._model_cpus(m, [it for _, it, *_ in read], [chunk.sheet for chunk, *_ in read])
         cpus = [(it, ", ".join(filter(None, [flag, alternatives.get(n, "")]))) for n, (it, flag) in enumerate(cpus)]
@@ -711,6 +715,9 @@ class Pipeline:
         for n, it in enumerate(items):
             flag = ""
             named = canonical_brand((it.model_raw or "").split()[0]) if (it.model_raw or "").split() else None
+            if named not in BRAND_NAMES and it.model_raw and (  # the maker written just before the model (DEC-221)
+                    before := re.search(rf"([A-Za-z]+)\s+{re.escape(it.model_raw.strip())}", it.raw_span or "", re.I)):
+                named = canonical_brand(before[1])
             if named in BRAND_NAMES and named != canonical_brand(it.brand):  # "DELL VOSTRO 3669" in an "HP" maker
                 it, flag = it.model_copy(update={"brand": named}), "brand_from_model_words"  # column (DEC-220, F3)
             if it.cpu_gen is None and it.cpu_tier in (None, "i3", "i5", "i7", "i9") and (

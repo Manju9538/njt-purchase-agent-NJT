@@ -288,6 +288,21 @@ _DEVICE_WORDS = (
 )
 
 
+_NOT_COMPUTERS = ("server", "switch", "printer", "projector", "access point", "router", "firewall", "scanner",
+                  "monitor")
+_COMPUTER_WORDS = re.compile(r"(?<![a-z])(laptop|desktop|notebook|aio|all in one|tower|workstation|chromebook|macbook|"
+                             r"latitude|thinkpad|elitebook|probook|optiplex|thinkcentre|prodesk|elitedesk|vostro|inspiron)"
+                             r"(?![a-z])")
+
+
+def not_a_computer(*texts: str | None) -> bool:
+    """DEC-221 (a list's "Server" rows read as laptops): the row's words name a server, a switch, a printer and the
+    like, and no computer: a line a person prices, as a monitor is."""
+    blob = " " + re.sub(r"\s+", " ", " ".join(t or "" for t in texts).lower()) + " "
+    return (any(re.search(rf"(?<![a-z]){re.escape(w)}(?:s|es)?(?![a-z])", blob) for w in _NOT_COMPUTERS)
+            and not _COMPUTER_WORDS.search(blob))
+
+
 def device_from_words(*texts: str | None) -> str | None:
     """laptop, desktop or aio from a row's words (its brand, model, the sheet's name) as NJT's skill reads them;
     None when they don't tell (a monitor isn't a computer: None too)."""

@@ -893,6 +893,25 @@ def test_a_row_that_doesnt_say_takes_its_lists_device(monkeypatch, tmp_path):
     assert "device_type_assumed" in rows["Variton M4660G"].flags
 
 
+def test_a_list_row_naming_a_server_is_priced_by_hand_and_the_written_maker_wins(monkeypatch, tmp_path):
+    """DEC-221 (29 Nov eval: 6 "Server" rows read as laptops; a "DELL VASTRO 3669" row in an "HP" maker column kept HP):
+    a row naming a server, a switch, a printer (and no computer), read with no device, is a line for a person to price,
+    never an item; the maker written just before the model wins over the maker column. Invented rows."""
+    rows = {2: ("Server", None, "Server | - | -"), 3: ("VOSTRO 3669", "HP", "HP | DELL VOSTRO 3669 | i3 7th"),
+            4: ("Latitude 5490", "Dell", "Dell | Latitude 5490 | i5 8th")}
+    out, _ = _list_file(tmp_path, monkeypatch,
+                        [["Make", "Model", "Processor"], ["", "Server", ""], ["HP", "DELL VOSTRO 3669", "i3 7th"],
+                         ["Dell", "Latitude 5490", "i5 8th"]],
+                        ["brand", "model", "processor"],
+                        lambda r: [{"model_raw": rows[r][0], "brand": rows[r][1], "raw_span": rows[r][2],
+                                    "device_type": "unknown" if r == 2 else "laptop"}])
+    lines = {r.extracted["model_raw"]: r for r in out if r.lot_id and r.item_index is not None and r.status != "not_read"}
+    assert set(lines) == {"VOSTRO 3669", "Latitude 5490"}, set(lines)  # the server: no item
+    assert any(r.status == "not_read" and r.row == 2 for r in out if r.lot_id), [(r.status, r.row) for r in out]
+    assert lines["VOSTRO 3669"].extracted["brand"] == "Dell" and "brand_from_model_words" in lines["VOSTRO 3669"].flags
+    assert lines["Latitude 5490"].extracted["brand"] == "Dell" and "brand_from_model_words" not in lines["Latitude 5490"].flags
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the
