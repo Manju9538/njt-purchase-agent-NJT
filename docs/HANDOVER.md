@@ -135,10 +135,12 @@ Every rule is a setting, with a comment saying what it does.
 | `channel.live_sending` | on (every trader, 18 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
 | `channel.pilot_traders_only` | off (every trader, 18 Nov) | on: replies only to traders ticked `pilot` (everyone is still recorded) |
 | `erp_pricing.source` | engine | `erp`: an offer's As Is target is NJT's ERP's price, through its pricing API (`docs/pricing_logic.md`); the engine prices the rest. Switch on once NJT has deployed the API and checked its prices; `ERP_MCP_API_KEY` in `.env` |
+| `erp_pricing.ask_only_what_it_prices`, `also_ask` | on; gpu_gb | while the ERP prices, an offer naming a model it holds is asked only the processor, RAM, storage and the deal terms (touch only for a model with a touch row of its own), plus these; off: the engine's questions first |
 | `erp_pricing.timeout_seconds`, `refresh_minutes`, `max_offers` | 8, 60, 500 | an ERP slower than this: the engine prices the offer; how often the ERP's names are read; a longer stock list goes in parts |
 | `watchdog.*` | on; 10:00-20:00, 3 h, 3 sends | the Control tab warns of a quiet day, of messages sent with no delivery status back, of the app off the WhatsApp account and of Meta's account changes |
 | `lots.old_i3_max_gen`, `old_i3_unit_inr` | 5, 500 | an i3 of this generation or older: in a lot, this a unit; alone, not bought ("we don't buy i3 5th gen and older") |
 | `pricing.ddr4_and_ddr5_gens` | 12, 13 | these generations take DDR4 or DDR5 |
+| `pricing.priced_brands` | all | the brands the engine prices (its template has no brand term); a list, e.g. Dell, HP, Lenovo, sends the others to Ask NJT |
 | `conversation.restated_item_minutes` | 60 | an item said again with no model and no price, within this of its offer (one at the recap too), is that offer |
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |
@@ -181,7 +183,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
-| `versions.pipeline_version` | 0.99.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.101.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -226,7 +228,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 624 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 635 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 

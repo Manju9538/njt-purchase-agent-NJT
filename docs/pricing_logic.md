@@ -40,6 +40,18 @@ The agent turns an offer's fields into the ERP's names, read from `pricing_value
   - Then the processor's own row, when the ERP keeps one ("(I5)"); never another processor's row.
   - A tie goes to the spelling most of NJT's Items carry.
   - A row with another variant is flagged.
+  - **Touch** decides the row only for a model the ERP holds both a touch and a plain row of; for that model, an offer that doesn't say is asked touch or non-touch before the ERP is asked (DEC-215).
+- **Brand** (DEC-214): the ERP's model carries it. A model number its family name doesn't place ("5490") takes the one brand NJT's items give it in the ERP. Held under no brand, or two, the trader is asked the brand first.
+
+### What is asked while the ERP prices (DEC-215)
+
+An offer naming a model, As Is or with its grade not given yet, is put to the ERP before the engine has every detail it would need. The ERP's sum is model + processor + RAM + storage, so the trader is asked only:
+- the processor, RAM and storage, when not stated;
+- touch or non-touch, for a model with a touch row of its own (above);
+- the deal terms, as for every offer: the rate, grade and working, GST, quantity;
+- the graphics card, once (`erp_pricing.also_ask`): the ERP prices none, and whether a model's value covers it is open with NJT.
+
+Not asked: the screen size, the RAM type or the series. The engine's Grade A target, shown to the buyer, is then worked out on the assumed defaults (non-touch, no graphics card, the model's screen or 14"), flagged `grade_a_on_assumed_specs`. When the ERP then can't price the offer (a value it lacks, the ERP not answering), the engine's own questions are asked in the next message. `erp_pricing.ask_only_what_it_prices: false` brings back the engine's questions first.
 
 ### When the engine prices instead (DEC-196, DEC-209)
 
@@ -47,7 +59,7 @@ The agent turns an offer's fields into the ERP's names, read from `pricing_value
 - **No model named:** while the ERP prices, the model is asked once, in the first question message, and only when the trader named none ("Which model is it, sir?", DEC-210). Not answered, the engine prices the offer and it is never asked again.
 - **A value the ERP lacks** (a model, processor, RAM or storage row missing or at 0): the engine prices the offer, and the value is one Escalations row, "ERP value missing". That row counts the offers waiting on it, keys a model by its core however the trader spelt it, and says what NJT can do. It closes itself once the ERP holds the value.
 - **The ERP not answering** (`erp_pricing.timeout_seconds`): the engine prices the offer, and the Control tab says so.
-- **An offer still missing details** is the engine's to ask about first. The ERP is asked once the engine can price it, or can't (Ask NJT); an all-in-one, which the engine can't price, is priced this way.
+- **Grade A, and an offer naming no model:** the engine's questions first. The ERP is asked once the engine can price it, or can't (Ask NJT); an all-in-one, which the engine can't price, is priced this way.
 
 ### Lots
 
@@ -56,6 +68,7 @@ A stock list's rows go to the ERP in one call before they are priced (DEC-197). 
 ## The engine's rules that changed alongside
 
 - **DDR4 and DDR5 on 12th and 13th gen** are both valid, each at its own rate (`pricing.ddr4_and_ddr5_gens`, DEC-168). The old Proposal Form's check still applies elsewhere: DDR4 on 8th to 11th gen, DDR5 from 14th, no DDR5 below 8th.
+- **Every brand is priced** (`pricing.priced_brands: all`, DEC-214). The template has no brand term, so an Acer or Asus laptop gets a Dell's price at the same config; Macs and Chromebooks keep their own rules.
 - **A single i3 of 5th gen or older** is not bought. It stays on the Offers Log, and the trader hears "Sorry sir, we don't buy i3 5th gen and older." (`lots.old_i3_max_gen`, DEC-201, DEC-210).
 
 ## The engine (Target-ROCE)
@@ -138,7 +151,7 @@ N   quote          ROUND(MAX(Quote_Floor, MAX(0, AB) × (NotWorking_Pct if Not W
   - Any other size → the agent asks.
   - A stated "250 GB SSD" has no entry → Ask NJT.
 - **Ryzen** is priced on the template's Ryzen rows. A Ryzen with no row is priced as the nearest Intel tier, the lower, as NJT's lot-quotation skill does (`pricing.ryzen_as_intel`; a laptop Ryzen 3 as i3 8th), flagged `cpu_mapped_from_ryzen`; desktops have no mapping and go to Ask NJT (DEC-122).
-- **Brand:** Dell, HP and Lenovo are priced. Other brands go to Ask NJT, Chromebooks included (an Acer or Asus Chromebook goes to Ask NJT), and Apple is priced only through the Mac rule.
+- **Brand:** every brand is priced the same (`pricing.priced_brands: all`, DEC-214; until 29 Nov only Dell, HP and Lenovo, the rest Ask NJT). Chromebooks take the Chromebook rule whatever their brand, and Apple is priced only through the Mac rule.
 - **Desktop Macs** (iMac, Mac mini) take the laptop path, so the agent asks for screen and touch too (open with NJT).
 - **Asked when not stated:**
   - generation
