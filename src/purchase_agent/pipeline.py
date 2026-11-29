@@ -255,6 +255,14 @@ class Pipeline:
         """DEC-210: while the ERP prices, an offer that names no model is asked for it, once; a stock list's rows never."""
         return bool(self.erp and self.erp.on and not listed and not model_asked and not (item.model_raw or "").strip())
 
+    def _erp_brand(self, model: str | None) -> str | None:
+        """DEC-214: while the ERP prices, the brand of a model its family name doesn't give ("5490", "3080 MT"): the one
+        brand NJT's items give that model in the ERP; None when the ERP has it under none or two (the trader is asked)."""
+        if not (self.erp and self.erp.on and (model or "").strip()) or not (names := self.erp.names()):
+            return None
+        brands = names.brands_for(model)
+        return next(iter(brands)) if len({b.lower() for b in brands}) == 1 else None
+
     def _erp_quote(self, q, priced) -> erp_pricing.ErpQuote | None:
         """The ERP's price for an offer, or a list's row, the engine priced or can't price (Ask NJT), when switched on.
         An offer still missing details is the engine's to ask about first."""
@@ -270,7 +278,7 @@ class Pipeline:
         queries = []
         for it in items:
             q = normalise(it, self.s.pricing).query
-            if not q.brand and (brand := brand_from_lot_model(it.model_raw)):
+            if not q.brand and (brand := brand_from_lot_model(it.model_raw) or self._erp_brand(it.model_raw)):
                 q = q.model_copy(update={"brand": brand})
             queries.append(q)
             if fill := self._list_assumptions(q):
@@ -788,6 +796,9 @@ class Pipeline:
         if listed and not n.query.brand and (brand := brand_from_lot_model(item.model_raw)):  # DEC-110: L470 is Lenovo's
             n.query = n.query.model_copy(update={"brand": brand})
             n.flags.append("brand_from_model")
+        if not n.query.brand and (brand := self._erp_brand(item.model_raw)):
+            n.query = n.query.model_copy(update={"brand": brand})  # DEC-214: "5490" is the ERP's Dell 5490
+            n.flags.append("brand_from_erp_model")
         if (not listed and cfg.screen_from_model and n.query.device_type == "laptop" and n.query.screen_in is None
                 and (size := self._model_screen(n.query.brand, item.model_raw, fetch=True, line=m.line_no))):
             n.query = n.query.model_copy(update={"screen_in": size})  # "Latitude 5430": 14", never asked (DEC-138)

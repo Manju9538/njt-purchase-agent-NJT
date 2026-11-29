@@ -57,6 +57,7 @@ FLAG_SOURCES = {
     "device_type_assumed": ("device_type", "assumed"), "device_from_model": ("device_type", "looked_up"),
     "device_from_model_words": ("device_type", "looked_up"), "storage_type_assumed": ("storage_type", "assumed"),
     "ram_type_assumed": ("ram_type", "assumed"), "brand_from_model": ("brand", "looked_up"),
+    "brand_from_erp_model": ("brand", "looked_up"),
     "cpu_guessed_from_model": ("cpu_tier", "assumed"), "cpu_from_model_table": ("cpu_tier", "looked_up"),
     "lot_price_assumed_from_target": ("price", "assumed"), "per_piece_assumed_in_band": ("price", "assumed"),
     "per_piece_from_price_size": ("price", "assumed"), "lot_price_from_price_size": ("price", "assumed"),

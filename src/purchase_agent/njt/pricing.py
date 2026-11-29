@@ -540,7 +540,7 @@ class PriceTemplate:
             return Pick()  # Apple is priced only through the Mac rule
         if not brand:  # the template has no brand term: a lot's row is priced without one, as NJT's skill does (DEC-110)
             return Pick(flags=("brand_not_stated",)) if lot else Pick(missing="brand")
-        if clean(brand) in {clean(b) for b in self.cfg.priced_brands}:
+        if self.cfg.priced_brands == "all" or clean(brand) in {clean(b) for b in self.cfg.priced_brands}:  # DEC-214
             return Pick(label=brand)
         return Pick(reason=f"brand {brand!r} is not priced by the template")
 

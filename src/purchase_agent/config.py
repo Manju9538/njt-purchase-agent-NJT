@@ -85,7 +85,7 @@ class PricingConfig(BaseModel):
     target_includes_gst: bool = True
     cash_gst_factor: float = 1.09  # DEC-054: a cash price counts at × this against the GST-inclusive quote
     gst_compare_divisors: dict[str, float] = {"cash": 1.0, "plus_gst": 1.0, "incl_gst": 1.09, "unknown": 1.0}
-    priced_brands: list[str] = ["Dell", "HP", "Lenovo"]
+    priced_brands: list[str] | Literal["all"] = ["Dell", "HP", "Lenovo"]  # "all": every brand (DEC-214)
     ram_ddr4_from_gen: int = 6
     ram_ddr5_from_gen: int = 13
     ddr4_and_ddr5_gens: list[int] = [12, 13]  # DEC-168: these take DDR4 or DDR5, both valid (each at its own rate)

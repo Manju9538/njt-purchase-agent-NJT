@@ -216,6 +216,18 @@ class ErpNames:
     def model_brand(self, name: str) -> str | None:
         return (self.models.get(name) or {}).get("brand") or _brand_of(name)
 
+    def rows_for(self, model: str | None) -> list[str]:
+        """The ERP's model rows for what the trader wrote: the same core, else (a bare number, "5490") the rows whose
+        core is that number after its family's name ("Latitude 5490")."""
+        core, _ = model_parts(model)
+        if not core:
+            return []
+        return self._model.get(core) or self._model_free.get(core, [])
+
+    def brands_for(self, model: str | None) -> set[str]:
+        """The brands NJT's items give the model the trader wrote (DEC-214): one places it; none or two don't."""
+        return {b for n in self.rows_for(model) if (b := self.model_brand(n))}
+
     # -- loading
     @classmethod
     def from_snapshot(cls, folder: Path) -> ErpNames:
@@ -389,12 +401,18 @@ def _model(q: PriceQuery, names: ErpNames, req: ErpRequest) -> str | None:
     if kind == "chromebook":
         variants.add("chromebook")
     brand = (q.brand or "").lower() or None
+    if not brand and len({b.lower() for b in names.brands_for(q.model)}) > 1:
+        req.missing.append("brand")  # DEC-214: a bare number the ERP holds under two brands: the trader is asked
+        return None
     pool = names._model.get(core, [])
     if not pool:
         pool = [n for n in names._model_free.get(_family_free(core), [])
                 if brand and (names.model_brand(n) or "").lower() == brand]
         if pool:
             req.flags.append("erp_model_family_matched")
+    if not pool and not brand:
+        req.missing.append("brand")  # DEC-214: a bare number the ERP doesn't place: its brand is asked first
+        return None
     if brand:
         pool = [n for n in pool if (names.model_brand(n) or brand).lower() == brand] or []
     if not pool:

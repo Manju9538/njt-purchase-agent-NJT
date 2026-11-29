@@ -30,7 +30,7 @@ DETAIL_ROLES = ("unit_id", "grade", "working", "detail")  # a unit's own columns
 ASSUMED = ("brand_not_stated", "device_from_model_words", "storage_not_in_template", "storage_as_256_ssd",
            "cpu_from_model_table", "cpu_guessed_from_model", "ram_assumed", "storage_assumed", "working_assumed",
            "touch_assumed", "gpu_assumed", "screen_not_stated", "device_type_assumed", "device_from_model",
-           "brand_from_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
+           "brand_from_model", "brand_from_erp_model", "ram_type_from_gen_rule", "storage_type_assumed", "storage_250_as_256_ssd",
            "gst_terms_assumed_cash")
 GUESSED = "cpu_guessed_from_model"
 LOT_NEVER_NEEDS = {"price", "condition", "gst_terms", "qty"}  # asked of an offer, never what stops a lot line's price

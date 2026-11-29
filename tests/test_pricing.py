@@ -198,7 +198,7 @@ ROCE_BASE = dict(device_type="laptop", brand="Dell", cpu_tier="i5", cpu_gen=8, r
     ({"cpu_gen": None}, "incomplete", None, None, None),  # no generation: ask the trader
     ({"cpu_tier": "pentium", "cpu_gen": None}, "ask_njt", None, None, None),  # a bare Pentium
     ({"brand": None}, "incomplete", None, None, None),
-    ({"brand": "Asus"}, "ask_njt", None, None, None),  # a brand the template lacks
+    ({"brand": "Asus"}, "priced", None, None, None),  # DEC-214: every brand, the template having no brand term
     ({"device_type": "aio"}, "ask_njt", None, None, None),
     ({"brand": "Apple", "model": "MacBook Air", "cpu_vendor": "apple", "cpu_tier": "other", "cpu_gen": None},
      "ask_njt", None, None, None),  # Apple silicon: no processor row
@@ -618,7 +618,7 @@ def test_a_lots_quotation_is_njts_template_with_the_agents_numbers(engine, tmp_p
                    model="Latitude 7410"),
         PriceQuery(device_type="desktop", brand="Dell", model="OptiPlex 3060", cpu_vendor="intel", cpu_tier="i5",
                    cpu_gen=8, ram_gb=8, ram_type="ddr4", storage_gb=256, storage_type="ssd", working=True, gpu_gb=0),
-        PriceQuery(**{**ROCE_BASE, "brand": "Acer"}, model="TravelMate P214"),  # a brand the template doesn't price
+        PriceQuery(**{**ROCE_BASE, "device_type": "aio"}, model="OptiPlex 7480 AIO"),  # the template has no all-in-ones
         PriceQuery(**{**ROCE_BASE, "brand": "Apple", "screen_in": 13.3}, model="MacBook Pro"),  # NJT's factor on CP
     ]
     q = lots.quote_lines([record(n, x) for n, x in enumerate(queries, start=1)])
@@ -1068,6 +1068,38 @@ def test_one_escalation_row_per_missing_erp_value(tmp_path):
     assert done["summary"].startswith("Added in the ERP") and done["suggested_next_step"].startswith("Nothing")
     store.add_gap(gap, "o4", "2026-12-01T10:00:00+05:30")
     assert not store.gaps()[0].get("closed_at")
+
+
+def test_every_brand_is_priced_at_the_same_formula(engine):
+    """DEC-214 (29 Nov): the template has no brand term, so another brand's laptop gets a Dell's price at the same
+    config; with priced_brands listed, as before 29 Nov, other brands are Ask NJT. Compared as booleans (Hard rule 5)."""
+    dell = engine.price(PriceQuery(**ROCE_BASE))
+    for brand in ("Asus", "Acer", "MSI", "Samsung"):
+        other = engine.price(PriceQuery(**{**ROCE_BASE, "brand": brand}))
+        same = other.status == "priced" and other.targets == dell.targets
+        assert same, brand
+    listed = copy.copy(engine)
+    listed.cfg = CFG.model_copy(update={"priced_brands": ["Dell", "HP", "Lenovo"]})
+    assert listed.price(PriceQuery(**{**ROCE_BASE, "brand": "Asus"})).status == "ask_njt"
+
+
+def test_a_models_brand_comes_from_the_erp_or_is_asked(engine):
+    """DEC-214: while the ERP prices, a bare number the ERP holds under one brand ("5490", its Dell) takes that brand
+    and isn't asked it; one it doesn't hold, or holds under two brands, is asked the brand. Invented names."""
+    from purchase_agent.njt import erp_map as em
+
+    erp, _ = _erp_pricing()
+    r, _ = _priced(engine, erp, brand=None, model_raw="5490")
+    assert "brand_from_erp_model" in r.flags and "brand" not in (r.missing or ""), (r.flags, r.missing)
+    unknown, _ = _priced(engine, erp, brand=None, model_raw="7777")
+    assert "brand" in (unknown.missing or "") and "brand_from_erp_model" not in unknown.flags, unknown.missing
+    _, names = _erp()
+    two = em.ErpNames({**names.attributes, em.MODEL: {**names.attributes[em.MODEL], "Latitude 840": [True, True],
+                                                      "EliteBook 840": [True, True]}},
+                      {**names.models, "Latitude 840": {"brand": "Dell"}, "EliteBook 840": {"brand": "HP"}})
+    req = em.map_offer(_q(brand=None, model="840"), two, CFG)
+    assert "brand" in req.missing and not req.problems, (req.missing, req.problems)
+    assert "brand" in em.map_offer(_q(brand=None, model="7777"), two, CFG).missing  # not in the ERP at all
 
 
 def test_the_model_is_asked_only_when_none_was_named_and_once(engine):
