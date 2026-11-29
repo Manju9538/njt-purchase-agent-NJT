@@ -704,6 +704,10 @@ class Pipeline:
         stays unpriced. (item, flag) per row, in order."""
         cfg = getattr(self.s, "lots", None) or {}
         out, pending = [], {}
+        sheet_of = sheets or [""] * len(items)
+        told = Counter(d for n, it in enumerate(items) if (d := it.device_type if it.device_type not in (None, "unknown")
+                       else self._erp_device(it.model_raw) or lots.device_from_words(it.brand, it.model_raw, sheet_of[n])))
+        usual = told.most_common(1)[0][0] if told and told.most_common(1)[0][1] * 3 >= sum(told.values()) * 2 else "laptop"
         for n, it in enumerate(items):
             flag = ""
             named = canonical_brand((it.model_raw or "").split()[0]) if (it.model_raw or "").split() else None
@@ -719,8 +723,8 @@ class Pipeline:
                 # words that don't tell: priced as a laptop, as the skill's builder prices its "Others"
                 if device := lots.device_from_words(it.brand, it.model_raw, (sheets or [""] * len(items))[n]):
                     it, flag = it.model_copy(update={"device_type": device}), ", ".join(filter(None, [flag, "device_from_model_words"]))
-                else:
-                    it, flag = it.model_copy(update={"device_type": "laptop"}), ", ".join(filter(None, [flag, "device_type_assumed"]))
+                else:  # DEC-220 (F3): as most of the list's rows that say (a list of desktops, its misspelt models too)
+                    it, flag = it.model_copy(update={"device_type": usual}), ", ".join(filter(None, [flag, "device_type_assumed"]))
             if (it.cpu_tier is None or it.cpu_gen is None) and it.model_raw:
                 brand = canonical_brand(it.brand) or brand_from_lot_model(it.model_raw)  # DEC-110: "L14" is a ThinkPad
                 found = lots.model_cpu(cfg.get("model_cpu") or {}, brand, it.model_raw)

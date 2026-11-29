@@ -880,6 +880,19 @@ def test_an_inspection_sheets_processor_wins_too(monkeypatch, tmp_path):
     assert "I5/4" in sent[0] and "8GB" in sent[0], sent[0]
 
 
+def test_a_row_that_doesnt_say_takes_its_lists_device(monkeypatch, tmp_path):
+    """DEC-220 (F3; a picture of barebone desktops with misspelt models, "VARITON M4660G", priced as laptops): a row
+    whose words don't tell laptop or desktop takes what most of the list's rows that do tell are (two thirds), flagged
+    assumed; a list with no such majority keeps the laptop. Invented rows."""
+    models = {2: "OptiPlex 3020", 3: "ProDesk 600 G1", 4: "OptiPlex 7010", 5: "Variton M4660G"}
+    out, _ = _list_file(tmp_path, monkeypatch, [["Model", "Processor"], *[[m, "i3"] for m in models.values()]],
+                        ["model", "processor"],
+                        lambda r: [{"model_raw": models[r], "brand": None, "device_type": "unknown", "raw_span": models[r]}])
+    rows = {r.extracted["model_raw"]: r for r in out if r.lot_id}
+    assert rows["Variton M4660G"].extracted["device_type"] == "desktop", rows["Variton M4660G"].extracted
+    assert "device_type_assumed" in rows["Variton M4660G"].flags
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the
