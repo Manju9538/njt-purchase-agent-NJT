@@ -3240,6 +3240,9 @@ def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_p
 
 @pytest.mark.parametrize("text, reply, kind", [
     ("please call me sir", "call_reply", "call_request"),
+    ("I want to discuss with you sir", "call_reply", "call_request"),  # DEC-216
+    ("sir aapse baat karni hai", "call_reply", "call_request"),
+    ("ok sir talk to you later", None, None),  # a goodbye
     ("Stock nahi hai, 98222 33333 ispe message dalo", "referral_reply", "referral"),
     ("ok sir", None, None),
 ])

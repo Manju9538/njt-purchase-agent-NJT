@@ -267,7 +267,12 @@ OPT_OUT_SUMMARY = re.compile(
 # DEC-153: a trader asking for a call, or giving another number to contact: a person (Trader Questions) and a reply
 CALL_ME = re.compile(
     r"\b(call\s*me|pls\s*call|plz\s*call|please\s*(do\s*)?call|do\s*call|call\s*back|callback|give\s*(me\s*)?a\s*call"
-    r"|call\s*(karo|kariye|karein|kar\s*do|kar\s*lo|karna)|phone\s*(karo|kariye|kar\s*do)|ring\s*me|call\s*for\s*(more\s*)?details)\b",
+    r"|call\s*(karo|kariye|karein|kar\s*do|kar\s*lo|karna)|phone\s*(karo|kariye|kar\s*do)|ring\s*me|call\s*for\s*(more\s*)?details"
+    # DEC-216 (B3): wanting to talk is asking for a call ("I want to discuss with you", "aapse baat karni hai");
+    # "talk to you later" is a goodbye
+    r"|(want|wanna|need|like)\s+to\s+(discuss|talk|speak)|can\s+(we|i)\s+(discuss|talk|speak)|let'?s\s+(discuss|talk)"
+    r"|(discuss|talk|speak)\s+(with|to)\s+(you|u)\b(?!\s+(later|tomorrow|kal))|aap\s*(se|sey|sy)\s+baat"
+    r"|baat\s+(karni|karna|krni|krna)\s+(hai|h|he)|baat\s+(karo|kro|kariye|kijiye|kar\s*lo|kar\s*lijiye))\b",
     re.IGNORECASE)
 # 26 Nov: a call already happened (the trader's or a buyer's words): the offers discussed are a person's. Meta reports
 # no call made from the WhatsApp Business app, so these words are what the agent can see of one
