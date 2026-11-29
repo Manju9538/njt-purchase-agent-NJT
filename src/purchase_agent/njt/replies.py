@@ -574,6 +574,8 @@ def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:
 
 
 # DEC-156 (NJT's feedback, 21 Nov): above our band, before any counter of ours: never a number
+# DEC-218 (NJT, 21 Nov: "don't let the conversation get killed"): one nudge, quoting our unanswered message
+NUDGE = {"en": ["Sir, any update on this?"], "hi": ["Sir, iska koi update?"]}
 PRICE_HIGH = {"en": ["Your price is high sir, please share your best price."],
               "hi": ["Aapka rate high hai ji, apna best rate bataiye."]}
 

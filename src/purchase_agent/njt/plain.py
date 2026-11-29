@@ -96,6 +96,7 @@ LOST = {"trader_declined": "Trader declined", "no_reply": "No reply after our co
         "price_above_band": "Their price stayed above ours"}
 ACTIONS = {
     "ask_missing": "Question", "grade_a_check": "Grade A check", "counter_at_target": "Counter",
+    "nudge": "Reminder of our unanswered message",  # DEC-218
     "llm_reply": "Reply to their question", "faq_reply": "NJT's FAQ answer", "ask_best_price": "Asked for their best price",
     "escalation_hold": "Holding reply", "offer_hold": "Holding reply", "list_hold": "Holding reply",
     "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Recap",

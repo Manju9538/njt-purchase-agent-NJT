@@ -2690,6 +2690,58 @@ def test_fewer_questions_and_the_small_details_asked_once(tmp_path):
     assert sum(_asks_for("touch", r["text"]) for r in later) == 1, [r["text"] for r in later]  # never a second time
 
 
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _nudges(c, minute):
+    return [r for r in c.step(minute) if r["action"] == "nudge"]
+
+
+def test_a_stalled_chat_gets_one_nudge_quoting_our_question(tmp_path):
+    """DEC-218 (NJT, 21 Nov: "don't let the conversation get killed ... after an hour you do like just reinitiate"):
+    the trader silent an hour after our question hears one "Sir, any update on this?", quoting it; never a second in
+    that silence; nothing before the hour, nor once they have written. Invented messages."""
+    c = Chat(tmp_path, start=datetime(2026, 11, 30, 10, 0, tzinfo=IST_TZ))
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition")])
+    asked = c.step(2)[-1]
+    c.sent(2)
+    assert not _nudges(c, 40)
+    nudge = _nudges(c, 65)
+    assert len(nudge) == 1 and nudge[0]["text"] in replies.NUDGE["en"] + replies.NUDGE["hi"], nudge
+    assert nudge[0]["reply_to"] == f"wamid.{asked['reply_id']}", nudge  # quotes our question
+    assert not problems(msg(nudge[0]["text"], "nudge", walk=None), ctx())
+    c.sent(65)
+    assert len(_nudges(c, 200)) == 1  # the same one: never a second in this silence
+    d = Chat(tmp_path / "wrote", start=datetime(2026, 11, 30, 10, 0, tzinfo=IST_TZ))
+    d.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition")])
+    d.step(2)
+    d.sent(2)
+    d.says("other", 10, "sir payment kab hoga", _not_an_offer())
+    assert not _nudges(d, 75)  # they wrote after it: re-asking covers that (DEC-078)
+
+
+@pytest.mark.parametrize("when, buyer_at", [
+    ("day", 20),    # a buyer wrote after our question (the pause over by then)
+    ("day", -60),  # a buyer wrote within guardrails.buyer_active_hours (3 h) of now, before it
+    ("night", None),  # 22:00: the morning's first pass looks again
+])
+def test_no_nudge_in_a_chat_a_buyer_is_in_or_at_night(tmp_path, when, buyer_at):
+    """DEC-218, with DEC-184 and DEC-185 (25-27 Nov: the agent asked about offers buyers were negotiating once the
+    1-hour pause ended, and answered traders over buyers): no nudge in a chat a buyer wrote in since our message, or
+    within buyer_active_hours; none at night. Invented messages."""
+    from purchase_agent.core.message import Message
+    start = datetime(2026, 11, 30, 22 if when == "night" else 11, 0, tzinfo=IST_TZ)
+    c = Chat(tmp_path, start=start)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition")])
+    c.step(2)
+    c.sent(2)
+    if buyer_at is not None:
+        c.store.add_message(Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="NJT",
+                                    sender_role="staff", direction="echo", sent_at=start + timedelta(minutes=buyer_at),
+                                    text="ok sir", msg_type="text"))
+    assert not _nudges(c, 90), when
+
+
 def test_the_model_is_asked_once_when_the_offer_names_none(tmp_path):
     """DEC-210 (28 Nov: "asking for models should only come if they did not list models, and it should only
     be once"): an offer the pipeline marks as naming no model (which_model, while the ERP prices) is asked "Which model

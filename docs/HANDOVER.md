@@ -142,6 +142,7 @@ Every rule is a setting, with a comment saying what it does.
 | `lots.old_i3_max_gen`, `old_i3_unit_inr` | 5, 500 | an i3 of this generation or older: in a lot, this a unit; alone, not bought ("we don't buy i3 5th gen and older") |
 | `pricing.ddr4_and_ddr5_gens` | 12, 13 | these generations take DDR4 or DDR5 |
 | `pricing.priced_brands` | all | the brands the engine prices (its template has no brand term); a list, e.g. Dell, HP, Lenovo, sends the others to Ask NJT |
+| `conversation.nudge_after_minutes`, `autonomy.nudge` | 60; auto | the trader silent this long after our question, counter or ask: one "Sir, any update on this?" quoting it, once per silence; never in a chat a buyer wrote in since, or within `guardrails.buyer_active_hours`, for a lot, at night or outside the 24 hours |
 | `conversation.restated_item_minutes` | 60 | an item said again with no model and no price, within this of its offer (one at the recap too), is that offer |
 | `pricing.rules_confirmed` | off | on, once NJT signs off the pricing rules: counters within the limits may go without a buyer's tick |
 | `negotiation.ladder` | 0.95, 1.00, 1.05 | the three counters as a share of target |

@@ -125,6 +125,7 @@ HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "stock": 1, "offer":
 MAIL_FLAGS = {"mail_sent": "mail", "trader_email": "email_noted"}  # DEC-176's records: their reply (DEC-181)
 # DEC-177: a draft left for a buyer's tick: the holding reply the trader hears meanwhile, by what the draft is
 AWAITED = {"llm_reply": "question", "counter_at_target": "offer"}
+NUDGED_WAITS = ("ask", "check", "counter", "best")  # DEC-218: what the agent asked the trader, unanswered
 WHO_KINDS = ("who", "number", "email")  # who we are, however asked: answered every time (DEC-144, DEC-161, DEC-175)
 _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
@@ -1344,6 +1345,46 @@ class Conversation:
             self._next(chat, free, now)
         elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
             self._thank(chat, [o for o in free if not self._unchecked(o)], now)
+        self._nudge(chat, now)
+
+    def _nudge(self, chat: str, now: datetime) -> None:
+        """DEC-218 (NJT, 21 Nov: "don't let the conversation get killed"): the agent's last message asked the trader
+        something (details, a counter, their best price, which offer) and they haven't written for
+        conversation.nudge_after_minutes: one line, quoting it. Once per silence: no second until they write again.
+        Never in a chat a buyer is in (25-27 Nov: the agent asked about offers buyers were negotiating, DEC-184,
+        DEC-185): a buyer's message since ours or within guardrails.buyer_active_hours, an offer of theirs, a draft
+        waiting for one (a pause or buyer_has_it never reaches here). Never for a lot, a Winning recap or a group;
+        not at night (it comes in the morning, if all this still holds) or outside WhatsApp's 24 hours."""
+        after = self.s.conversation.get("nudge_after_minutes")
+        if not after or mode(self.s, "nudge") == "off" or chat.startswith(guardrails.GROUP):
+            return
+        waits = [o for o in self.store.offers(chat, (OPEN,)) if o["state"]["waiting"] in NUDGED_WAITS and not self._lot(o)]
+        if not waits or self.store.offers(chat, (HUMAN,)) or any(
+                o["state"]["waiting"] == "draft" or self._lot(o) for o in self.store.offers(chat, ACTIVE)):
+            return
+        latest = max(waits, key=lambda o: datetime.fromisoformat(o["state"]["since"]))
+        since = datetime.fromisoformat(latest["state"]["since"])
+        last = self.store.last_inbound_at(chat)
+        heard = datetime.fromisoformat(last) if last else None
+        if now - since < timedelta(minutes=after) or (heard and heard >= since):
+            return  # not stalled yet, or they wrote after it (re-asking covers that, DEC-078)
+        if any(r["action"] == "nudge" and (not heard or datetime.fromisoformat(r["created_at"]) > heard)
+               for r in self.store.outgoing(EVERY_SEND, chat)):
+            return  # nudged in this silence already
+        hours = self.s.guardrails.get("buyer_active_hours") or 0
+        if any(x.direction == "echo" and x.sent_at >= min(since, now - timedelta(hours=hours))
+               for x in self.store.chat_messages(chat, now + timedelta(seconds=1), 60)):
+            return  # a buyer is in this chat
+        if not heard or now > heard + timedelta(hours=self.s.conversation["window_hours"]) - timedelta(minutes=10):
+            return  # outside WhatsApp's 24 hours a free text can't go
+        if self._night({"chat_id": chat, "mode": "auto", "action": "nudge"}, now):
+            return  # the morning's first pass looks again
+        ours = self.store.outgoing_by_id(latest["state"]["reply_id"]) if latest["state"].get("reply_id") else None
+        text = replies.pick(replies.NUDGE, self.lang(chat, now), self._seed(chat))
+        if self._out(chat, [], "nudge", None, text, now, reply_to=(ours or {}).get("provider_message_id")):
+            for o in waits:
+                self._save(o, nudged=o["state"]["since"])
+            self._count("stalled chat nudged")
 
     def _with_a_buyer(self, chat: str) -> bool:
         """Every message the chat waits on is a draft for a buyer (approve or suggest): no question to the trader."""
