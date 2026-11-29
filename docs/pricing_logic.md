@@ -65,6 +65,15 @@ Not asked: the screen size, the RAM type or the series. The engine's Grade A tar
 
 A stock list's rows go to the ERP in one call before they are priced (DEC-197). Each row is priced as it is, and on what the list's assumptions give it. The quotation's Price Source column says, per line, whether the ERP or the engine priced it, or whether it was a fixed value. An i3 of 5th gen or older counts at `lots.old_i3_unit_inr` a unit, whichever source (DEC-201).
 
+Before a list's rows are priced (DEC-220):
+- **The generation of a processor number:** a row that writes only the processor number ("i5-10310U", "i7-1165G7") takes its generation from it, before NJT's model table fills anything. Text offers do the same.
+- **A row with alternatives** ("i3/i5", "10th/11th") is one line with its quantity once, priced at the lower option and flagged (`lots.row_alternatives`; `none`: a person prices it).
+- **Laptop or desktop:** taken from the ERP's own record of the model while the ERP prices, then from desktop family names (HP Pro and Elite x00, ProDesk, EliteDesk, Veriton, Vostro desktops). A row that still doesn't tell takes what most of its list's rows are (two thirds or more), else a laptop. Either way it is flagged assumed.
+- **The maker:** one named in the model wins over a list's maker column that says another.
+- **An inspection sheet's values win:** its processor and generation, as well as its RAM, storage, working and grade.
+
+In the quotation workbook, a line the ERP priced, or a fixed value, shows that price. The template's formulas, which work out the engine's price, are written only for a line the engine priced.
+
 ## The engine's rules that changed alongside
 
 - **DDR4 and DDR5 on 12th and 13th gen** are both valid, each at its own rate (`pricing.ddr4_and_ddr5_gens`, DEC-168). The old Proposal Form's check still applies elsewhere: DDR4 on 8th to 11th gen, DDR5 from 14th, no DDR5 below 8th.

@@ -141,6 +141,7 @@ Every rule is a setting, with a comment saying what it does.
 | `watchdog.*` | on; 10:00-20:00, 3 h, 3 sends | the Control tab warns of a quiet day, of messages sent with no delivery status back, of the app off the WhatsApp account and of Meta's account changes |
 | `lots.old_i3_max_gen`, `old_i3_unit_inr` | 5, 500 | an i3 of this generation or older: in a lot, this a unit; alone, not bought ("we don't buy i3 5th gen and older") |
 | `pricing.ddr4_and_ddr5_gens` | 12, 13 | these generations take DDR4 or DDR5 |
+| `lots.row_alternatives` | lower | a list row giving alternatives ("i3/i5", "10th/11th") is one line, its quantity once, priced at the lower option; `none`: left for a person |
 | `pricing.priced_brands` | all | the brands the engine prices (its template has no brand term); a list, e.g. Dell, HP, Lenovo, sends the others to Ask NJT |
 | `conversation.nudge_after_minutes`, `autonomy.nudge` | 60; auto | the trader silent this long after our question, counter or ask: one "Sir, any update on this?" quoting it, once per silence; never in a chat a buyer wrote in since, or within `guardrails.buyer_active_hours`, for a lot, at night or outside the 24 hours |
 | `conversation.restated_item_minutes` | 60 | an item said again with no model and no price, within this of its offer (one at the recap too), is that offer |
@@ -185,7 +186,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
-| `versions.pipeline_version` | 0.101.0 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.104.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -230,7 +231,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 8. Tests
 
-`uv run pytest`: five files, 635 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files, 666 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 
