@@ -1102,6 +1102,50 @@ def test_a_models_brand_comes_from_the_erp_or_is_asked(engine):
     assert "brand" in em.map_offer(_q(brand=None, model="7777"), two, CFG).missing  # not in the ERP at all
 
 
+def test_while_the_erp_prices_only_what_it_prices_by_is_asked(engine):
+    """DEC-215 (29 Nov): an offer naming a model the ERP holds, As Is, isn't asked the screen size, touch or the RAM
+    type (the model's value carries them, the ERP uses none): the ERP prices it, the graphics card still asked once
+    until NJT answers (N13), the engine's Grade A target kept for the buyer on assumed specs (DEC-174). A detail the
+    ERP needs (the RAM) is asked without the engine's extras. Invented names and prices."""
+    erp, calls = _erp_pricing()
+    bare = dict(model_raw="5490", screen_in=None, touch=None, gpu_gb=None, ram_type=None)
+    r, alone = _priced(engine, erp, **bare)
+    assert "touch" in (alone.missing or "") and "screen_in" in (alone.missing or ""), alone.missing  # the engine's
+    assert r.price_source == "ERP" and r.quote_inr == 20000.0 and len(calls) == 1, (r.price_source, r.missing)
+    assert r.missing == "gpu_gb", r.missing  # never the screen, touch or RAM type
+    assert r.target_grade_a_inr and "grade_a_on_assumed_specs" in r.flags, r.flags
+    ram, _ = _priced(engine, erp, **{**bare, "ram_gb": None})
+    assert set(ram.missing.split(", ")) == {"ram_gb", "gpu_gb"} and len(calls) == 1, ram.missing  # nothing sent yet
+
+
+@pytest.mark.parametrize("fields, why", [
+    ({"model_raw": "X999"}, "a model the ERP holds at 0: the engine prices it"),
+    ({"condition_norm": "grade_a"}, "Grade A: the engine's (DEC-198)"),
+    ({"ram_gb": 0}, "a barebone: the engine's (DEC-209)"),
+])
+def test_the_engines_questions_when_the_engine_prices(engine, fields, why):
+    """DEC-215: an offer the engine prices (a value the ERP lacks, Grade A, a barebone) is asked what the engine
+    needs, the screen and touch included, as before."""
+    erp, _ = _erp_pricing()
+    r, _ = _priced(engine, erp, **{"model_raw": "5490", "screen_in": None, "touch": None, **fields})
+    assert {"screen_in", "touch"} <= set((r.missing or "").split(", ")), (why, r.missing)
+
+
+def test_touch_is_asked_only_when_the_erp_prices_it_apart(engine):
+    """DEC-215: the ERP holds a touch and a plain row of a model (two values): touch is asked, and the answer picks the
+    row; a model with one row isn't asked it. Invented names."""
+    from purchase_agent.njt import erp_map as em
+
+    erp, calls = _erp_pricing()
+    names = erp._load_names()
+    names["attributes"][em.MODEL]["5490 TOUCH"] = [True, False]
+    erp._load_names = lambda: names
+    r, _ = _priced(engine, erp, model_raw="5490", touch=None, screen_in=None)
+    assert "touch" in r.missing.split(", ") and "screen_in" not in r.missing and not calls, r.missing
+    t, _ = _priced(engine, erp, model_raw="5490", touch=True, screen_in=None)
+    assert t.price_source == "ERP" and calls[-1][0]["model"] == "5490 TOUCH", (t.price_source, calls)
+
+
 def test_the_model_is_asked_only_when_none_was_named_and_once(engine):
     """DEC-210: while the ERP prices, an offer naming no model is missing which_model (asked in the first message);
     one naming a model isn't; once asked and not given, the offer is priced on the engine and never asked again,

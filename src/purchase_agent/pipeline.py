@@ -121,6 +121,11 @@ AFTER_ASKS_FLAGS = {"touch": "touch_assumed", "gpu_gb": "gpu_assumed", "working"
                     "gst_terms": "gst_terms_assumed_cash", "condition": "condition_assumed_as_is"}
 AFTER_ASKS_KEYS = {"condition": "condition_norm"}  # a missing detail's name → the reading's field it fills
 WHICH_MODEL = "which_model"  # DEC-210: the model asked, once, when the offer names none (the ERP prices by model)
+# DEC-215: what the ERP prices by (model + processor + RAM + storage, by device), and what is asked of an offer it
+# prices whatever it doesn't use: whether all pieces work (a deal term), and erp_pricing.also_ask (the graphics card,
+# until NJT says, N13)
+ERP_FIELDS = ("device_type", "brand", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb", "storage_type", "touch")
+ERP_ALSO_ASKED = ("working",)
 MODEL_NOT_GIVEN = "model_not_given"  # asked once, not given: the engine prices it, never asked again
 UNSTATED = {"device_type": "unknown", "working": "unknown", "condition_norm": "unknown", "price_kind": "unknown",
             "gst_terms": "unknown"}  # an item field's "not written", besides null
@@ -263,12 +268,46 @@ class Pipeline:
         brands = names.brands_for(model)
         return next(iter(brands)) if len({b.lower() for b in brands}) == 1 else None
 
-    def _erp_quote(self, q, priced) -> erp_pricing.ErpQuote | None:
+    def _erp_quote(self, q, priced, condition: str | None = None, listed: bool = True) -> erp_pricing.ErpQuote | None:
         """The ERP's price for an offer, or a list's row, the engine priced or can't price (Ask NJT), when switched on.
-        An offer still missing details is the engine's to ask about first."""
-        if not (self.erp and self.erp.on) or priced.status not in ("priced", "ask_njt"):
+        DEC-215: an offer naming a model, As Is or its grade not given yet, the ERP is asked first even while the
+        engine still lacks details (the ERP's request says what it lacks itself); a list's row and a Grade A offer
+        (the engine's, DEC-198) are the engine's to ask about first."""
+        if not (self.erp and self.erp.on):
             return None
-        return self.erp.quote(q)
+        if priced.status in ("priced", "ask_njt") or self._erp_first(q, priced, condition, listed):
+            return self.erp.quote(q)
+        return None
+
+    def _erp_first(self, q, priced, condition: str | None, listed: bool) -> bool:
+        return bool(priced.status == "incomplete" and not listed and condition != "grade_a"
+                    and (q.model or "").strip() and self.erp.cfg.get("ask_only_what_it_prices", True))
+
+    def _erp_missing(self, engine, erp: erp_pricing.ErpQuote, asked: list[str]) -> list[str] | None:
+        """DEC-215: what an offer the ERP prices, or will once told, is asked: the offer's own (the rate, grade, GST),
+        what the ERP's request lacks, and what is asked whatever the ERP uses; never the screen, the RAM type, the
+        series, or touch for a model the ERP holds one row of. None: the engine prices it (a value the ERP lacks, a
+        barebone, the ERP not answering), and the engine's questions are asked, as before."""
+        req = erp.request
+        if erp.status == "priced":
+            erp_lacks: list[str] = []
+        elif req and req.missing and not req.problems and not req.engine_only and "erp_unavailable" not in erp.flags:
+            erp_lacks = list(req.missing) + [f for f in engine.missing_fields if f in ERP_FIELDS and f != "touch"]
+        else:
+            return None
+        also = set(ERP_ALSO_ASKED) | set(self.erp.cfg.get("also_ask") or [])
+        return list(dict.fromkeys(erp_lacks + [f for f in engine.missing_fields if f in also] + asked))
+
+    def _grade_a_reference(self, q, engine):
+        """DEC-215 with DEC-174: the engine's Grade A target, for the buyer only, on an offer the ERP prices without
+        the engine's details: those it lacks taken at decide.assume_after_asks (non-touch, no graphics card, the
+        screen size). None when that still doesn't price it."""
+        assume = self.s.decide.get("assume_after_asks") or {}
+        fill = {f: assume[f] for f in engine.missing_fields if f in ("screen_in", "touch", "gpu_gb") and f in assume}
+        if "working" in engine.missing_fields:
+            fill["working"] = assume.get("working", "working") == "working"
+        ref = self.sheet.price(q.model_copy(update=fill)) if fill else None
+        return ref if ref is not None and ref.status == "priced" else None
 
     def _prefetch_erp(self, items: list[ExtractedItem]) -> None:
         """DEC-197: a stock list's rows go to the ERP in one call before they are priced, each as it is and with what
@@ -819,15 +858,22 @@ class Pipeline:
                           item=summary, condition=n.condition, gst_terms=n.gst_terms, qty=n.qty,
                           their_price_inr=n.unit_price_inr, status="grade_b", reason="Grade B is not priced (DEC-023)",
                           flags=", ".join(dict.fromkeys(n.flags)))
-        priced = self.sheet.price(n.query)
-        erp = self._erp_quote(n.query, priced)  # DEC-195: the ERP's As Is price, when switched on; list rows too (DEC-197)
+        priced = engine = self.sheet.price(n.query)
+        # DEC-195: the ERP's As Is price, when switched on; list rows too (DEC-197); asked first for a named model (DEC-215)
+        erp = self._erp_quote(n.query, priced, n.condition, listed)
+        erp_first = bool(erp) and self._erp_first(n.query, engine, n.condition, listed)
         if erp and erp.status == "priced":
-            priced = erp_pricing.apply(priced, erp, self.s)
+            reference = self._grade_a_reference(n.query, engine) if erp_first else None
+            priced = erp_pricing.apply(reference or priced, erp, self.s)
+            if reference:
+                priced = priced.model_copy(update={"flags": [*priced.flags, "grade_a_on_assumed_specs"]})
             if n.condition == "grade_a" and "grade_a" not in priced.targets:  # no Grade A in the ERP yet (DEC-198)
                 priced = priced.model_copy(update={
                     "status": "ask_njt", "reason": "Grade A isn't in the ERP yet, and our engine can't price this offer"})
         flags = n.flags + priced.flags + (erp.flags if erp and erp.status != "priced" else [])
         missing = list(dict.fromkeys(priced.missing_fields + n.missing))
+        if erp_first and (only := self._erp_missing(engine, erp, n.missing)) is not None:
+            missing = only  # DEC-215: only what the ERP prices by, and the deal terms
         if self._asks_model(item, listed, model_asked):
             missing.append(WHICH_MODEL)  # DEC-210: no model named, the ERP pricing: asked once, in the first message
         basis = target = quote = ratio = None

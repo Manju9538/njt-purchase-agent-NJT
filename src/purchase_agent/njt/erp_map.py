@@ -429,6 +429,9 @@ def _model(q: PriceQuery, names: ErpNames, req: ErpRequest) -> str | None:
     if not pool:
         req.problems.append(Problem(MODEL, q.model or "?", "missing_in_erp", req.column))
         return None
+    if q.touch is None and "touch" not in variants and len({"touch" in model_parts(n)[1] for n in pool}) == 2:
+        req.missing.append("touch")  # DEC-215: the ERP holds a touch and a plain row of this model: asked
+        return None
 
     def score(n: str) -> tuple:
         v = {t for t in model_parts(n)[1] if not t.startswith("cpu_")}
