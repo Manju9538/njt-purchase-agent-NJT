@@ -1448,6 +1448,8 @@ class Conversation:
         times = st.get("ask_times") or {}
         stuck = not replied or idle >= d.get("max_idle_replies", 2) or (st.get("rounds") or 0) >= d.get("max_ask_rounds", 3)
         once = set(d.get("ask_once") or [])  # DEC-190: touch, graphics card, screen: asked once, then the default
+        if "price_hidden" in _flags(o["record"]):  # DEC-213: a masked price, an open quote: asked once
+            once.add("price")
         ended = [k for k in left if stuck or times.get(k, 0) >= (1 if set(k.split("+")) <= once else d.get("max_asks", 2))
                  or (k == "spec" and replied)
                  or (k == "price" and st.get("price_first"))]  # DEC-117: they asked for our rate instead

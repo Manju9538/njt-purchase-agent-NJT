@@ -342,6 +342,7 @@ def test_demand_match(offer, result, rows, flags):
     ("17.5k", 17_500, None), ("16,800/-", 16_800, None), ("3.6 lakh", 360_000, None), ("17", 17_000, "price_scaled_k"),
     ("55???", None, "price_hidden"), ("59XXX", None, "price_hidden"), ("₹18,XXX/-", None, "price_hidden"),
     ("1XXXXX", None, "price_hidden"), ("4?750", None, "price_hidden"),  # never a number read in: asked (DEC-051)
+    ("1???/??", None, "price_hidden"), ("14---/--", None, "price_hidden"), ("????/??", None, "price_hidden"),  # DEC-213
     ("MRP 199900", None, "price_is_mrp"),
     ("25,45O", 25_450, "price_letter_o"),
 ])

@@ -1679,6 +1679,25 @@ def test_after_two_asks_the_agent_assumes_and_names_its_price_first(tmp_path):
     assert not problems(msg(text, walk_aways={LABEL: 16800.0}), ctx()), text
 
 
+def test_a_masked_price_is_an_open_quote_asked_once(tmp_path):
+    """DEC-213 (NJT, 29 Nov: "1???/??", "14---/--", "????/??" mean the price is open, "bhav khula hai": ask for the
+    exact best price for closing; the 19 Nov chat: asked twice, the trader felt unread): the price question for a
+    masked price asks for their exact best price for closing, once; not given, the agent names its own price first
+    (DEC-117), a buyer approving it. Invented messages."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 1???/?? cash as is",
+           [item(outcome="incomplete", missing="price", their_price_inr=None, ratio=None, target_inr=16000.0,
+                 flags="price_hidden", extracted={**item()["extracted"], "price_text": "1???/??"})])
+    first = c.step(2)[-1]["text"]
+    assert "exact best price for closing" in first, first
+    c.sent(2)
+    c.says("again", 4, "ok sir", [{"item_index": None, "intent": "other", "outcome": "not_an_offer", "tab": "Offers Log"}])
+    later = c.step(6)
+    assert not any("exact best price for closing" in r["text"] for r in later if r["text"] != first), [r["text"] for r in later]
+    counter = [r for r in later if r["action"] == "counter_at_target"]
+    assert len(counter) == 1 and counter[0]["mode"] == "approve" and "15.2k" in counter[0]["text"], [r["text"] for r in later]
+
+
 @pytest.mark.parametrize("price_first", ["after_asks", "when_asked"])
 def test_a_trader_asking_for_our_rate_is_part_of_the_offer(tmp_path, price_first):
     """DEC-117: "rate you tell" while the agent waited for the trader's rate went to a person (Trader Questions) with

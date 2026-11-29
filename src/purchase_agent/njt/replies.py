@@ -77,7 +77,9 @@ QUESTIONS = {
 }
 # The same question, worded for what the trader wrote (all the items asked about share it)
 PRICE_MRP = {"en": ["That's the MRP. What's your rate?"], "hi": ["Ye MRP hai. Aapka rate kya hai?"]}
-PRICE_HIDDEN = {"en": ["The price isn't clear. What's your rate?"], "hi": ["Rate clear nahi hai. Kitna hai?"]}
+# DEC-213 (NJT, 29 Nov): a masked price ("1???/??", "14---/--") is an open quote ("bhav khula hai"): asked once
+PRICE_HIDDEN = {"en": ["Please share your exact best price for closing, sir."],
+                "hi": ["Sir, closing ke liye exact best price share kijiye."]}
 TWO_DRIVES = {"en": ["Which drive is the SSD and which the HDD?"], "hi": ["Kaunsi drive SSD hai aur kaunsi HDD?"]}
 PRICE_EACH = {"en": ["What's your rate for each model?"], "hi": ["Har model ka rate kya hai?"]}  # DEC-141
 CHECKS = {  # DEC-027: asked of Grade A offers once the grade is known, with the other questions (DEC-084)

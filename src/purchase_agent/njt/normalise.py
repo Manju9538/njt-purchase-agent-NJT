@@ -21,7 +21,8 @@ _NUMBER = r"(\d+(?:\.\d+)?)"
 _LAKH = re.compile(rf"{_NUMBER}\s*(?:lakhs?|lacs?|l)\b")
 _THOUSAND = re.compile(rf"{_NUMBER}\s*k\b")
 _PLAIN = re.compile(_NUMBER)
-_HIDDEN = re.compile(r"\d[?x*]|[?x*]\d")  # digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051)
+# digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051); "14---/--", "????/??": an open quote (DEC-213)
+_HIDDEN = re.compile(r"\d[?x*]|[?x*]\d|\d-{2,}|\?{2,}")
 _LETTER_O = re.compile(r"(?<=\d)o|o(?=\d)")  # "25,45O": a letter O typed for a zero
 A_PLUS = re.compile(r"(?<![a-z])a\s*\+{1,3}", re.IGNORECASE)  # "A+", "A++ condition", "A+++ class" (DEC-139)
 PER_PIECE_IN_BAND = "per_piece_assumed_in_band"  # DEC-137: a price between the two sizes, read per piece
