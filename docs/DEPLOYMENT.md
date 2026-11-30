@@ -153,7 +153,7 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 1. **The sheet's column notes:** `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` writes the new notes (the Traders tab's `memory_notes` and `memory`) and adds any missing column. It changes nothing else.
 2. **The memory column's lock:** on the Traders tab, `memory` shows as a protected range (Data, Protect sheets and ranges), and the agent still writes it: the Control tab shows no sheet error.
 3. **The capture's history before 25 Nov:** `uv run python -m purchase_agent.capture_backfill --db data/processed/live.db` (once: a second run adds nothing). Then the daily tables for those days: `uv run python -m purchase_agent.njt.shaping --date 2026-11-24 --days 7`.
-4. **The metrics:** `uv run python -m purchase_agent.njt.metrics --from <date> --to <date>` prints reply times, the AI's cost per message and per deal, time to settle and how often a person stepped in, from the daily tables.
+4. **The metrics:** `uv run python -m purchase_agent.njt.metrics --from <date> --to <date>` prints reply times, the AI's cost per message and per deal, time to settle and how often a person stepped in, from the daily tables. From the day after the deploy it also reads each send's own record (the `reply_timings` table): how long the trader waited for each answer, and why the slower ones waited.
 5. **Athena (optional):** the capture's keys may only write to the bucket. To query the tables there, create them in the AWS console with the definitions `uv run python -m purchase_agent.njt.shaping --sql athena` prints, and give Athena a results folder.
 
 ## 8a. Switching on the ERP's prices
