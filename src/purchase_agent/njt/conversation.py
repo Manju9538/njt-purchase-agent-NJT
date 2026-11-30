@@ -239,6 +239,14 @@ def _tokens(record: dict) -> set[str]:
             and not re.fullmatch(r"i\d|\d{1,3}|\d+(st|nd|rd|th)|\d+(gb|tb)", w)}
 
 
+def _morning(now: datetime, end: str) -> datetime:
+    """When the night (conversation.night_hours, India time; `end` its last item, "08:00") that `now` is in ends."""
+    local = now.astimezone(IST)
+    at = time.fromisoformat(end)
+    end = local.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+    return end if local < end else end + timedelta(days=1)
+
+
 def mode(s: Settings, action: str) -> str:
     """An action's autonomy mode. YAML reads a bare `off` as false, so false and missing both mean off;
     Grade A checks follow ask_missing unless set themselves."""
@@ -1355,36 +1363,58 @@ class Conversation:
         DEC-185): a buyer's message since ours or within guardrails.buyer_active_hours, an offer of theirs, a draft
         waiting for one (a pause or buyer_has_it never reaches here). Never for a lot, a Winning recap or a group;
         not at night (it comes in the morning, if all this still holds) or outside WhatsApp's 24 hours."""
+        if not (due := self._nudge_due(chat, now)):
+            return
+        waits, latest = due
+        ours = self.store.outgoing_by_id(latest["state"]["reply_id"]) if latest["state"].get("reply_id") else None
+        text = replies.pick(replies.NUDGE, self.lang(chat, now), self._seed(chat))
+        if self._out(chat, [], "nudge", None, text, now, reply_to=(ours or {}).get("provider_message_id")):
+            for o in waits:
+                self._save(o, nudged=o["state"]["since"], nudged_at=now.isoformat())
+            self._count("stalled chat nudged")
+
+    def _nudge_due(self, chat: str, now: datetime, ignore_night: bool = False) -> tuple[list[dict], dict] | None:
+        """The chat's nudge may go now (DEC-218): (the offers waiting on our message, the latest); None when not.
+        ignore_night: may go but for the night (it goes as the night ends, DEC-222)."""
         after = self.s.conversation.get("nudge_after_minutes")
         if not after or mode(self.s, "nudge") == "off" or chat.startswith(guardrails.GROUP):
-            return
+            return None
         waits = [o for o in self.store.offers(chat, (OPEN,)) if o["state"]["waiting"] in NUDGED_WAITS and not self._lot(o)]
         if not waits or self.store.offers(chat, (HUMAN,)) or any(
                 o["state"]["waiting"] == "draft" or self._lot(o) for o in self.store.offers(chat, ACTIVE)):
-            return
+            return None
         latest = max(waits, key=lambda o: datetime.fromisoformat(o["state"]["since"]))
         since = datetime.fromisoformat(latest["state"]["since"])
         last = self.store.last_inbound_at(chat)
         heard = datetime.fromisoformat(last) if last else None
         if now - since < timedelta(minutes=after) or (heard and heard >= since):
-            return  # not stalled yet, or they wrote after it (re-asking covers that, DEC-078)
+            return None  # not stalled yet, or they wrote after it (re-asking covers that, DEC-078)
         if any(r["action"] == "nudge" and (not heard or datetime.fromisoformat(r["created_at"]) > heard)
                for r in self.store.outgoing(EVERY_SEND, chat)):
-            return  # nudged in this silence already
+            return None  # nudged in this silence already
         hours = self.s.guardrails.get("buyer_active_hours") or 0
         if any(x.direction == "echo" and x.sent_at >= min(since, now - timedelta(hours=hours))
                for x in self.store.chat_messages(chat, now + timedelta(seconds=1), 60)):
-            return  # a buyer is in this chat
-        if not heard or now > heard + timedelta(hours=self.s.conversation["window_hours"]) - timedelta(minutes=10):
-            return  # outside WhatsApp's 24 hours a free text can't go
+            return None  # a buyer is in this chat
+        window = timedelta(hours=self.s.conversation["window_hours"]) - timedelta(minutes=10)
+        if not heard or now > heard + window:
+            return None  # outside WhatsApp's 24 hours a free text can't go
         if self._night({"chat_id": chat, "mode": "auto", "action": "nudge"}, now):
-            return  # the morning's first pass looks again
-        ours = self.store.outgoing_by_id(latest["state"]["reply_id"]) if latest["state"].get("reply_id") else None
-        text = replies.pick(replies.NUDGE, self.lang(chat, now), self._seed(chat))
-        if self._out(chat, [], "nudge", None, text, now, reply_to=(ours or {}).get("provider_message_id")):
-            for o in waits:
-                self._save(o, nudged=o["state"]["since"])
-            self._count("stalled chat nudged")
+            if not ignore_night or _morning(now, self.s.conversation["night_hours"][1]) > heard + window:
+                return None  # the morning's first pass looks again (while the 24 hours last)
+        return waits, latest
+
+    def _timed_out(self, o: dict, st: dict, now: datetime, hours: float) -> bool:
+        """No reply to our question for decide.ask_timeout_hours. DEC-222 (an evening question timed out at night and
+        went to a person before its morning nudge): an offer not nudged yet, whose nudge can still go (now, or as the
+        night ends), waits for it; one nudged goes to a person only conversation.nudge_handover_hours after its
+        nudge at the earliest."""
+        if hours <= self.s.decide["ask_timeout_hours"]:
+            return False
+        if st.get("nudged") and st.get("nudged") == st.get("since") and st.get("nudged_at"):
+            grace = timedelta(hours=self.s.conversation.get("nudge_handover_hours", 4))
+            return now - datetime.fromisoformat(st["nudged_at"]) > grace
+        return not self._nudge_due(o["chat_id"], now, ignore_night=True)
 
     def _with_a_buyer(self, chat: str) -> bool:
         """Every message the chat waits on is a draft for a buyer (approve or suggest): no question to the trader."""
@@ -1476,7 +1506,7 @@ class Conversation:
         d = self.s.decide
         keys = [k for k in st["field"].split(",") if k]
         replied = self.store.inbound_since(o["chat_id"], st["since"])
-        if not replied and hours <= d["ask_timeout_hours"]:
+        if not replied and not self._timed_out(o, st, now, hours):
             return True
         left = [k for k in keys if _lacking(o["record"], k)]
         if left and replied and self._understood(o, st, replied, left):  # what did they mean? (DEC-076)

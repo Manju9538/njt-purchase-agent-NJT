@@ -1626,7 +1626,9 @@ def test_no_reply_to_the_deal_breakers_ends_the_rest_with_them(tmp_path):
     first = [r for r in c.step(1) if r["action"] == "ask_missing"]
     assert len(first) == 1 and not _asks_for("ram_gb", first[0]["text"]), first
     c.sent(1)
-    out = c.step(13 * 60)  # no reply within ask_timeout_hours
+    out = c.step(13 * 60)  # no reply within ask_timeout_hours, and no nudge yet (DEC-222): the nudge goes first
+    assert [r["action"] for r in out] == ["ask_missing", "nudge"] and not seen, out
+    out = c.step(17 * 60 + 1)  # nothing back 4 hours after the nudge (conversation.nudge_handover_hours)
     assert [r["action"] for r in out].count("ask_missing") == 1, out  # the rest was never sent
     assert sorted(seen) == ["condition", "ram_gb", "touch", "working"], seen
     assert [r for r in out if r["action"] == "counter_at_target"], out
@@ -2740,6 +2742,26 @@ def test_no_nudge_in_a_chat_a_buyer_is_in_or_at_night(tmp_path, when, buyer_at):
                                     sender_role="staff", direction="echo", sent_at=start + timedelta(minutes=buyer_at),
                                     text="ok sir", msg_type="text"))
     assert not _nudges(c, 90), when
+
+
+def test_an_evening_question_is_nudged_in_the_morning_before_a_person(tmp_path):
+    """DEC-222 (the 29 Nov dry run: a question at 20:30 timed out at 08:30 and went to a person, its nudge held by the
+    night, DEC-178, never sent): the timeout waits for the morning's nudge, and the offer goes to a person only
+    conversation.nudge_handover_hours after it, if nothing comes back. Invented messages."""
+    c = Chat(tmp_path, start=datetime(2026, 11, 30, 20, 30, tzinfo=IST_TZ))
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k cash", [item(outcome="incomplete", missing="condition")])
+    c.step(2)
+    c.sent(2)
+    assert not _nudges(c, 70)  # 21:40: the night holds it
+    morning = c.step(725)  # 08:35, past ask_timeout_hours (12)
+    assert [r["action"] for r in morning] == ["ask_missing", "nudge"], morning
+    assert [(o["status"], o["state"]["waiting"]) for o in c.store.offers(c.chat)] == [("open", "ask")]
+    c.sent(725)
+    c.step(725 + 3 * 60)  # 11:35: still within the 4 hours after the nudge
+    assert [(o["status"], o["state"]["waiting"]) for o in c.store.offers(c.chat)] == [("open", "ask")]
+    c.step(725 + 4 * 60 + 1)  # 12:36: nothing back
+    ended = c.store.offers(c.chat, ("open", "escalated", "closed", "lost", "winning_pending_confirmation"))
+    assert [(o["status"], o["record"]["outcome"]) for o in ended] == [("escalated", "unclear_after_ask")], ended
 
 
 def test_the_model_is_asked_once_when_the_offer_names_none(tmp_path):
