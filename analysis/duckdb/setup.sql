@@ -51,6 +51,10 @@ CREATE OR REPLACE VIEW agent_timings AS SELECT * FROM read_json('shaped/v1/agent
   format = 'newline_delimited', hive_partitioning = true, hive_types = {'date': 'VARCHAR'},
   columns = {'message_id': 'VARCHAR', 'chat_id': 'VARCHAR', 'at': 'VARCHAR', 'handled_seconds': 'DOUBLE', 'llm_seconds': 'DOUBLE', 'first_reply_seconds': 'DOUBLE', 'quiet_waited_seconds': 'DOUBLE', 'trader_id': 'VARCHAR'});
 
+CREATE OR REPLACE VIEW reply_timings AS SELECT * FROM read_json('shaped/v1/reply_timings/*/*.jsonl.gz',
+  format = 'newline_delimited', hive_partitioning = true, hive_types = {'date': 'VARCHAR'},
+  columns = {'reply_id': 'VARCHAR', 'chat_id': 'VARCHAR', 'at': 'VARCHAR', 'action': 'VARCHAR', 'mode': 'VARCHAR', 'trader_at': 'VARCHAR', 'made_at': 'VARCHAR', 'waited_for': 'VARCHAR', 'held': 'VARCHAR[]', 'reply_seconds': 'DOUBLE', 'made_seconds': 'DOUBLE', 'sent_after_made_seconds': 'DOUBLE', 'attempts': 'BIGINT', 'trader_id': 'VARCHAR'});
+
 CREATE OR REPLACE VIEW daily_metrics AS SELECT * FROM read_json('shaped/v1/daily_metrics/*/*.jsonl.gz',
   format = 'newline_delimited', hive_partitioning = true, hive_types = {'date': 'VARCHAR'},
   columns = {'messages_in': 'BIGINT', 'messages_out': 'BIGINT', 'traders_active': 'BIGINT', 'coverage': 'DOUBLE', 'offers_new': 'BIGINT', 'offer_versions': 'BIGINT', 'offers_priced': 'BIGINT', 'winning': 'BIGINT', 'lost': 'BIGINT', 'escalated': 'BIGINT', 'bought': 'BIGINT', 'price_observations': 'BIGINT', 'agent_only_share': 'DOUBLE', 'approvals': 'BIGINT', 'edits': 'BIGINT', 'takeovers': 'BIGINT', 'llm_calls': 'BIGINT', 'llm_cost_usd': 'DOUBLE', 'pushes_sent': 'BIGINT', 'median_first_reply_seconds': 'DOUBLE'});

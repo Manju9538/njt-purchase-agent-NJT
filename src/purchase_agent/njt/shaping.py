@@ -178,7 +178,8 @@ def _part(value) -> str:
 
 IST = timezone(timedelta(hours=5, minutes=30))
 TABLES = ("messages", "offers", "price_observations", "negotiations", "requirements", "requirement_fill", "pushes",
-          "traders_daily", "conversations", "human_actions", "llm_usage", "agent_timings", "daily_metrics")
+          "traders_daily", "conversations", "human_actions", "llm_usage", "agent_timings", "reply_timings",
+          "daily_metrics")
 TRUSTED = {"stated", "picture"}  # the only sources price statistics use
 PRICE_FIELDS = ("brand", "model", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb", "condition", "gst_terms", "price",
                 "unknown_assumption")
@@ -188,7 +189,7 @@ HINGLISH = {"hai", "hain", "bhai", "kya", "nahi", "nhi", "kitna", "kitne", "chah
 # The record types the tables read; the rest (webhook bodies, outside calls, prompts, price build-ups …) stay in raw
 KEEP = {"message_in", "message_out", "echo", "status", "offer_version", "record_version", "reply_drafted",
         "reply_updated", "push_planned", "push_updated", "buyer_edit", "takeover", "release", "llm_call",
-        "message_handled", "source_version", "question_created", "quiet_over"}
+        "message_handled", "source_version", "question_created", "quiet_over", "reply_timing"}
 _TYPE = re.compile(r'"type": "([a-z_]+)"')
 _PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)")
 
@@ -373,6 +374,7 @@ class _Shaper:
         on = lambda at: _ist_day(at) == day  # noqa: E731
         t = {"messages": self._messages(on), "offers": self._offers(on), "price_observations": self._observations(day),
              "negotiations": self._negotiations(day), "llm_usage": self._llm(on), "agent_timings": self._timings(on),
+             "reply_timings": self._reply_timings(on),
              "pushes": self._pushes(on), "human_actions": self._human(on)}
         t["requirements"] = self._requirements(day)
         t["requirement_fill"] = self._fill(day, t["requirements"], on)
@@ -614,6 +616,21 @@ class _Shaper:
                         "first_reply_seconds": self._first_reply(r.get("chat_id"), sent)})
         return out
 
+    def _reply_timings(self, on) -> list[dict]:
+        """DEC-222 (4): each message the agent sent, from the trader's message it answers to its send, and why it
+        waited (the agent's reply_timing records, from 30 Nov)."""
+        out = []
+        for r in self.by_type.get("reply_timing", []):
+            if not on(r.get("at")):
+                continue
+            p, m = r.get("payload") or {}, r.get("metrics") or {}
+            out.append({"reply_id": r.get("reply_id"), "chat_id": r.get("chat_id"), "at": r.get("at"),
+                        "action": p.get("action"), "mode": p.get("mode"), "trader_at": _iso(p.get("trader_at")),
+                        "made_at": _iso(p.get("made_at")), "waited_for": p.get("waited_for"), "held": p.get("held") or [],
+                        "reply_seconds": m.get("reply_seconds"), "made_seconds": m.get("made_seconds"),
+                        "sent_after_made_seconds": m.get("sent_after_made_seconds"), "attempts": m.get("attempts")})
+        return out
+
     def _traders(self, day: date, on, t: dict) -> list[dict]:
         chats = defaultdict(lambda: Counter())
         replies = defaultdict(list)
@@ -746,6 +763,9 @@ SCHEMA = {
                   "backfilled": _B},
     "agent_timings": {"message_id": _S, "chat_id": _S, "at": _S, "handled_seconds": _D, "llm_seconds": _D,
                       "first_reply_seconds": _D, "quiet_waited_seconds": _D},
+    "reply_timings": {"reply_id": _S, "chat_id": _S, "at": _S, "action": _S, "mode": _S, "trader_at": _S,
+                      "made_at": _S, "waited_for": _S, "held": "array<string>", "reply_seconds": _D,
+                      "made_seconds": _D, "sent_after_made_seconds": _D, "attempts": _I},
     "daily_metrics": {"messages_in": _I, "messages_out": _I, "traders_active": _I, "coverage": _D, "offers_new": _I,
                       "offer_versions": _I, "offers_priced": _I, "winning": _I, "lost": _I, "escalated": _I, "bought": _I,
                       "price_observations": _I, "agent_only_share": _D, "approvals": _I, "edits": _I, "takeovers": _I,

@@ -697,6 +697,13 @@ class Store:
                               "ORDER BY julianday(sent_at) DESC LIMIT 1", (chat_id,)).fetchone()
         return row[0] if row else None
 
+    def last_inbound_before(self, chat_id: str, at: datetime) -> str | None:
+        """The chat's newest inbound message time at or before a moment, as stored (DEC-222: what a reply answers)."""
+        row = self.db.execute("SELECT sent_at FROM messages WHERE chat_id = ? AND direction = 'inbound' "
+                              "AND julianday(sent_at) <= julianday(?) ORDER BY julianday(sent_at) DESC LIMIT 1",
+                              (chat_id, at.isoformat())).fetchone()
+        return row[0] if row else None
+
     def inbound_since(self, chat_id: str, since: str) -> list[Message]:
         """The chat's inbound messages sent after `since` (ISO), oldest first, by the moment each was sent: a trader's
         answer kept in UTC comes after our question kept in local time."""

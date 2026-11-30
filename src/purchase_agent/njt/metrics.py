@@ -61,9 +61,25 @@ def _share(n: int, d: int) -> str:
     return f"{n} of {d} ({n / d:.0%})" if d else "–"
 
 
+def _sent_speed(timings: list[dict]) -> list[str]:
+    """DEC-222 (4): from the agent's own send records (30 Nov on): a trader's message to the answer sent, and why the
+    slower answers waited. The agent's own messages (nudges, reminders, lists) are not answers."""
+    sent = [x for x in timings if x.get("waited_for") != "agent-started" and x.get("reply_seconds") is not None]
+    if not sent:
+        return []
+    secs = [float(x["reply_seconds"]) for x in sent]
+    slow = Counter(x.get("waited_for") or "only the quiet window, the reading and the passes"
+                   for x in sent if float(x["reply_seconds"]) > 60)
+    return [f"- From the agent's send records: a trader's message to the answer sent: median {_s(_median(secs))}, "
+            f"9 in 10 within {_s(_pct(secs, 0.9))}; within a minute: {_share(sum(1 for x in secs if x <= 60), len(secs))}",
+            "- The answers over a minute, why they waited: " + ("; ".join(f"{k}: {n}" for k, n in slow.most_common())
+                                                               or "none")]
+
+
 def report(root: Path, start: date, end: date) -> str:
     t = {name: rows(root, name, start, end) for name in ("messages", "agent_timings", "llm_usage", "negotiations",
-                                                       "conversations", "human_actions", "daily_metrics", "offers")}
+                                                       "conversations", "human_actions", "daily_metrics", "offers",
+                                                       "reply_timings")}
     days = [d for d in t["daily_metrics"] if d.get("messages_in")]
     msgs_in = [m for m in t["messages"] if m.get("direction") == "inbound" and m.get("sender_role") == "trader"]
     replies = [float(m["agent_reply_seconds"]) for m in msgs_in if m.get("agent_reply_seconds") is not None]
@@ -97,6 +113,7 @@ def report(root: Path, start: date, end: date) -> str:
             f"  - reading it (the AI): {_s(_median([float(x['llm_seconds']) for x in timings if x.get('llm_seconds') is not None]))}",
             f"  - recording and deciding once it is read (messages are read ahead, in parallel): "
             f"{_s(_median([float(x['handled_seconds']) for x in timings if x.get('handled_seconds') is not None]))}",
+            *_sent_speed(t["reply_timings"]),
             ""]
     by_purpose = Counter()
     for u in llm:

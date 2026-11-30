@@ -1503,6 +1503,35 @@ def test_tables_from_real_records(tmp_path, captured):
     assert rows["wamid.in1"]["agent_reply_seconds"] == 40, rows["wamid.in1"]
 
 
+def test_each_send_logs_how_long_the_trader_waited_and_why(tmp_path, captured):
+    """DEC-222 (4): every message the agent sends leaves a reply_timing record, shaped into the reply_timings table:
+    from the trader's message it answers to its send, and why it waited (a buyer's pause, a buyer's tick, the night).
+    Invented messages."""
+    from purchase_agent.njt import conversation
+    from purchase_agent.njt.shaping import IST, shape_day
+    capture, root = captured
+    store = Store(tmp_path / "live.db")
+    talk = conversation.Conversation(get_settings(), store, None)
+    at = datetime(2026, 11, 30, 11, 0, tzinfo=IST)
+    chats = {"pause": "919800000001", "tick": "919800000002", "night": "919800000003", "plain": "919800000004"}
+    for chat in chats.values():
+        store.add_message(_msg(f"wamid.{chat}", "inbound", "HP 840 G5 i5 8th 8/256 19k", at, chat))
+    store.add_message(_msg("wamid.echo", "echo", "ok sir", at + timedelta(minutes=2), chats["pause"]))
+    made = {"pause": 61, "tick": 1, "night": 1, "plain": 0.5}
+    for why, chat in chats.items():
+        row = {"reply_id": f"r-{why}", "chat_id": chat, "phone": chat, "offer_ids": [], "action": "ask_missing",
+               "mode": "approve" if why == "tick" else "auto", "text": "Grade A or As Is?", "status": "waiting",
+               "detail": None, "created_at": (at + timedelta(minutes=made[why])).isoformat(), "attempts": 1}
+        if why == "night":
+            conversation._hold(row, "night")
+        talk._timing(row, at + timedelta(minutes=made[why] + (20 if why == "tick" else 0.25)))
+    store.close()
+    rows = {r["reply_id"]: r for r in shape_day(at.date(), sorted(root.rglob("*.jsonl")), root)["reply_timings"]}
+    assert {k: rows[f"r-{k}"]["waited_for"] for k in chats} == {
+        "pause": "a buyer's pause", "tick": "a buyer's tick", "night": "night", "plain": None}, rows
+    assert rows["r-plain"]["reply_seconds"] == 45 and rows["r-tick"]["sent_after_made_seconds"] == 1200, rows
+
+
 def test_a_long_thread_is_one_negotiation_and_bought_reaches_it(tmp_path):
     from purchase_agent.njt.shaping import shape
     root, chat = tmp_path / "capture", "919800000001"

@@ -358,6 +358,35 @@ TBLPROPERTIES (
   'storage.location.template' = 's3://BUCKET/shaped/v1/agent_timings/date=${date}/'
 );
 
+CREATE EXTERNAL TABLE IF NOT EXISTS reply_timings (
+  `reply_id` string,
+  `chat_id` string,
+  `at` string,
+  `action` string,
+  `mode` string,
+  `trader_at` string,
+  `made_at` string,
+  `waited_for` string,
+  `held` array<string>,
+  `reply_seconds` double,
+  `made_seconds` double,
+  `sent_after_made_seconds` double,
+  `attempts` int,
+  `trader_id` string
+)
+PARTITIONED BY (`date` string)
+ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
+LOCATION 's3://BUCKET/shaped/v1/reply_timings/'
+TBLPROPERTIES (
+  'projection.enabled' = 'true',
+  'projection.date.type' = 'date',
+  'projection.date.format' = 'yyyy-MM-dd',
+  'projection.date.range' = '2026-11-12,NOW',
+  'projection.date.interval' = '1',
+  'projection.date.interval.unit' = 'DAYS',
+  'storage.location.template' = 's3://BUCKET/shaped/v1/reply_timings/date=${date}/'
+);
+
 CREATE EXTERNAL TABLE IF NOT EXISTS daily_metrics (
   `messages_in` int,
   `messages_out` int,

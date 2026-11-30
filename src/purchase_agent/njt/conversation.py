@@ -129,6 +129,8 @@ NUDGED_WAITS = ("ask", "check", "counter", "best")  # DEC-218: what the agent as
 WHO_KINDS = ("who", "number", "email")  # who we are, however asked: answered every time (DEC-144, DEC-161, DEC-175)
 _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
+_HELD: dict[str, set[str]] = {}  # DEC-222: why each unsent message was held, by reply id, until it goes (this process)
+AGENT_STARTED = {"nudge", "promise_reminder", "requirement_list"}  # not an answer to a trader's message
 LANGUAGES = {"english": "en", "hinglish": "hi"}
 IST = timezone(timedelta(hours=5, minutes=30))  # config timezone Asia/Kolkata: the trader's day, for greetings (DEC-067)
 BUYER_HOLD_UNTIL = "9999-12-31T23:59:00+05:30"  # 26 Nov: buyer_has_it: the chat is the buyer's until it is unticked
@@ -237,6 +239,19 @@ def _tokens(record: dict) -> set[str]:
     (i5, 8th), RAM or storage (8, 256)."""
     return {w for w in re.findall(r"[a-z0-9]+", replies.label(record).lower()) if any(c.isdigit() for c in w)
             and not re.fullmatch(r"i\d|\d{1,3}|\d+(st|nd|rd|th)|\d+(gb|tb)", w)}
+
+
+def _hold(row: dict, why: str) -> None:
+    """DEC-222 (4): why a message didn't go when tried, kept until it goes (reply_timing says it)."""
+    if len(_HELD) > 5000:  # rows never sent (cancelled, expired) leave theirs behind
+        _HELD.clear()
+    _HELD.setdefault(row["reply_id"], set()).add(why)
+
+
+def _aware(at: str | datetime) -> datetime:
+    """A stored time as a moment (one with no offset is India time, as the agent writes its own)."""
+    d = at if isinstance(at, datetime) else datetime.fromisoformat(at)
+    return d if d.tzinfo else d.replace(tzinfo=IST)
 
 
 def _morning(now: datetime, end: str) -> datetime:
@@ -2140,6 +2155,34 @@ class Conversation:
                                        text=preview, msg_type="text"))
         return "template sent"
 
+    def _timing(self, row: dict, now: datetime) -> None:
+        """DEC-222 (4): how long the trader waited for this message and why, in the capture: from their last message
+        before it was made (a burst's last: the agent waits for them to finish on purpose) to its send. waited_for:
+        agent-started (not an answer: a nudge, a reminder, a list, or made over an hour after they wrote with no buyer
+        between), a buyer's tick (approve or suggest), a buyer's pause (a buyer wrote between their message and it),
+        then why a send was held (night, the trader wrote again, blocked, refused), a retry; none: only the quiet
+        window, the reading and the passes. Never raises."""
+        try:
+            made = _aware(row["created_at"])
+            last = self.store.last_inbound_before(row["chat_id"], made)
+            trader = _aware(last) if last else None
+            held = sorted(_HELD.pop(row["reply_id"], ()))
+            buyer = trader is not None and any(
+                m.direction == "echo" and trader <= _aware(m.sent_at) <= made
+                for m in self.store.chat_messages(row["chat_id"], made + timedelta(seconds=1), 40))
+            started = row["action"] in AGENT_STARTED or trader is None or (made - trader > timedelta(hours=1) and not buyer)
+            attempts = int(row.get("attempts") or 0)
+            why = ("agent-started" if started else "a buyer's tick" if row.get("mode") in ("approve", "suggest") else
+                   "a buyer's pause" if buyer else held[0] if held else "a retry" if attempts > 1 else None)
+            secs = lambda a, b: round((b - a).total_seconds(), 1) if a and b else None  # noqa: E731
+            capture.record("reply_timing", ids={"chat_id": row["chat_id"], "reply_id": row["reply_id"]},
+                           payload={"action": row["action"], "mode": row.get("mode"), "trader_at": last,
+                                    "made_at": row["created_at"], "waited_for": why, "held": held},
+                           metrics={"reply_seconds": secs(trader, now), "made_seconds": secs(trader, made),
+                                    "sent_after_made_seconds": secs(made, now), "attempts": attempts})
+        except Exception as e:  # the log never stops a send
+            capture.record("error", payload={"where": "reply timing", "error": type(e).__name__})
+
     def _seed(self, chat: str) -> int:
         """Which phrasing comes next: the chat's messages so far, so two in a row differ."""
         return len(self.store.outgoing(EVERY_SEND, chat))
@@ -2544,9 +2587,11 @@ class Conversation:
         day's greeting goes just before it, if still due (DEC-067), never ahead of a draft that waits."""
         if self._newer(row["chat_id"]):
             self._count("held: the trader wrote again")
+            _hold(row, "the trader wrote again")
             return False
         if self._night(row, now):  # tried again each run: it goes at the night's end, while the 24 hours last
             self._count("held: night (the agent's own message waits for the morning)")
+            _hold(row, "night")
             return False
         self._greet(row["chat_id"], row["action"], now)
         offers = [o for o in self.store.offers(row["chat_id"], ACTIVE) if o["state"]["reply_id"] == row["reply_id"]]
@@ -2566,6 +2611,7 @@ class Conversation:
         problems = guardrails.problems(guardrails.Outgoing(row["phone"], text, row["action"], walk,
                                                            lot=lot_quote or any(self._lot(o) for o in offers)), context)
         if problems:
+            _hold(row, "blocked by the guardrails")
             self.store.update_outgoing(row["reply_id"], status="blocked", detail=_keep(row, "blocked: " + "; ".join(problems))[:500])
             self._count("blocked by the guardrails")
             telemetry.emit("reply_blocked", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
@@ -2576,6 +2622,7 @@ class Conversation:
         try:
             provider_id = self.ch.send_text(row["phone"], text, client_id=row["reply_id"], reply_to=row.get("reply_to"))
         except httpx.HTTPStatusError as e:  # WhatsApp answered no: it didn't go
+            _hold(row, "refused by WhatsApp")
             self.store.update_outgoing(row["reply_id"], status="failed", detail=f"refused: {e.response.status_code}")
             self._count("send refused")
             telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
@@ -2613,6 +2660,7 @@ class Conversation:
                                    detail=_keep(row, "") or None, edited_text=text if text != row["text"] else None)
         telemetry.emit("reply_sent", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"], action=row["action"],
                        mode=row.get("mode"), edited=text != row["text"], text=text)
+        self._timing(row, now)
         self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"],
                                        chat_name=row["phone"], sender="NJT agent", sender_role="agent",
                                        direction="outbound", sent_at=now, text=text, msg_type="text"))
