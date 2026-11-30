@@ -588,6 +588,7 @@ class Jobs:
         if self._group_unlisted(m):
             return self._unlisted(m, records)  # recorded, never answered: a person places them (DEC-130)
         records = self._profile(m, records)
+        self._unlisted_trader(m, records)
         try:
             dicts = self.pushes.on_message(m, [r.model_dump() for r in records], self.pipe.demand, self.now)
             return [Record(**r) for r in self.talk.take(m, dicts)]
@@ -595,6 +596,24 @@ class Jobs:
             self.counts["conversation failed"] += 1
             return [r.model_copy(update={"flags": _with_flag(r.flags, f"conversation_failed: {type(e).__name__}")})
                     for r in records]
+
+    def _unlisted_trader(self, m: Message, records: list[Record]) -> None:
+        """DEC-222 (25-30 Nov: 26 of 41 offer threads came from 5 numbers on no row of the Traders tab, which the agent
+        may never answer; nobody was told): a number not on the tab whose message holds an offer is added to it once,
+        agent_enabled unticked, with a dated note, at the next sheet write. A buyer decides; nothing is sent to it
+        before. Not a group or NJT's staff, and only once the tab has been read."""
+        if not (self.s.conversation.get("add_unlisted_traders") and self.talk.sheet_read and m.direction == "inbound"):
+            return
+        phone = _digits(m.chat_id)
+        if (m.chat_id.startswith(GROUP) or not phone or phone in self.talk.traders or phone in self.staff
+                or not any(r.item_index is not None and r.outcome not in ("not_an_offer", None) for r in records)):
+            return
+        if self.store.has_trader_update(phone, UNLISTED_NOTE):
+            return
+        day = m.sent_at.astimezone(IST).strftime("%d %b")
+        self.store.add_trader_update(m.message_id, phone, m.sent_at.isoformat(), {"agent_enabled": False},
+                                     f"{UNLISTED_NOTE} {day}: tick agent_enabled for the agent to answer them", "")
+        self.counts["a number not on the Traders tab added"] += 1
 
     def _profile(self, m: Message, records: list[Record]) -> list[Record]:
         """DEC-098: a trader's text with no offer, saying what they don't, only or also deal in, or that they have
@@ -1268,6 +1287,7 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
 
 MEMORY_COLUMN: dict[str, datetime | None] = {"checked": None}  # DEC-217: when the memory column was last checked whole
 MEMORY_LOCK = "Written by the purchase agent (memory): write in memory_notes instead"
+UNLISTED_NOTE = "sent offers to the purchase number, not on this tab, from"  # DEC-222
 WATCH: dict[str, datetime | None] = {"approvals_until": None}  # purchase_agent.serve reads the sheet more often until then
 
 

@@ -163,6 +163,7 @@ conversation:                         # the per-chat state machine
   photo_offer_minutes: 30            # DEC-152: a photo or video (not a stock list) sent within this many minutes after an offer from the chat goes on that offer's row (its link, flagged photos_sent), with no Escalations row of its own
   recent_offer_minutes: 30           # DEC-077: a reply goes to the offer the trader was just talking about when every other offer it could be for was last discussed longer ago than this (Winning offers stay for days)
   nudge_after_minutes: 60            # DEC-218 (NJT, 21 Nov: "after an hour you do like just reinitiate"): the trader silent this long after our question, counter or ask: one nudge (autonomy.nudge); null: none
+  add_unlisted_traders: true         # DEC-222 (30 Nov): a number not on the Traders tab that sends an offer is added to it once, agent_enabled unticked, with a dated note: a buyer decides
   restated_item_minutes: 60          # DEC-211 (29 Nov): an item said again with no model and no price, within this of an offer (one at the recap too), with its processor, RAM and storage the same: that offer
   same_item_minutes: 10              # DEC-106: an item with no model sent again this soon, with the same processor, RAM and storage and no other price, is the same offer ("ryzen 5 8gb 512gb" then "ryzen 5 good condition 8gb 512")
   reply_language: auto                # DEC-056: auto (English, or Hinglish when the trader's newest message is), english or hinglish. The Traders tab's language column wins for a trader
@@ -523,4 +524,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.104.2"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.104.3"             # on every record, with the model, prompt version and config hash

@@ -1823,6 +1823,40 @@ def test_terms_from_a_buyers_note_are_said_back_as_discussed(monkeypatch):
     assert line.count("(as discussed)") == 2 and "(as you mentioned)" not in line, line
 
 
+def test_a_number_not_on_the_traders_tab_that_sends_an_offer_is_added_unticked(tmp_path, monkeypatch):
+    """DEC-222 (25-30 Nov: 26 of 41 offer threads came from 5 numbers on no row of the Traders tab, which the agent may
+    never answer, and nobody was told): the number is added to the tab once, agent_enabled unticked, with a dated note;
+    nothing is sent to it. A trader already on the tab is left alone. Invented messages."""
+    jobs.ROOT = tmp_path
+    s = get_settings()
+    store = Store(tmp_path / "live.db")
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]), from_cache=True,
+        model="stub", prompt_version="stub", usage=None))
+    pipe = pipeline.Pipeline(s, SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=object())
+    j = jobs.Jobs(s, store, meta(), pipe)
+    j.talk.sheet_read, j.talk.traders = True, {}
+    start = datetime.now(IST_TZ)
+    store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("5490 i5 8th 8/256 17.5", at=start)))
+    j.run(now=start + timedelta(minutes=1))
+    store.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("5480 i5 7th 8/256 15k",
+                                                                         at=start + timedelta(minutes=5))))
+    j.run(now=start + timedelta(minutes=6))
+    updates = store.unsynced_trader_updates()
+    assert len(updates) == 1 and updates[0]["fields"] == {"agent_enabled": False}, updates
+    assert updates[0]["note"].startswith(jobs.UNLISTED_NOTE) and "tick agent_enabled" in updates[0]["note"]
+    assert not store.outgoing(("sent", "waiting"), updates[0]["phone"])  # nothing to it
+    listed = Store(tmp_path / "listed.db")
+    k = jobs.Jobs(s, listed, meta(), pipe)
+    k.talk.sheet_read, k.talk.traders = True, {fake_meta.TRADER: {"phone": f"+{fake_meta.TRADER}", "agent_enabled": "TRUE"}}
+    listed.add_event("meta", "inbound", json.dumps(fake_meta.inbound_body("5490 i5 8th 8/256 17.5", at=start)))
+    k.run(now=start + timedelta(minutes=1))
+    assert not listed.unsynced_trader_updates()
+    store.close()
+    listed.close()
+
+
 def test_a_promise_is_reminded_twice_then_dropped(tmp_path):
     from purchase_agent.njt import memory
     store, key, quiet = Store(tmp_path / "m.db"), "919800000001", ["21:00", "08:00"]

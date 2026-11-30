@@ -952,6 +952,11 @@ class Store:
         capture.record("profile_change", ids={"message_id": message_id, "chat_id": phone},
                        payload={"at": at, "fields": fields, "note": note, "prompt_version": prompt_version})
 
+    def has_trader_update(self, phone: str, note_start: str) -> bool:
+        """A Traders-tab update of this kind (its note's start) was ever made for the number."""
+        return self.db.execute("SELECT 1 FROM trader_updates WHERE phone = ? AND note LIKE ? LIMIT 1",
+                               (phone, note_start + "%")).fetchone() is not None
+
     def unsynced_trader_updates(self) -> list[dict]:
         rows = self.db.execute("SELECT * FROM trader_updates WHERE synced_at IS NULL ORDER BY at").fetchall()
         return [{**dict(r), "fields": json.loads(r["fields"])} for r in rows]
