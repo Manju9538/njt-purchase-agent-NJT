@@ -912,6 +912,38 @@ def test_a_list_row_naming_a_server_is_priced_by_hand_and_the_written_maker_wins
     assert lines["Latitude 5490"].extracted["brand"] == "Dell" and "brand_from_model_words" not in lines["Latitude 5490"].flags
 
 
+def test_the_metrics_report_reads_the_daily_tables(tmp_path):
+    """DEC-221 (the logging design's metrics: reply time, AI cost per message and per deal, time to settle, how often a
+    person stepped in), from the daily tables for a date range; a thread counted once, as it last stood. Invented
+    rows."""
+    import gzip
+    from datetime import date
+
+    from purchase_agent.njt import metrics
+
+    def table(name, day, rows):
+        f = tmp_path / name / f"date={day}" / "part-0.jsonl.gz"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(f, "wt", encoding="utf-8") as fh:
+            fh.write("\n".join(json.dumps(r) for r in rows))
+
+    table("messages", "2026-11-25", [{"direction": "inbound", "sender_role": "trader", "agent_reply_seconds": s}
+                                     for s in (30, 40, 50, 600)] + [{"direction": "outbound", "sender_role": "agent"}])
+    table("llm_usage", "2026-11-25", [{"status": "ok", "cost_usd": 0.01, "input_tokens": 100, "output_tokens": 10,
+                                       "purpose": "extract"} for _ in range(4)] + [{"cost_usd": 9, "cache_hit": True}])
+    table("negotiations", "2026-11-25", [{"thread_id": "t1", "status": "open", "hours": 1, "started_at": "a"},
+                                         {"thread_id": "t2", "status": "escalated", "hours": 2, "started_at": "a"}])
+    table("negotiations", "2026-11-26", [{"thread_id": "t1", "status": "winning_pending_confirmation", "hours": 20,
+                                          "started_at": "a", "ended_at": "b"}])
+    table("conversations", "2026-11-25", [{"agent_only": True}, {"agent_only": True}, {"agent_only": False}])
+    table("daily_metrics", "2026-11-25", [{"messages_in": 4, "traders_active": 2, "coverage": 1.0}])
+    text = metrics.report(tmp_path, date(2026, 11, 25), date(2026, 11, 26))
+    assert "median 45 s" in text and "Within a minute: 3 of 4 (75%)" in text, text
+    assert "$0.04 in all" in text and "Per trader message: $0.010" in text and "Per offer thread: $0.020" in text, text
+    assert "Winning: 20.0 h (1 threads)" in text and "to a person: 1 of 2 (50%)" in text, text
+    assert "2 of 3 (67%)" in text, text
+
+
 def test_a_large_register_loses_no_unit(tmp_path):
     """DEC-091: an inspection register of 2,000 units, every row different because of serials, tags and cosmetic
     notes, is grouped on the device's own columns into a few lines; every unit is in exactly one line, and the

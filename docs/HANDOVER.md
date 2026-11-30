@@ -221,6 +221,7 @@ These are enforced in code and covered by tests:
 | `njt/normalise.py`, `njt/vocabulary.py` | cleaning fields; brands, processors, model lines |
 | `njt/erp_map.py`, `njt/erp_pricing.py` | an offer named as NJT's ERP names it; the ERP's price through its API, the engine for the rest, one Escalations row per value the ERP lacks |
 | `watchdog.py` | the watch on Meta's webhooks (the Control tab's warnings) |
+| `njt/metrics.py` | the metrics NJT asked for, from the daily tables: reply times, the AI's cost per message and per deal, time to settle, how often a person stepped in |
 | `njt/pricing.py`, `njt/pricing_extras.py`, `njt/sources.py` | the Target-ROCE engine; Mac, Chromebook and graphics; NJT's files, checked and versioned |
 | `njt/demand.py`, `njt/decide.py` | To Purchase matching; outcomes and tabs |
 | `njt/specs.py`, `njt/lots.py`, `njt/lot_workbook.py` | the web spec check; lots: grouping, the inspection join, the model table, quotation lines and totals; the quotation workbook |
