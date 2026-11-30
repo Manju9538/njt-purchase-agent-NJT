@@ -47,7 +47,7 @@ erp_pricing:                           # DEC-195 to DEC-209: target prices from 
   names_cache: data/processed/erp_names.json
   max_offers: 500                     # the API's limit per call: a longer stock list goes in parts
   ask_only_what_it_prices: true       # DEC-215 (29 Nov): an offer naming a model the ERP holds, As Is or its grade not given: asked only the processor, RAM and storage, with the deal terms; touch only for a model the ERP holds a touch and a plain row of; never the screen, RAM type or series. false: the engine's questions first, as before
-  also_ask: [gpu_gb]                  # DEC-215: asked of those offers too though the ERP prices none (the graphics card: until NJT answers, N13)
+  also_ask: [gpu_gb]                  # DEC-215: asked of those offers too though the ERP prices none (the graphics card: until NJT answers)
 
 pricing:
   master_path: "data/raw/pricing/roce/Master Quotation Sheet.xlsx"  # local copy (13 Oct), used until a version from Drive is vetted, or with sources.read_from: local. NJT's main sheet (DEC-033): selling prices, K, C, RAM/storage rates, GST %
@@ -64,7 +64,7 @@ pricing:
     plus_gst: 1.0                     # "X + gst": like cash while traders bill 9% (TBC)
     incl_gst: 1.09                    # "X incl gst": X against the quote as it is; keep equal to cash_gst_factor
     unknown: 1.0                      # treated as cash, flagged gst_terms_assumed_cash
-  priced_brands: all                  # DEC-214 (29 Nov, Vishal): every brand, at the same formula (the template has no brand term: an Acer i5 8th gets a Dell's price); was [Dell, HP, Lenovo], other brands Ask NJT. Apple only through extras.mac, Chromebooks through extras
+  priced_brands: all                  # DEC-214 (29 Nov): every brand, at the same formula (the template has no brand term: an Acer i5 8th gets a Dell's price); was [Dell, HP, Lenovo], other brands Ask NJT. Apple only through extras.mac, Chromebooks through extras
   ram_ddr4_from_gen: 6                # DEC-021: RAM type not stated → DDR3 below 6th gen, DDR4 6th-12th,
   ddr4_and_ddr5_gens: [12, 13]        # DEC-168 (27 Nov): both DDR4 and DDR5 valid on these; the rest keep the old form's check
   ram_ddr5_from_gen: 13               #   DDR5 13th and above (no DDR5 rates yet: Ask NJT). A stated type wins, but the old sheet's RAM check still rejects impossible ones
@@ -261,14 +261,11 @@ serve:                                # DEC-057: one machine at NJT runs `uv run
   cloudflared: null                   # DEC-088: the cloudflared program for --quick-tunnel; null: found on PATH, else where winget installs it
 
 senders:                              # exports only
-  njt_senders:                        # NJT staff names exactly as they appear in the exports
-    - Sharad Somani
-    - "Vishesh Sir New No."
-    - Santu
-    - Aashish Cfo
+  njt_senders:                        # NJT's own senders exactly as they appear in the exports; its people's names
     - "You"                           # the account the export was made from
-    - "New Jaisa"  # NJT staff
-    - "Arun Uyn"  # NJT staff
+    - "New Jaisa"                     # the company's own account
+  njt_senders_file: data/raw/njt_senders.txt  # NJT's staff by name, one per line, kept out of the repo (gitignored);
+  # both lists are NJT's side. Without the file their messages read as a trader's
   set_aside_chats:                    # not trader chats: never sampled for the gold set. Matched within the chat name, any case
     - Purchase NJ Group
     - B2B Sales & Purchases
@@ -350,6 +347,11 @@ documents:                            # stock lists sent as files, read into ite
   pdf_enabled: true
   xlsx_enabled: true                  # Excel (.xlsx, .xls) and CSV lists. On since 18 Oct: lots arrive as Excel lists too
   image_enabled: true                 # DEC-121: a trader's picture read for a stock list (JPEG, PNG, WEBP, GIF): a list is a lot, as a file; a photo of the laptops is linked as before. Every picture costs one reading (a photo a few seconds); measured 14 Nov on real pictures: lists read right, photos of laptops gave no rows
+  join_picture_bursts: true           # DEC-225 (1 Dec): pictures of a list sent together are one lot (one Offers Log row,
+  # one Lots row, one quotation saying which picture each line came from, one "Got the list"): the same sender, each
+  # within join_picture_gap_seconds of the one before, no caption after the first, nothing else from the trader in
+  # between, the lot not yet quoted to them. false: each picture its own lot, as before
+  join_picture_gap_seconds: 60
   max_pages: 20                       # above this → Escalations
   max_rows: 1000                      # a spreadsheet with more filled rows → Escalations, as max_pages does for PDFs
   max_file_mb: 50                     # OpenAI: each input file must be under 50 MB, 50 MB per request in all (official docs, 18 Oct 2026)
@@ -371,7 +373,7 @@ lots:                                 # DEC-091: a stock list sent as a file is 
   quotation_dir: data/out/quotations  # each lot's quotation workbook, named <trader>-<units>-dd-Mon-yyyy.xlsx
   quotation_folder_id: "1LgUVfjxPVNNb0HItgk3v1WzfNSfaDKny"  # DEC-103: Quotations in NJT's shared drive "NJT Quotations". NJ Quotations on Drive: each lot's quotation copied there and linked on its row; set once the service account can add files to it (a member of the shared drive holding it)
   open_days: 14                       # a lot stays open this long: what the trader says about it goes on its row
-  row_alternatives: lower             # DEC-220 (F2): a list row giving alternatives ("i3/i5", "10th/11th") is one line, its quantity once, priced at the lower option (flagged); none: those fields left blank, a person prices it (N14)
+  row_alternatives: lower             # DEC-220 (F2): a list row giving alternatives ("i3/i5", "10th/11th") is one line, its quantity once, priced at the lower option (flagged); none: those fields left blank, a person prices it
   old_i3_max_gen: 5                   # DEC-201 (NJT, 28 Nov): an i3 of this generation or older: in a lot, old_i3_unit_inr a unit;
   old_i3_unit_inr: 500                #   a single one, "we don't buy these" (DEC-210)
   guess_cpu: true                     # DEC-092: a lot row's processor guessed from its model when NJT's table doesn't have it (one call per lot), flagged for the buyer; the guess the model isn't sure of is left out
@@ -516,4 +518,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.105.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.106.0"             # on every record, with the model, prompt version and config hash

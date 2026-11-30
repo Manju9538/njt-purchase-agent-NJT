@@ -157,6 +157,7 @@ class Jobs:
         self.talk.newer = lambda chat: chat in self._busy(count=False)  # right before each send (DEC-132)
         self.pushes = Pushes(s, store, ch, self.talk)
         self.talk.carry = self._carry  # an answer keeps what its offer already had (DEC-060)
+        self.talk.requote = lambda m, lot, rows: self.pipe.requote(m, lot, rows)  # pictures of one list (DEC-225)
         self.talk.assume = self._assume  # details unanswered after the asks, assumed and priced (DEC-117)
         self.alerts = Alerts(s, store, ch)
         self.now = datetime.now(IST)

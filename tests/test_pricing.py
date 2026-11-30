@@ -1105,7 +1105,7 @@ def test_a_models_brand_comes_from_the_erp_or_is_asked(engine):
 def test_while_the_erp_prices_only_what_it_prices_by_is_asked(engine):
     """DEC-215 (29 Nov): an offer naming a model the ERP holds, As Is, isn't asked the screen size, touch or the RAM
     type (the model's value carries them, the ERP uses none): the ERP prices it, the graphics card still asked once
-    until NJT answers (N13), the engine's Grade A target kept for the buyer on assumed specs (DEC-174). A detail the
+    until NJT answers, the engine's Grade A target kept for the buyer on assumed specs (DEC-174). A detail the
     ERP needs (the RAM) is asked without the engine's extras. Invented names and prices."""
     erp, calls = _erp_pricing()
     bare = dict(model_raw="5490", screen_in=None, touch=None, gpu_gb=None, ram_type=None)

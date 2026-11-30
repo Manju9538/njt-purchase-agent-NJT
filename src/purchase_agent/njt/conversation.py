@@ -247,6 +247,11 @@ def _hold(row: dict, why: str) -> None:
     _HELD.setdefault(row["reply_id"], set()).add(why)
 
 
+def _picture(r: dict, n: int) -> dict:
+    """DEC-225: a lot's line read from the list's n-th picture: the quotation's Ref Sheet and Details say which."""
+    return {**r, "sheet": f"picture {n}", "units": r.get("units") or [r.get("row") or r.get("item_index") or 1]}
+
+
 def _aware(at: str | datetime) -> datetime:
     """A stored time as a moment (one with no offset is India time, as the agent writes its own)."""
     d = at if isinstance(at, datetime) else datetime.fromisoformat(at)
@@ -438,6 +443,7 @@ class Conversation:
         self.drafter = None  # (message, context) → a DraftReply, or None: set by the jobs (an LLM call, DEC-046)
         self.interpreter = None  # (question, {field: allowed values}, replies) → Interpretation: set by the jobs (DEC-076)
         self.carry = None  # (message, record, the offer's record) → the record laid over the offer, or None (DEC-060)
+        self.requote = None  # (the lot's first message, its lot, its rows) → the lot quoted over every picture (DEC-225)
         self.assume = None  # (record, details) → the record priced on what is assumed for them, or None (DEC-117)
         self.note_reader = None  # (the buyer's note, the offers they had) → NoteVerdict: set by the jobs (26 Nov)
         self.faqs: list[dict] = []  # the FAQ tab's active rows, as this pass read them (26 Nov)
@@ -527,9 +533,11 @@ class Conversation:
         self._cancel(m.chat_id, "the trader wrote again")
         a_list = _list_sent(m, records)  # a file, or a picture read as a list (DEC-121)
         records = self._restated(m, records)  # one item, one record (DEC-140)
-        lot = self._open_lot(m)
-        if lot and self._for_lot(m, records, lot):  # about the chat's lot: on the lot's row, never an offer (DEC-091)
-            records = self._lot_note(m, records, lot)
+        joined = self._burst(m, records) if a_list else None  # a picture of the list sent with the ones before (DEC-225)
+        if joined:
+            records = self._join(m, records, joined)
+        elif (lot := self._open_lot(m)) and self._for_lot(m, records, lot):  # about the chat's lot: on the lot's row,
+            records = self._lot_note(m, records, lot)  # never an offer (DEC-091)
         # A stock list's items never take an answer or revision: a buyer handles the list (DEC-026, DEC-043)
         pool = [o for o in self.store.offers(m.chat_id, LINKABLE) if o["record"]["message_id"] != m.message_id
                 and not _listed(o)]
@@ -657,8 +665,8 @@ class Conversation:
                       and not any(r.get("tab") == ESCALATIONS or r.get("lot") for r in out))
         if free and lot_answer:  # answers about the lot: acknowledged, never covered by "Got the list" (DEC-151)
             self.store.set_hold(m.chat_id, "lot_answer", m.message_id)
-        elif not (until and datetime.fromisoformat(until) > m.sent_at) and (
-                a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)
+        elif not joined and not (until and datetime.fromisoformat(until) > m.sent_at) and (  # joined: its list's own
+                a_list or text_list or any(r.get("tab") == ESCALATIONS for r in out)  # "Got the list" (DEC-225)
                 or any(r.get("outcome") == "lot_note" or r.get("lot") for r in out)):  # a lot, or about one (DEC-091, DEC-094)
             # DEC-181: a person's row only for an email (DEC-176): its own words, not "will check and get back"
             mailed = next((MAIL_FLAGS[f] for r in out for f in _flags(r) if f in MAIL_FLAGS), None)
@@ -2007,9 +2015,11 @@ class Conversation:
                     and not self.store.offers(m.chat_id, LINKABLE))
 
     def _same_file(self, m: Message, lot: dict) -> bool:
-        """DEC-112: this message's file has the same bytes as the file the lot was read from."""
-        first = self.store.get_message(lot["message_id"])
-        return bool(first and _digest(m.media_ref) and _digest(m.media_ref) == _digest(first.media_ref))
+        """DEC-112: this message's file has the same bytes as the file the lot was read from (DEC-225: any of the
+        pictures it was read from)."""
+        digest = _digest(m.media_ref)
+        ids = [p["message_id"] for p in (lot.get("lot") or {}).get("pictures") or []] or [lot["message_id"]]
+        return bool(digest) and any((x := self.store.get_message(i)) and _digest(x.media_ref) == digest for i in ids)
 
     def _lot_note(self, m: Message, records: list[dict], lot: dict) -> list[dict]:
         """DEC-091: the trader's message on the lot's row (latest, their price for the lot, GST terms, full lot or
@@ -2021,6 +2031,61 @@ class Conversation:
         why = f"about the lot {lot['lot'].get('lot_ref') or lot['record_id']}"
         return [{**r, "lot_id": lot["record_id"], "lot": None, "outcome": "lot_note", "tab": OFFERS_LOG, "reason": why}
                 for r in records]  # no lot of its own (DEC-108): the chat's lot stays the latest
+
+    def _burst(self, m: Message, records: list[dict]) -> dict | None:
+        """DEC-225: the lot a picture of a list continues. Pictures of a list sent together are one list, one lot:
+        the same sender, each within documents.join_picture_gap_seconds of the one before, no caption after the
+        first, nothing else from the trader in between, the lot not yet quoted to them. The same picture again is
+        that lot, as before (DEC-112). None: a lot of its own."""
+        d = self.s.documents
+        gap = float(d.get("join_picture_gap_seconds") or 0)
+        if not (d.get("join_picture_bursts") and gap) or m.attachment_kind != "photo" or (m.text or "").strip() \
+                or not any(r.get("lot") for r in records):
+            return None
+        lot = self.store.latest_lot(m.chat_id, m.sent_at, m.message_id)
+        if not lot or lot.get("attachment_kind") != "photo" or lot["lot"].get("quote") or self._same_file(m, lot):
+            return None
+        parts = lot["lot"].get("pictures") or [{"message_id": lot["message_id"], "sent_at": lot["sent_at"]}]
+        last = max(_aware(p["sent_at"]) for p in parts)
+        if not timedelta(0) <= _aware(m.sent_at) - last <= timedelta(seconds=gap):
+            return None
+        first = self.store.get_message(lot["message_id"])
+        if not first or (first.sender_phone or first.sender) != (m.sender_phone or m.sender):
+            return None
+        ids = {p["message_id"] for p in parts} | {m.message_id}
+        for x in self.store.chat_messages_between(m.chat_id, last, _aware(m.sent_at)):
+            if x.message_id not in ids and x.direction == "inbound" \
+                    and (x.attachment_kind != "photo" or (x.text or "").strip()):
+                return None  # the trader wrote, or sent a file or a captioned picture, in between: a list of its own
+        return lot
+
+    def _join(self, m: Message, records: list[dict], lot: dict) -> list[dict]:
+        """DEC-225: this picture's lines join the lot of the pictures sent with it: one Offers Log row, one Lots row
+        and one quotation for the whole list (its Ref Sheet says which picture each line came from), the totals over
+        every picture. This picture's records are the lot's, with no row of their own; its lot is no lot."""
+        own = next(r for r in records if r.get("lot"))
+        info = dict(lot["lot"])
+        parts = info.get("pictures") or [{"message_id": lot["message_id"], "sent_at": lot["sent_at"],
+                                           "units": info.get("units"), "lines": info.get("lines")}]
+        n = len(parts) + 1
+        rows = self.store.lot_rows(lot["record_id"])
+        if n == 2:  # the first picture's lines named as such, now that there are more
+            rows = [_picture(r, 1) for r in rows]
+        mine = {r["record_id"]: _picture({**r, "lot_id": lot["record_id"]}, n)
+                for r in records if r.get("item_index") is not None}
+        info["pictures"] = [*parts, {"message_id": m.message_id, "sent_at": m.sent_at.isoformat(),
+                                     "units": own["lot"].get("units"), "lines": own["lot"].get("lines")}]
+        every = [*rows, *mine.values()]
+        first = self.store.get_message(lot["message_id"]) or m
+        new = self.requote(first, info, every) if self.requote else None
+        if new is None:  # no quotation writer here (an offline check): the totals over every picture
+            new = {**info, **lots.summary(lots.quote_lines(every), self.s.pricing.cash_gst_factor)}
+        self.store.save_records([{**lot, "lot": new}, *(rows if n == 2 else [])])
+        when = _aware(lot["sent_at"]).astimezone(IST)
+        why = (f"picture {n} of the list sent at {when:%d %b %H:%M:%S}, sent with it: its "
+               f"{own['lot'].get('units') or 0} units are in that lot's quotation")
+        return [{**r, "lot": None, "lot_id": lot["record_id"], "outcome": "lot_joined", "tab": OFFERS_LOG, "reason": why}
+                if r is own else mine.get(r["record_id"]) or {**r, "lot_id": lot["record_id"]} for r in records]
 
     def lang(self, chat: str, now: datetime) -> str:
         """The language the agent writes in for this chat (DEC-056): the Traders tab's language column, else

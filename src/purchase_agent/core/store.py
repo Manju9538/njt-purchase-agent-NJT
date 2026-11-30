@@ -537,6 +537,28 @@ class Store:
     def has_records(self, message_id: str) -> bool:
         return self.db.execute("SELECT 1 FROM records WHERE message_id = ? LIMIT 1", (message_id,)).fetchone() is not None
 
+    def latest_lot(self, chat_id: str, at: datetime, not_message: str) -> dict | None:
+        """DEC-225: the chat's latest lot (a record holding `lot`) from a message sent at or before `at`, not that
+        message: by the moment each was sent, then the order they were kept (pictures sent in the same second)."""
+        row = self.db.execute(
+            "SELECT r.body FROM records r JOIN messages m ON m.message_id = r.message_id WHERE m.chat_id = ? "
+            "AND m.message_id != ? AND julianday(m.sent_at) <= julianday(?) AND json_extract(r.body, '$.lot') IS NOT NULL "
+            "ORDER BY julianday(m.sent_at) DESC, m.rowid DESC LIMIT 1", (chat_id, not_message, at.isoformat())).fetchone()
+        return json.loads(row["body"]) if row else None
+
+    def lot_rows(self, lot_id: str) -> list[dict]:
+        """A lot's rows: the item records tied to it (DEC-091), in the order they were kept."""
+        return [json.loads(r["body"]) for r in self.db.execute(
+            "SELECT body FROM records WHERE json_extract(body, '$.lot_id') = ? AND "
+            "json_extract(body, '$.item_index') IS NOT NULL ORDER BY rowid", (lot_id,))]
+
+    def chat_messages_between(self, chat_id: str, start: datetime, end: datetime) -> list[Message]:
+        """The chat's messages sent from `start` to `end`, both included, oldest first (DEC-225)."""
+        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND julianday(sent_at) >= julianday(?) "
+                               "AND julianday(sent_at) <= julianday(?) ORDER BY julianday(sent_at), rowid",
+                               (chat_id, start.isoformat(), end.isoformat())).fetchall()
+        return [Message.model_validate_json(r["body"]) for r in rows]
+
     def records_for(self, message_id: str) -> list[dict]:
         return [json.loads(r["body"]) for r in
                 self.db.execute("SELECT body FROM records WHERE message_id = ?", (message_id,))]

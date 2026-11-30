@@ -320,6 +320,11 @@ def _lot_row(r: dict) -> dict:
         status += f"; {lot['lines_guessed']} lines ({lot['units_guessed']} units) with the processor guessed from the model: check"
     if not file:
         status += "; the quotation file couldn't be written"
+    pictures = lot.get("pictures") or []
+    if len(pictures) > 1:  # DEC-225: one list sent as several pictures together
+        status += (f"; one list in {len(pictures)} pictures sent together ("
+                   + ", ".join(str(p.get("units") or 0) for p in pictures)
+                   + " units): the quotation's Ref Sheet says which picture each line came from")
     quote = lot.get("quote")  # DEC-116: NJT's price for the lot, to the trader once a buyer approves it
     if quote and quote.get("sent_at"):
         status += f"; our offer sent to the trader {quote['sent_at'][:16].replace('T', ' ')}: {quote['words']}"

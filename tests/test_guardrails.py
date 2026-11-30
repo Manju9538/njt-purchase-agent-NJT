@@ -610,6 +610,58 @@ def test_the_same_list_sent_again_is_the_same_lot(tmp_path, again, same, kind, m
         assert "sent again" in next(r for r in c.store.records_for("first") if r.get("lot"))["lot"]["latest"]
 
 
+@pytest.mark.parametrize("second, joined", [
+    ({"seconds": 2}, True),  # sent together: one list
+    ({"seconds": 2, "caption": "second lot"}, False),  # a caption of its own: a list of its own
+    ({"seconds": 2, "between": "ok sir"}, False),  # the trader wrote in between
+    ({"seconds": 150}, False),  # minutes later
+    ({"seconds": 2, "off": True}, False),  # switched off: each picture its own lot, as before
+])
+def test_pictures_of_one_list_sent_together_are_one_lot(tmp_path, second, joined):
+    """DEC-225: a trader sent a stock list as 15 screenshots in 4 seconds (27 Nov), each read as a lot of its own: 15
+    Lots rows and quotations for one list. Pictures of a list sent together (the same sender, each within a minute of
+    the one before, no caption after the first, nothing typed in between) are one lot: its quotation holds every
+    picture's lines and says which picture each came from, the totals add up, each picture keeps its record
+    (coverage), one Lots row, one "Got the list". A captioned picture, a message in between, a picture minutes
+    later or the switch off: a lot of its own, as before. Invented pictures and offers."""
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.decide import _lot_row
+
+    c = Chat(tmp_path)
+    if second.get("off"):
+        c.talk.s = c.s.model_copy(update={"documents": {**c.s.documents, "join_picture_bursts": False}})
+
+    def picture(mid: str, at, caption: str = "") -> None:
+        (tmp_path / f"{mid}.jpg").write_bytes(f"a picture of a list: {mid}".encode())
+        m = Message(message_id=mid, source="live", chat_id=c.chat, chat_name=f"+{c.chat}", sender="Trader",
+                    sender_role="trader", direction="inbound", sent_at=at, text=caption, msg_type="image",
+                    attachment_kind="photo", media_ref=str(tmp_path / f"{mid}.jpg"))
+        c.store.add_message(m)
+        lot = {**RECORD, "record_id": f"{mid}-att", "message_id": mid, "item_index": None, "attachment_kind": "photo",
+               "status": "lot_quoted", "outcome": "lot_quoted", "tab": "Lots", "sent_at": at.isoformat(),
+               "lot": {"units": 5, "lines": 1, "lot_ref": caption, "list_price": ""}}
+        row = item(record_id=f"{mid}-d1", message_id=mid, lot_id=f"{mid}-att", attachment_kind="photo", qty=5, row=1, status="priced",
+                   sent_at=at.isoformat())
+        c.store.save_records(c.talk.take(m, [lot, row]))
+
+    picture("p1", c.start)
+    if second.get("between"):
+        c.says("t1", 1 / 60, second["between"])
+    picture("p2", c.start + timedelta(seconds=second["seconds"]), second.get("caption", ""))
+    holds = [r["action"] for r in c.step(4)]
+    assert holds.count("list_hold") == 1, holds
+    lots_now = [r for mid in ("p1", "p2") for r in c.store.records_for(mid) if r.get("lot")]
+    assert len(lots_now) == (1 if joined else 2), lots_now
+    assert c.store.records_for("p2"), "every picture keeps its record (coverage)"
+    if joined:
+        (lot,) = lots_now
+        assert {r.get("lot_id") for r in c.store.records_for("p2")} == {"p1-att"}
+        assert next(r for r in c.store.records_for("p2") if r["item_index"] is None)["outcome"] == "lot_joined"
+        assert [r["sheet"] for r in c.store.lot_rows("p1-att")] == ["picture 1", "picture 2"]
+        assert lot["lot"]["units"] == 10 and [p["message_id"] for p in lot["lot"]["pictures"]] == ["p1", "p2"]
+        assert "one list in 2 pictures" in _lot_row(lot)["status"]
+
+
 def test_a_lot_is_quoted_to_the_trader_once_a_buyer_approves(tmp_path, monkeypatch):
     """DEC-116: a lot's price went to no trader (DEC-026, DEC-091), so a list seller heard only "will get back to
     you". NJT's price for a lot is drafted for a buyer in Approve Replies, never sent on its own: the buyer's offer

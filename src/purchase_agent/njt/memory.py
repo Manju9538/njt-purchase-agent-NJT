@@ -323,7 +323,7 @@ def check_note_fact(f, note: str) -> str | None:
 def apply_note_facts(store, note: dict, facts, now: datetime) -> Counter:
     """DEC-217: the facts a buyer's note states, each checked: a new value ends the one before it, whoever said it (the
     note wins over what the chats gave before it; the trader's own later word ends it again, as memory does). A fact
-    the note doesn't restate stays: a cleared or shorter note never ends one (Vishal, 29 Nov)."""
+    the note doesn't restate stays: a cleared or shorter note never ends one (29 Nov)."""
     counts: Counter = Counter()
     key, now_iso = note["trader_key"], now.isoformat()
     for f in facts:

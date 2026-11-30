@@ -123,7 +123,7 @@ AFTER_ASKS_KEYS = {"condition": "condition_norm"}  # a missing detail's name →
 WHICH_MODEL = "which_model"  # DEC-210: the model asked, once, when the offer names none (the ERP prices by model)
 # DEC-215: what the ERP prices by (model + processor + RAM + storage, by device), and what is asked of an offer it
 # prices whatever it doesn't use: whether all pieces work (a deal term), and erp_pricing.also_ask (the graphics card,
-# until NJT says, N13)
+# until NJT says)
 ERP_FIELDS = ("device_type", "brand", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb", "storage_type", "touch")
 ERP_ALSO_ASKED = ("working",)
 MODEL_NOT_GIVEN = "model_not_given"  # asked once, not given: the engine prices it, never asked again
@@ -570,6 +570,13 @@ class Pipeline:
         reason = "; ".join([read, *(f"a price for the whole list: {p}" for p in dict.fromkeys(list_prices)),
                             *(k.replace("_", " ") for k in sorted(kinds - {"stock_list", "other"})), *dict.fromkeys(notes)])
         return [Record(**own, status=status, reason=reason[:300], lot=lot), *records]
+
+    def requote(self, m: Message, lot: dict, rows: list[dict]) -> dict:
+        """DEC-225: a lot read from several pictures sent together, quoted as one list: its totals and a new
+        quotation over every picture's lines (m: the first picture). The earlier quotation file stays as it was."""
+        lines = lots.quote_lines(rows)
+        totals = lots.summary(lines, self.s.pricing.cash_gst_factor)
+        return {**lot, **totals, "quotation": self._quotation(m, lines, totals, None, None)}
 
     def _unread_lines(self, m: Message, doc, returned: set, failed_chunks: list, kind: str, items: int) -> list[Record]:
         """DEC-111: every line of a grouped sheet sent to the reader that it didn't return (a monitor, a switch, a
@@ -1217,7 +1224,7 @@ def main() -> None:
     settings = get_settings()
     out_csv = args.out or ROOT / settings.outputs["records_csv"]
     out_sheet = _output_sheet(settings, args.chat) if args.to_sheet and not args.parse_only else None
-    staff = set(settings.senders.get("njt_senders") or []) | set(args.staff)
+    staff = settings.staff_senders() | set(args.staff)
     files = chat_files(args.chat)
     parsed = [(f, parse_file(f, staff or None)) for f in files]
     for i, (f, p) in enumerate(parsed, start=1):  # file names carry trader names: print an index

@@ -156,6 +156,16 @@ class Settings(BaseSettings):
     def pipeline_version(self) -> str:
         return str(self.versions["pipeline_version"])
 
+    def staff_senders(self) -> set[str]:
+        """NJT's own senders in exported chats: senders.njt_senders and the names in senders.njt_senders_file, a local
+        file kept out of the repo (no names in tracked files). Lines starting with # are notes."""
+        names = set(self.senders.get("njt_senders") or [])
+        path = self.senders.get("njt_senders_file")
+        if path and (ROOT / path).exists():
+            names |= {line.strip() for line in (ROOT / path).read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.lstrip().startswith("#")}
+        return names
+
 
 class Secrets(BaseSettings):
     """API keys from .env (or the environment). Kept out of Settings so they never enter config_hash."""

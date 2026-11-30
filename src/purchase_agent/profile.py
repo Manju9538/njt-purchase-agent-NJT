@@ -73,7 +73,7 @@ def profile(chats: list[list[Message]], skipped: int, unparsed: int) -> str:
         f"Generated {date.today():%d %b %Y} by `purchase_agent.profile` from {len(chats)} exported chats. "
         "Aggregates only; chats are numbered, never named.",
         "",
-        "Sender roles: \"staff\" = the NJT names listed in `senders.njt_senders`; \"other\" = everyone else "
+        "Sender roles: \"staff\" = NJT's senders in `senders.njt_senders` and `senders.njt_senders_file`; \"other\" = everyone else "
         "(traders, or NJT staff not listed yet). \"Looks like an offer\" is a rough text pattern "
         "(a config word such as i5/8gb/256 plus a price), not the LLM extraction.",
         "",
@@ -109,7 +109,7 @@ def main() -> None:
     ap.add_argument("--staff", action="append", default=[], help="NJT staff sender name as in the export; repeatable")
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "reports" / "profile.md")
     args = ap.parse_args()
-    staff = set(get_settings().senders.get("njt_senders") or []) | set(args.staff)
+    staff = get_settings().staff_senders() | set(args.staff)
     results = [parse_file(f, staff or None) for f in chat_files(args.chat)]
     report = profile([r.messages for r in results], sum(len(r.skipped) for r in results),
                      sum(len(r.unparsed) for r in results))

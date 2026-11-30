@@ -9,7 +9,7 @@ import re
 OUTCOMES = {
     "above_band": "Above our price", "near_target": "Within 5% of our target (Winning)",
     "at_or_below_target": "At or below our target (Winning)", "accepted_counter": "Accepted our counter (Winning)",
-    "incomplete": "Details missing", "not_in_demand": "Not in NJT's To Purchase", "not_bought": "Not bought: i3 5th gen or older", "not_an_offer": "Not an offer",
+    "incomplete": "Details missing", "lot_joined": "Part of a list sent as several pictures", "not_in_demand": "Not in NJT's To Purchase", "not_bought": "Not bought: i3 5th gen or older", "not_an_offer": "Not an offer",
     "needs_human": "Needs a person", "ask_njt": "Not in the pricing sheet", "unclear_after_ask": "Question not answered",
     "needs_negotiation": "Negotiation", "large_lot": "Large lot", "attachment_linked": "Photo or file",
     "lost": "Lost", "details_added": "Details added to a Winning offer", "reference_target": "Priced for reference",
