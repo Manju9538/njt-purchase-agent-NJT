@@ -1924,22 +1924,6 @@ def test_a_buyers_message_takes_over_the_chat(tmp_path, name, wrote_hours_ago, o
     assert (c.store.takeover_until(c.chat) is not None) == taken, name
 
 
-@pytest.mark.parametrize("text, kept, gone", [
-    ("call me 98765 43210 for the 840 G6 lot", ["840 G6"], ["98765", "43210"]),
-    ("+91-98765-43210 / 09876543210 / 919876543210", [], ["98765", "9876543210"]),
-    ("Dell 5490 i5 8th 8/256 60pcs 17.5k +gst, 1,50,000 for the lot", ["5490", "8/256", "60pcs", "17.5k", "1,50,000"], []),
-    ("rates 17500 18000 19500 for 50 30 20 pcs", ["17500 18000 19500", "50 30 20"], []),
-    ("mail stock list to ramesh.traders@gmail.com", ["mail stock list"], ["ramesh.traders", "gmail"]),
-])
-def test_the_developers_log_never_holds_a_phone_number_or_email(text, kept, gone):
-    """DEC-100 (NJT, 7 Nov): the log may hold message text and trader names, never phone numbers; prices, quantities
-    and model numbers stay readable."""
-    from purchase_agent.core.telemetry import scrub
-
-    out = scrub(text)
-    assert all(k in out for k in kept) and not any(g in out for g in gone), out
-
-
 def test_only_meta_signed_webhooks_are_kept_and_replies_reach_the_right_person(monkeypatch, tmp_path):
     """DEC-124: on Meta's Cloud API anyone can POST to our webhook URL, so a body is kept only when Meta signed it
     (X-Hub-Signature-256: HMAC-SHA256 of the raw body with the app secret); without the secret nothing is kept.

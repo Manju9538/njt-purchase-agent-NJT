@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Callable
 
 from purchase_agent.config import ROOT, Settings, get_secrets, get_settings
-from purchase_agent.core import capture, capture_ship, documents, media, telemetry
+from purchase_agent.core import capture, capture_ship, documents, media
 from purchase_agent.core.channel import fake_meta
 from purchase_agent.core.channel.base import Channel, GroupEvent, Skipped, Status, Unreadable
 from purchase_agent.core.channel.meta_cloud import GROUP, MetaCloud, MetaNumbers
@@ -241,10 +241,6 @@ class Jobs:
             if any(isinstance(i, Message) and self._waits(i) for i in items):
                 self.counts["group messages waiting for the sheet"] += 1
                 continue  # who is who in a group is on its Trader Groups row: kept for a pass that reads it (DEC-130)
-            unread = [i for i in items if isinstance(i, Unreadable)]
-            telemetry.emit("webhook", kind=event.kind, parsed=[type(i).__name__ for i in items],
-                           fields=telemetry.shape(body) if event.kind == "echo" or unread else None,  # DEC-100: names, no values
-                           error=unread[0].error if unread else None)
             made: list[Record] = []
             for item in items:
                 if isinstance(item, Status):
@@ -452,8 +448,6 @@ class Jobs:
             self.counts["alert messages (not traders)"] += 1
             return []
         if m.direction == "echo":
-            telemetry.emit("echo", chat=telemetry.chat_key(m.chat_id), chat_known=bool(m.chat_id), new=new,
-                           msg_type=m.msg_type, text=m.text)
             if new:
                 self.counts["echoes" if m.chat_id else "echoes with no chat"] += 1
                 self.talk.on_echo(m, now)
@@ -560,13 +554,6 @@ class Jobs:
         capture.record("message_handled", ids={"chat_id": m.chat_id, "message_id": m.message_id},
                        payload={"records": [r.record_id for r in records]},
                        metrics={"seconds": round(time.monotonic() - started, 2)})
-        telemetry.emit(
-            "message", chat=telemetry.chat_key(m.chat_id), trader=m.chat_name or m.sender, message_id=m.message_id,
-            msg_type=m.msg_type, attachment_kind=m.attachment_kind, text=m.text, seconds=round(time.monotonic() - started, 2),
-            records=[{k: v for k, v in r.model_dump(include={"item_index", "intent", "item", "condition", "gst_terms", "qty",
-                                                             "their_price_inr", "target_inr", "ratio", "outcome", "status",
-                                                             "tab", "missing", "reason", "flags", "demand_match"}).items()
-                      if v not in (None, "", [])} for r in records])
         return records
 
     def _inbound_inner(self, m: Message) -> list[Record]:
@@ -636,7 +623,6 @@ class Jobs:
         if not note:
             return records
         self.store.add_trader_update(m.message_id, phone, self.now.isoformat(), fields, note, result.prompt_version)
-        telemetry.emit("trader_profile", chat=telemetry.chat_key(phone), note=note, fields=fields)
         if trader is not None:
             trader.update(fields)  # an agent turned off doesn't answer this message either
         self.counts["trader profile updated"] += 1
@@ -1406,11 +1392,8 @@ def main() -> None:
         return
     if not args.once:
         raise SystemExit("run with --once; purchase_agent.serve runs it every minute (DEC-057), or a timer repeats it")
-    token = get_secrets().telemetry_token
-    telemetry.start(get_settings(), token.get_secret_value() if token else None)  # DEC-100
     capture.start(get_settings())  # the data capture (capture.enabled)
     line = run_once(get_settings(), args.no_sheet)
-    telemetry.emit("printed", line=line)
     print(line)
 
 

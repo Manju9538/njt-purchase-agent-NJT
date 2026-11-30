@@ -62,7 +62,6 @@ from purchase_agent.config import ROOT, Settings, get_secrets
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
 from purchase_agent.core import capture
-from purchase_agent.core import telemetry
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, holidays, lots, memory, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
@@ -1052,10 +1051,7 @@ class Conversation:
         called = bool(replies.CALL_HAPPENED.search(m.text or ""))  # 26 Nov: "as discussed on call": a deal, not an intro
         if chat != "*" and not self._live(chat, now) and not called:  # DEC-099: an intro or a check-in, not a takeover
             self._count("buyer messages to a quiet chat: no takeover")
-            telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=False, why="quiet chat")
             return
-        telemetry.emit("takeover", chat=telemetry.chat_key(chat if chat != "*" else None), taken=True,
-                       why="every chat: the echo named none" if chat == "*" else "a call" if called else "live chat")
         until, current = now + timedelta(hours=self.s.guardrails["takeover_pause_hours"]), self.store.takeover_until(chat)
         if not current or datetime.fromisoformat(current) < until:  # never shortens a longer pause (buyer_has_it)
             self.store.set_takeover(chat, until.isoformat())
@@ -1098,7 +1094,6 @@ class Conversation:
         for a in self.store.asks(chat, ("open",)):
             self.store.update_ask(a["ask_id"], status="needs_reply", action=why)
         self.store.set_buyer_hold(chat, "held", now.isoformat(), now.isoformat())
-        telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=True, why="buyer_has_it")
         self._count("buyer_has_it: a buyer took the trader")
 
     def _hand_back(self, chat: str, row: dict, note: str, now: datetime) -> None:
@@ -1125,7 +1120,6 @@ class Conversation:
             self.store.set_buyer_hold(chat, "released", row["since"], now.isoformat(), note, f"yes: {why}")
             self.store.update_ask(ask_id, status="buyer_replied", action=f"the buyer's note says the offers are done "
                                                                            f"({why}): the agent takes new messages")
-            telemetry.emit("release", chat=telemetry.chat_key(chat), why="buyer_has_it unticked, offers done")
             self._count("buyer_has_it unticked: the note says done, the agent carries on")
             return
         last = next((m for m in reversed(self.store.chat_messages(chat, now + timedelta(seconds=1), 20))
@@ -1181,8 +1175,6 @@ class Conversation:
                 self._release(row)
         for o in touched:
             self._save(o, HUMAN)
-        telemetry.emit("takeover", chat=telemetry.chat_key(chat), taken=bool(touched), why="a buyer in the group",
-                       offers=len(touched))
         self._count("group buyer messages: " + ("offers taken" if touched else "held only"))
 
     def _paused_until(self, chat: str) -> datetime | None:
@@ -1292,8 +1284,6 @@ class Conversation:
                    "detail": f"NJT's price for the lot ({source}): tick approve to send it", "label_numbers": [],
                    "reply_to": rec["message_id"]}
             self.store.add_outgoing(row)
-            telemetry.emit("reply", chat=telemetry.chat_key(chat), reply_id=row["reply_id"], action="lot_quote", mode=how,
-                           status=row["status"], offers=0, detail=row["detail"], text=text)
             words = f"{math.floor(amount / 1000) / 100:g} lakh {replies.LOT_TERMS[terms]}"
             self.store.save_records([{**rec, "lot": {**lot, "quote": {
                 "reply_id": row["reply_id"], "amount": amount, "terms": terms, "by": by, "cap": amount, "words": words,
@@ -2506,8 +2496,6 @@ class Conversation:
                "created_at": now.isoformat(), "label_numbers": sorted(guardrails.label_numbers(label_models or [])),
                "reply_to": reply_to or (sent[0] if len(sent := [*{o["record"]["message_id"] for o in offers}]) == 1 else None)}
         self.store.add_outgoing(row)
-        telemetry.emit("reply", chat=telemetry.chat_key(chat), reply_id=row["reply_id"], action=action, mode=how,
-                       status=row["status"], offers=len(offers), detail=detail, text=text)
         for o in offers:
             self._save(o, waiting="draft", reply_id=row["reply_id"], pending=(pending or {}).get(o["offer_id"]) or wait)
         self._count(f"{action} ({how})")
@@ -2614,8 +2602,6 @@ class Conversation:
             _hold(row, "blocked by the guardrails")
             self.store.update_outgoing(row["reply_id"], status="blocked", detail=_keep(row, "blocked: " + "; ".join(problems))[:500])
             self._count("blocked by the guardrails")
-            telemetry.emit("reply_blocked", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
-                           action=row["action"], problems=problems)
             return False
         if not self.store.claim(row["reply_id"], UNSENT):
             return False  # another run has it, or it already went
@@ -2625,15 +2611,11 @@ class Conversation:
             _hold(row, "refused by WhatsApp")
             self.store.update_outgoing(row["reply_id"], status="failed", detail=f"refused: {e.response.status_code}")
             self._count("send refused")
-            telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
-                           action=row["action"], error=f"refused: {e.response.status_code}")
             return False
         except Exception as e:  # no answer: it may or may not have gone; a person checks before it is resent
             self.store.update_outgoing(row["reply_id"], status="unconfirmed",
                                        detail=f"no answer from the provider ({type(e).__name__}): check before resending")
             self._count("send unconfirmed")
-            telemetry.emit("reply_failed", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"],
-                           action=row["action"], error=f"unconfirmed: {type(e).__name__}")
             return False
         self._sent(row, text, provider_id, now)
         return True
@@ -2658,8 +2640,6 @@ class Conversation:
         """What a sent message starts: the offers now wait on the trader's answer."""
         self.store.update_outgoing(row["reply_id"], status="sent", provider_message_id=provider_id, sent_at=now.isoformat(),
                                    detail=_keep(row, "") or None, edited_text=text if text != row["text"] else None)
-        telemetry.emit("reply_sent", chat=telemetry.chat_key(row["chat_id"]), reply_id=row["reply_id"], action=row["action"],
-                       mode=row.get("mode"), edited=text != row["text"], text=text)
         self._timing(row, now)
         self.store.add_message(Message(message_id=provider_id, source="live", chat_id=row["chat_id"],
                                        chat_name=row["phone"], sender="NJT agent", sender_role="agent",

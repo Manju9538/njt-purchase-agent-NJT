@@ -148,7 +148,7 @@ class Shipper:
         report.warning = self._warning(report)
         report.at = now
         LAST = report
-        _telemetry(report)
+        _record(report)
         return report
 
     def _items(self, now: datetime) -> list[_Item]:
@@ -381,11 +381,12 @@ def _free_gb(path: Path) -> float | None:
         return None
 
 
-def _telemetry(report: ShipReport) -> None:
+def _record(report: ShipReport) -> None:
+    """DEC-224: each shipping round's report in the capture itself (it goes up with the next hour's file)."""
     try:
-        from purchase_agent.core import telemetry
-        telemetry.emit("capture_ship", **{k: v for k, v in asdict(report).items() if k != "failed"},
-                       failed=len(report.failed))
+        from purchase_agent.core import capture
+        capture.record("capture_ship", payload={k: v for k, v in asdict(report).items() if k != "failed"},
+                       metrics={"failed": len(report.failed)})
     except Exception:
         pass
 

@@ -29,7 +29,7 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel
 
-from purchase_agent.core import capture, telemetry
+from purchase_agent.core import capture
 from purchase_agent.config import ROOT, LLMConfig
 
 T = TypeVar("T", bound=BaseModel)
@@ -242,7 +242,6 @@ class LLM:
                 **(usage or r.usage).__dict__}
         with _LOG_LOCK, USAGE_LOG.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
-        telemetry.emit("llm_call", **{k: v for k, v in line.items() if k != "at"})  # DEC-100: model, tokens, cost, seconds
 
 
 _PROMPTS_SEEN: set[str] = set()

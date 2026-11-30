@@ -1,7 +1,7 @@
 """A watch on the webhooks that bring every trader message (after 20-21 Nov, when the agent's app dropped off the
 WhatsApp account and nothing arrived for a day, unnoticed).
 
-Each run it warns, on the Control tab and in the developers' log, when:
+Each run it warns, on the Control tab and in the data capture (when the warnings change), when:
 - the day is quiet: no webhook event at all for watchdog.silent_hours, within watchdog.active_hours (India time;
   nights are quiet anyway);
 - messages went and nothing came back: watchdog.unanswered_sends or more sent at least status_grace_minutes ago,
@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from purchase_agent.config import Settings, get_secrets
-from purchase_agent.core import telemetry
+from purchase_agent.core import capture
 
 IST = timezone(timedelta(hours=5, minutes=30))
 QUIET_EVENTS = {"WEBHOOK_CONFIG_UPDATED"}  # our own subscribing changes it: nothing to warn about
@@ -64,6 +64,9 @@ def subscribed(s: Settings) -> bool | None:
     return _LISTED["listed"]
 
 
+_LAST: dict[str, list[str]] = {"warnings": []}  # the warnings last recorded (this process)
+
+
 def warnings(s: Settings, store, now: datetime, listed: bool | None = None) -> list[str]:
     """What looks wrong with the webhooks now, in words for the Control tab; [] when all looks well."""
     cfg = getattr(s, "watchdog", None) or {}
@@ -93,8 +96,9 @@ def warnings(s: Settings, store, now: datetime, listed: bool | None = None) -> l
     if events:
         out.append("Meta account changes: " + ", ".join(f"{e} ({at.astimezone(IST):%d %b %H:%M})"
                                                         for at, e in sorted(events)[-3:]) + ": check the purchase number")
-    if out:
-        telemetry.emit("watchdog", "; ".join(out)[:500], problems=len(out))
+    if out != _LAST["warnings"]:  # DEC-224: in the capture, once each time they change (cleared: [])
+        _LAST["warnings"] = out
+        capture.record("watchdog", payload={"warnings": out}, metrics={"problems": len(out)})
     return out
 
 

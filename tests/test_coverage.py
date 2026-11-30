@@ -1513,6 +1513,7 @@ def test_each_send_logs_how_long_the_trader_waited_and_why(tmp_path, captured):
     store = Store(tmp_path / "live.db")
     talk = conversation.Conversation(get_settings(), store, None)
     at = datetime(2026, 11, 30, 11, 0, tzinfo=IST)
+    today = datetime.now(IST).date()  # the table takes each record on the day it was written
     chats = {"pause": "919800000001", "tick": "919800000002", "night": "919800000003", "plain": "919800000004"}
     for chat in chats.values():
         store.add_message(_msg(f"wamid.{chat}", "inbound", "HP 840 G5 i5 8th 8/256 19k", at, chat))
@@ -1526,7 +1527,7 @@ def test_each_send_logs_how_long_the_trader_waited_and_why(tmp_path, captured):
             conversation._hold(row, "night")
         talk._timing(row, at + timedelta(minutes=made[why] + (20 if why == "tick" else 0.25)))
     store.close()
-    rows = {r["reply_id"]: r for r in shape_day(at.date(), sorted(root.rglob("*.jsonl")), root)["reply_timings"]}
+    rows = {r["reply_id"]: r for r in shape_day(today, sorted(root.rglob("*.jsonl")), root)["reply_timings"]}
     assert {k: rows[f"r-{k}"]["waited_for"] for k in chats} == {
         "pause": "a buyer's pause", "tick": "a buyer's tick", "night": "night", "plain": None}, rows
     assert rows["r-plain"]["reply_seconds"] == 45 and rows["r-tick"]["sent_after_made_seconds"] == 1200, rows

@@ -62,7 +62,7 @@ from pathlib import Path
 from purchase_agent.config import Settings
 from purchase_agent.core.channel.base import Channel
 from purchase_agent.core.message import Message
-from purchase_agent.core import capture, telemetry
+from purchase_agent.core import capture
 from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, holidays, memory, replies
 from purchase_agent.njt.conversation import (ESCALATED, EVERY_SEND, HUMAN, IST, LIST_ASKS, OPEN, WINNING_PENDING,
@@ -524,8 +524,6 @@ class Pushes:
         if problems:
             self.store.update_push(row["push_id"], **{column: "blocked", "detail": "; ".join(problems)[:500]})
             self._count(f"{action} blocked")
-            telemetry.emit("push", chat=telemetry.chat_key(row["chat_id"]), trader=row["trader"], template=template,
-                           status="blocked", problems=problems)
             return False
         if not self.store.claim_push(row["push_id"], column, from_states):
             return False
@@ -541,12 +539,8 @@ class Pushes:
             self.store.update_push(row["push_id"], **{column: "unconfirmed" if unknown else "failed",
                                                       "detail": f"{type(e).__name__}: {e}"[:300]})
             self._count(f"{action} {'unconfirmed' if unknown else 'failed'}")
-            telemetry.emit("push", chat=telemetry.chat_key(row["chat_id"]), trader=row["trader"], template=template,
-                           status="unconfirmed" if unknown else "failed", error=f"{type(e).__name__}: {e}"[:300])
             return False
         self._sent(row, column, provider_id, preview, now)
-        telemetry.emit("push", chat=telemetry.chat_key(row["chat_id"]), trader=row["trader"], template=template,
-                       status="sent", requirements=len(row.get("lines") or []), text=preview)
         return True
 
     def _sent(self, row: dict, column: str, provider_id: str, preview: str, now: datetime) -> None:
