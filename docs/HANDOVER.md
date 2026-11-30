@@ -101,7 +101,7 @@ On NJT's server the agent is the systemd service `njt-purchase-agent`, run from 
 On a laptop, for development: `uv run python -m purchase_agent.simulate` plays an invented conversation on a fake Meta (nothing sent); `uv run python -m purchase_agent.serve --log data/logs/serve.log --quick-tunnel` runs against the real number through a temporary Cloudflare address (`subscriptions set --url` it, `clear` after). Never do that while the server runs: Meta would send the number's messages to the laptop instead.
 
 What the log tells you:
-- `telemetry: on (Axiom dataset njt-agent)`, then `serving: provider meta …` at each start: the developers' log is on and the agent is up.
+- `serving: provider meta …` at each start: the agent is up.
 - `webhook inbound: kept in 15 ms, 2.6 s after meta had it`: a message arrived. A minute or more after Meta had it means Meta's first try failed and it retried: check the service and nginx.
 - `run: {...}`: one pass, with what it did and how long each part took.
 
@@ -184,11 +184,10 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.new_only_priority` | off | on: the command's "new" kind (`pushes --kind new`, what each trader hasn't had today) carries only urgent rows |
 | `pushes.list_template`, `pushes.free_form_in_window`, `groups.list_template` | njt_requirement_list, on, njt_group_list | the requirement message one numbered line each: the template for its number of lines outside the 24-hour window, the same words as plain text inside it; a group's own text-only templates |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
-| `telemetry.*` | on, with `TELEMETRY_TOKEN` in `.env` | the developers' log in Axiom of what the agent does on real chats (messages read, outcomes, replies drafted, sent or blocked, takeovers, model calls, what it prints): message and reply text and trader names, never phone numbers or email addresses (removed from all text); a chat is a short code, not its number. Without the token nothing is sent |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
 | `versions.pipeline_version` | 0.104.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
-Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the telemetry token, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
+Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
 ## 6. Rules that never change
 
@@ -214,7 +213,6 @@ These are enforced in code and covered by tests:
 | `core/llm.py` | the OpenAI calls: structured output, files and pictures, a local cache, cost logging |
 | `core/store.py`, `core/sinks.py` | the SQLite database; the sheet and CSV writers |
 | `core/documents.py`, `core/media.py`, `core/google_files.py` | stock lists in parts (PDF, Excel, CSV, pictures); stored files; NJT's Drive files |
-| `core/telemetry.py` | the developers' log in Axiom |
 | `core/capture.py`, `core/capture_ship.py`, `njt/shaping.py`, `capture_backfill.py` | the data capture: the hourly add-only files, their upload to the bucket, the nightly tables, and a one-off copy of the database's history into it |
 | `njt/memory.py`, `njt/holidays.py` | what the agent remembers about each trader, its checks, and promise reminders; Karnataka bank holidays from RBI |
 | `njt/extract.py`, `njt/prompts/` | what the model is asked, versioned |

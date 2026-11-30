@@ -15,7 +15,6 @@ For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code as committed
   - OpenAI reads each message;
   - Google Sheets and Drive hold the agent sheet, NJT's pricing files, the To Purchase sheet, and the shared drive "NJT Quotations" (photos, files and lot quotations);
   - Meta's WhatsApp Cloud API sends and receives WhatsApp on the purchase number, which buyers also keep in the WhatsApp Business app on a phone (coexistence);
-  - Axiom receives the developers' log (optional, section 2);
   - Vero's S3 bucket receives the data capture (section 6);
   - RBI's website gives Karnataka's bank holidays, read at most every 14 days.
 - **If the agent is down,** nothing is lost, but nothing is answered either: Meta resends what it couldn't deliver, for up to 7 days.
@@ -27,7 +26,6 @@ For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code as committed
 | OpenAI API key, on an account NJT pays for | platform.openai.com | `.env`: `OPENAI_API_KEY` |
 | Meta's WhatsApp Cloud API: the system user's permanent token (with `whatsapp_business_messaging` and `whatsapp_business_management` on NJT's WhatsApp account), the app's secret (App settings > Basic), and a verify token you make up | NJT's Meta business and its app "Newjaisa Technologies API" | `.env`: `META_ACCESS_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN`. Without the app secret, `/webhooks/meta` refuses everything; without the token nothing is sent |
 | A Google service account and its JSON key | Google Cloud console: create a project, a service account, then a key (JSON). Enable the Google Sheets API and the Google Drive API | the JSON file stays outside the code folder (on the server: `~/njt-secrets/`); its path goes in `.env`: `GOOGLE_SA_JSON` |
-| The developers' log token (optional): lets the agent send its log of what it does to the developers' Axiom account (`telemetry` in config): message and reply text, trader names and what the agent did; phone numbers and email addresses are removed first. Without it nothing is sent | the developers | `.env`: `TELEMETRY_TOKEN` (set on the server since 14 Nov) |
 | The data capture's upload key: a user that may only add files to Vero's bucket (no delete) | the developers (Vero) | `.env`: `CAPTURE_AWS_ACCESS_KEY_ID`, `CAPTURE_AWS_SECRET_ACCESS_KEY`, and `CAPTURE_SHIP_ENABLED=true` on the server only (anywhere else the records stay on that machine, so a laptop's or test run never reaches the bucket). Without the key the records still go to the server's disk and wait there; the bucket refuses the server's own role, so nothing is uploaded |
 | A GitHub login that may read NJT's repository (a personal access token, or a deploy key on the server) | GitHub | asked for by `git pull` when updating (section 7) |
 | NJT's internal MCP key, for the ERP's pricing API (only when `erp_pricing.source` is `erp`) | the ERP's MCP Settings | `.env`: `ERP_MCP_API_KEY` |
@@ -78,12 +76,11 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `memory.enabled` | the agent remembers what each trader told us and follows up on their promises (`HANDOVER.md` section 2a) | on |
 | `holidays`, `holiday_check` | Karnataka's bank holidays: the agent fetches each year's list from RBI; the list in config is the fallback | RBI's 2026 list |
 | `alerts.enabled`, `alerts.recipients` | WhatsApp alerts to buyers | off until the alert templates are approved and the handler is confirmed |
-| `telemetry.enabled` | the developers' log, when `TELEMETRY_TOKEN` is set | on |
 
 ## 5. First start
 
 1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
-2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `telemetry: on (Axiom dataset njt-agent)` when the token is set, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
+2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
 3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`. Check it with `uv run python -m purchase_agent.webhook.subscriptions show`: the app's URL, its fields (it names any that are missing) and where Meta sends the number's webhooks.
 4. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:
    - the log shows `webhook inbound: kept in … ms`;
@@ -140,7 +137,6 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 | `webhook …: … s after meta had it` | Meta delivered late or retried; nothing is lost. A minute or more means Meta's first try failed and it retried: the agent or nginx was unreachable. Repeated, check both |
 | `sheet: couldn't read it (APIError 429)` or `couldn't write it (… 429)` | Google's limit of 60 sheet reads a minute; it recovers by itself within a minute |
 | `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to the agent's maintainers |
-| No `telemetry: on` line at a start | `TELEMETRY_TOKEN` is missing from `.env`: the agent runs, but the developers see nothing |
 | A trader's offer went to Escalations | The Escalations row's reason, what the agent collected and the suggested next step say why |
 | Control tab: `Webhooks: no message or status from Meta since …` or `… no delivery status back` | Meta may have stopped sending: `uv run python -m purchase_agent.webhook.subscriptions show`, and check the app is on the WhatsApp account's subscribed apps |
 | Control tab: `Webhooks: the agent's app isn't on the WhatsApp account's subscribed apps` | Meta sends the agent nothing: subscribe the app to the account again (`POST /<waba_id>/subscribed_apps` with the system user's token) |
@@ -154,7 +150,8 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 2. **The memory column's lock:** on the Traders tab, `memory` shows as a protected range (Data, Protect sheets and ranges), and the agent still writes it: the Control tab shows no sheet error.
 3. **The capture's history before 25 Nov:** `uv run python -m purchase_agent.capture_backfill --db data/processed/live.db` (once: a second run adds nothing). Then the daily tables for those days: `uv run python -m purchase_agent.njt.shaping --date 2026-11-24 --days 7`.
 4. **The metrics:** `uv run python -m purchase_agent.njt.metrics --from <date> --to <date>` prints reply times, the AI's cost per message and per deal, time to settle and how often a person stepped in, from the daily tables. From the day after the deploy it also reads each send's own record (the `reply_timings` table): how long the trader waited for each answer, and why the slower ones waited.
-5. **Athena (optional):** the capture's keys may only write to the bucket. To query the tables there, create them in the AWS console with the definitions `uv run python -m purchase_agent.njt.shaping --sql athena` prints, and give Athena a results folder.
+5. **The old log's token:** `TELEMETRY_TOKEN` in `.env` is no longer read (the agent's only log is now the data capture, section 6, and `data/logs/serve.log`); delete the line.
+6. **Athena (optional):** the capture's keys may only write to the bucket. To query the tables there, create them in the AWS console with the definitions `uv run python -m purchase_agent.njt.shaping --sql athena` prints, and give Athena a results folder.
 
 ## 8a. Switching on the ERP's prices
 
