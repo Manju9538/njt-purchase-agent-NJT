@@ -49,7 +49,8 @@ An offer naming a model, As Is or with its grade not given yet, is put to the ER
 - the processor, RAM and storage, when not stated;
 - touch or non-touch, for a model with a touch row of its own (above);
 - the deal terms, as for every offer: the rate, grade and working, GST, quantity;
-- the graphics card, once (`erp_pricing.also_ask`): the ERP prices none, and whether a model's value covers it is open with NJT.
+
+The graphics card isn't asked: NJT puts it in the model's value until it adds a graphics attribute to the item code (DEC-229, 1 Dec 2026). `erp_pricing.also_ask: [gpu_gb]` would ask it once, for when it does. The engine still asks it when the engine prices: NJT's template adds an amount per 2 GB.
 
 Not asked: the screen size, the RAM type or the series. The engine's Grade A target, shown to the buyer, is then worked out on the assumed defaults (non-touch, no graphics card, the model's screen or 14"), flagged `grade_a_on_assumed_specs`. When the ERP then can't price the offer (a value it lacks, the ERP not answering), the engine's own questions are asked in the next message. `erp_pricing.ask_only_what_it_prices: false` brings back the engine's questions first.
 

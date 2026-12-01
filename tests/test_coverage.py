@@ -2158,6 +2158,31 @@ def test_an_item_whose_model_or_price_isnt_in_the_message_goes_to_a_person(monke
     assert "item_not_in_message" not in stated[0].flags, stated[0].flags
 
 
+@pytest.mark.parametrize("text, model, mine", [
+    ("Dell Latitude 7470 | 7480 i5 7th 8/256 Rate 15,900", "Latitude 7480", True),
+    ("Lenovo T or X 14 8th i5 8/256 @14500", "T 14", True),
+    ("OptiPlex 7070/7080 i5 9th @ 19500", "OptiPlex 7080", True),
+    ("HP EliteBook 840 G6 & 830 G6 i5 8th @ 10200", "EliteBook 830 G6", True),
+    ("Lenovo T480 i5 8th 8/256 @ 17800", "Latitude 7480", False),
+])
+def test_options_that_share_words_are_in_the_message(monkeypatch, text, model, mine):
+    """DEC-230 (the eval check, 1 Dec: 7 of 200 live messages): "Dell Latitude 7470 | 7480" is read as two items, as the
+    guide's rule 7 says, but "Latitude 7480" isn't written as one piece, so the second went to a person as taken from
+    the chat's history. A model whose every word is in the message is in it; one that isn't still goes to a person.
+    Invented offers."""
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=IST_TZ)
+    price = text.rsplit(" ", 1)[1].lstrip("@")
+    item = {**ITEM, "raw_span": text, "model_raw": model, "price_text": price, "references_previous": False}
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**item)], asks=[]), from_cache=True,
+        model="stub", prompt_version="extract_v17", usage=None))
+    pipe = pipeline.Pipeline(get_settings(), SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+    background = "TRADER MEMORY:\n(nothing yet)\n\nOPEN OFFERS:\n(none)"
+    r = pipe.process(_msg("m4", "inbound", text, now), [], None, background=background)
+    assert ("item_not_in_message" not in r[0].flags) == mine, (model, r[0].flags)
+
+
 def test_memory_reads_in_real_time_and_promises_say_no_numbers(tmp_path):
     """Review of 25 Nov: Meta's times are stored in UTC and ours in India time; memory reads them in the order they
     were sent (I5). A promise's words never carry a quantity or a rate (I3), and one that names nothing is asked

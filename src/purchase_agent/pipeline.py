@@ -122,8 +122,8 @@ AFTER_ASKS_FLAGS = {"touch": "touch_assumed", "gpu_gb": "gpu_assumed", "working"
 AFTER_ASKS_KEYS = {"condition": "condition_norm"}  # a missing detail's name → the reading's field it fills
 WHICH_MODEL = "which_model"  # DEC-210: the model asked, once, when the offer names none (the ERP prices by model)
 # DEC-215: what the ERP prices by (model + processor + RAM + storage, by device), and what is asked of an offer it
-# prices whatever it doesn't use: whether all pieces work (a deal term), and erp_pricing.also_ask (the graphics card,
-# until NJT says)
+# prices whatever it doesn't use: whether all pieces work (a deal term), and erp_pricing.also_ask (none since DEC-229:
+# a model's ERP value covers its graphics card)
 ERP_FIELDS = ("device_type", "brand", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb", "storage_type", "touch")
 ERP_ALSO_ASKED = ("working",)
 MODEL_NOT_GIVEN = "model_not_given"  # asked once, not given: the engine prices it, never asked again
@@ -1074,10 +1074,17 @@ def _not_in_message(r: Record, it, m: Message) -> Record:
     text = set(re.findall(r"[a-z0-9]+", (m.text or "").lower()))
     compact = _compact(m.text)
     named = [v for v in (it.model_raw, it.price_text) if _compact(v)]
-    if (not words or len(words & text) / len(words) >= 0.5) and all(_compact(v) in compact for v in named):
+    if (not words or len(words & text) / len(words) >= 0.5) and all(_written(v, compact, text) for v in named):
         return r
     return r.model_copy(update={"status": "needs_human", "reason": "an item not in this message (read from the chat's history)",
                                 "flags": ", ".join(filter(None, [r.flags, "item_not_in_message"]))})
+
+
+def _written(value: str, compact: str, words: set[str]) -> bool:
+    """A model or price written in the message: as one piece ("840 G5" or "840g5"), or word by word, for options that
+    share words ("Latitude 7470 | 7480" holds "Latitude 7480", "T or X 14" holds "T 14"; DEC-230)."""
+    parts = re.findall(r"[a-z0-9]+", value.lower())
+    return _compact(value) in compact or bool(parts) and set(parts) <= words
 
 
 def _compact(text: str | None) -> str:

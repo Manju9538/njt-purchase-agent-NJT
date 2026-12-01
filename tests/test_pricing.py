@@ -1104,18 +1104,22 @@ def test_a_models_brand_comes_from_the_erp_or_is_asked(engine):
 
 def test_while_the_erp_prices_only_what_it_prices_by_is_asked(engine):
     """DEC-215 (29 Nov): an offer naming a model the ERP holds, As Is, isn't asked the screen size, touch or the RAM
-    type (the model's value carries them, the ERP uses none): the ERP prices it, the graphics card still asked once
-    until NJT answers, the engine's Grade A target kept for the buyer on assumed specs (DEC-174). A detail the
-    ERP needs (the RAM) is asked without the engine's extras. Invented names and prices."""
+    type (the model's value carries them, the ERP uses none): the ERP prices it, the engine's Grade A target kept for
+    the buyer on assumed specs (DEC-174). A detail the ERP needs (the RAM) is asked without the engine's extras.
+    DEC-229 (1 Dec, NJT): the model's value covers its graphics card too, so it isn't asked; erp_pricing.also_ask
+    brings it back as one question, for when NJT adds it. Invented names and prices."""
     erp, calls = _erp_pricing()
     bare = dict(model_raw="5490", screen_in=None, touch=None, gpu_gb=None, ram_type=None)
     r, alone = _priced(engine, erp, **bare)
     assert "touch" in (alone.missing or "") and "screen_in" in (alone.missing or ""), alone.missing  # the engine's
     assert r.price_source == "ERP" and r.quote_inr == 20000.0 and len(calls) == 1, (r.price_source, r.missing)
-    assert r.missing == "gpu_gb", r.missing  # never the screen, touch or RAM type
+    assert not r.missing, r.missing  # never the screen, touch, RAM type or graphics card
     assert r.target_grade_a_inr and "grade_a_on_assumed_specs" in r.flags, r.flags
     ram, _ = _priced(engine, erp, **{**bare, "ram_gb": None})
-    assert set(ram.missing.split(", ")) == {"ram_gb", "gpu_gb"} and len(calls) == 1, ram.missing  # nothing sent yet
+    assert ram.missing == "ram_gb" and len(calls) == 1, ram.missing  # nothing sent yet
+    erp.cfg["also_ask"] = ["gpu_gb"]  # once NJT prices the graphics card apart
+    gpu, _ = _priced(engine, erp, **bare)
+    assert gpu.missing == "gpu_gb", gpu.missing
 
 
 @pytest.mark.parametrize("fields, why", [

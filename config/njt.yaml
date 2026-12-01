@@ -47,7 +47,7 @@ erp_pricing:                           # DEC-195 to DEC-209: target prices from 
   names_cache: data/processed/erp_names.json
   max_offers: 500                     # the API's limit per call: a longer stock list goes in parts
   ask_only_what_it_prices: true       # DEC-215 (29 Nov): an offer naming a model the ERP holds, As Is or its grade not given: asked only the processor, RAM and storage, with the deal terms; touch only for a model the ERP holds a touch and a plain row of; never the screen, RAM type or series. false: the engine's questions first, as before
-  also_ask: [gpu_gb]                  # DEC-215: asked of those offers too though the ERP prices none (the graphics card: until NJT answers)
+  also_ask: []                        # DEC-229 (1 Dec, NJT): a model's ERP value covers its graphics card, so nothing beyond what the ERP prices by is asked; [gpu_gb]: the graphics card asked once (DEC-215), for when NJT adds it as an attribute
 
 pricing:
   master_path: "data/raw/pricing/roce/Master Quotation Sheet.xlsx"  # local copy (13 Oct), used until a version from Drive is vetted, or with sources.read_from: local. NJT's main sheet (DEC-033): selling prices, K, C, RAM/storage rates, GST %
@@ -518,4 +518,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.106.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.106.1"             # on every record, with the model, prompt version and config hash

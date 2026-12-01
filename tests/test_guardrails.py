@@ -1662,8 +1662,9 @@ def test_the_agent_greets_first_each_day_and_after_a_long_pause(tmp_path):
 def test_no_reply_to_the_deal_breakers_ends_the_rest_with_them(tmp_path):
     """DEC-154: a trader who never answers the first message (the deal-breakers) isn't sent the rest 12 hours later,
     when the 24-hour window would close before our price: everything still missing ends at once, as when one
-    message held it all (DEC-117: assumed, and our price first; else a person)."""
-    c = Chat(tmp_path)
+    message held it all (DEC-117: assumed, and our price first; else a person). Starts at 23:00 IST, so the nudge (13
+    hours on) and the person (17 hours on) fall in the day, never in the night's wait (DEC-178), whenever it runs."""
+    c = Chat(tmp_path, start=datetime(2026, 11, 24, 23, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))))
     seen = []
 
     def assume(record: dict, fields: list[str]) -> dict:
