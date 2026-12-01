@@ -901,7 +901,8 @@ class Pipeline:
         erp = self._erp_quote(n.query, priced, n.condition, listed)
         erp_first = bool(erp) and self._erp_first(n.query, engine, n.condition, listed)
         if erp and erp.status == "priced":
-            reference = self._grade_a_reference(n.query, engine) if erp_first else None
+            # the engine's Grade A on assumed specs, while the ERP gives none (DEC-215, DEC-233)
+            reference = self._grade_a_reference(n.query, engine) if erp_first and not erp.grade_a_cost else None
             priced = erp_pricing.apply(reference or priced, erp, self.s)
             if reference:
                 priced = priced.model_copy(update={"flags": [*priced.flags, "grade_a_on_assumed_specs"]})
@@ -1020,8 +1021,8 @@ def _price_source(erp: erp_pricing.ErpQuote | None, priced, basis: str | None, o
         return ""
     if not on or erp is None:
         return "engine"
-    if erp.status == "priced":
-        return "engine: Grade A isn't in the ERP yet" if basis == "grade_a" else "ERP"
+    if erp.status == "priced":  # DEC-233: Grade A is the ERP's once the API gives it
+        return "engine: Grade A isn't in the ERP yet" if basis == "grade_a" and not erp.grade_a_cost else "ERP"
     return f"engine: {erp.reason}"
 
 

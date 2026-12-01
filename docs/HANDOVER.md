@@ -245,7 +245,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
-- Target prices from NJT's ERP are switched on (`erp_pricing.source: erp`), to be checked on the live agent; they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`). Until it answers, prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until NJT adds it to the ERP.
+- Target prices from NJT's ERP are switched on (`erp_pricing.source: erp`), to be checked on the live agent; they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`). Until it answers, prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until our API returns the ERP's Grade A price (DEC-233): the agent takes it then, with no deploy of its own.
 - Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.

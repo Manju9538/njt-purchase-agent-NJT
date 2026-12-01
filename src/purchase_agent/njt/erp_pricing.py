@@ -6,7 +6,7 @@ ERP's As Is price in place of the engine's. The engine still prices everything e
 - a barebone (no RAM or no disk) and an offer whose model the trader hasn't named;
 - a value the ERP lacks (a model, a processor, a RAM or storage row at 0 or missing): each such value becomes one
   row for NJT on Escalations (sync_gaps), however many offers wait on it, and closes once the ERP holds it;
-- Grade A, until NJT adds it to the ERP (DEC-198);
+- Grade A, until the API returns the ERP's Grade A price (DEC-198, DEC-233);
 - anything, while the ERP doesn't answer (a warning on the Control tab).
 
 `erp_pricing.source` is "engine" until it is switched to "erp" (once NJT has deployed the API and checked its prices).
@@ -44,6 +44,7 @@ class ErpQuote:
     status: str  # "priced": the ERP's price; "engine": the engine prices it (reason says why)
     base_cost: float | None = None  # the ERP's As Is buy price, GST included (the target's quote)
     selling_price: float | None = None
+    grade_a_cost: float | None = None  # the ERP's Grade A buy price, as base_cost is As Is's (DEC-233); None: the engine's
     reason: str = ""
     problems: list[Problem] = field(default_factory=list)  # values NJT is asked to add (DEC-196)
     flags: list[str] = field(default_factory=list)
@@ -202,8 +203,10 @@ class ErpPricing:
                     continue
                 res = answer[_key(r)] or {}
                 if res.get("status") == "success" and (res.get("base_cost") or 0) > 0:
+                    grade_a = res.get("grade_a_cost") or 0  # DEC-233: once the API gives it, and not switched off
                     out[i] = ErpQuote("priced", base_cost=float(res["base_cost"]),
-                                      selling_price=res.get("selling_price"), flags=r.flags + ["erp_priced"], request=r)
+                                      selling_price=res.get("selling_price"), flags=r.flags + ["erp_priced"], request=r,
+                                      grade_a_cost=float(grade_a) if grade_a > 0 and self.cfg.get("grade_a", True) else None)
                 else:  # the names said it would price: the ERP changed since, or says why not
                     probs = [p for e in res.get("errors") or [] if (p := _problem(e, r))]
                     words = "; ".join(problem_words(p) for p in probs) or ", ".join(
@@ -243,18 +246,25 @@ def _problem(error: dict, req: ErpRequest) -> Problem | None:
     return Problem(attribute, str(error.get("value") or req.model or "?"), issue, req.column)
 
 
+def _target(grade: str, quote_inr: float, selling_price: float | None, cfg) -> Target:
+    """One of the ERP's prices as a target: the cash target is the quote ÷ the cash factor, as for the engine's (DEC-054)."""
+    cash = quote_inr / cfg.cash_gst_factor if cfg.target_includes_gst else quote_inr
+    return Target(grade=grade, sp_config="erp", base_sp=float(selling_price or 0), k=0.0, c=0.0, base_cp=quote_inr,
+                  cp_adj=0.0, cp=quote_inr, std_ram=0.0, std_ssd=0.0, processor_value=0.0, ram_value=0.0,
+                  storage_value=0.0, quote_inr=quote_inr, cash_target_inr=cash, at_floor=False)
+
+
 def apply(priced: PriceResult, quote: ErpQuote, s: Settings) -> PriceResult:
-    """The engine's result with the ERP's As Is price in place of its own (DEC-195); Grade A stays the engine's until
-    NJT adds it (DEC-198). The cash target is the quote ÷ the cash factor, as for the engine's (DEC-054)."""
+    """The engine's result with the ERP's As Is price in place of its own (DEC-195), and the ERP's Grade A price in
+    place of the engine's once the API gives one (DEC-233); until then Grade A stays the engine's (DEC-198)."""
     cfg = s.pricing
-    base = float(quote.base_cost or 0)
-    cash = base / cfg.cash_gst_factor if cfg.target_includes_gst else base
-    as_is = Target(grade="ERP As Is", sp_config="erp", base_sp=float(quote.selling_price or 0), k=0.0, c=0.0,
-                   base_cp=base, cp_adj=0.0, cp=base, std_ram=0.0, std_ssd=0.0, processor_value=0.0, ram_value=0.0,
-                   storage_value=0.0, quote_inr=base, cash_target_inr=cash, at_floor=False)
-    targets = {**({"grade_a": priced.targets["grade_a"]} if "grade_a" in priced.targets else {}), "as_is": as_is}
+    as_is = _target("ERP As Is", float(quote.base_cost or 0), quote.selling_price, cfg)
+    if quote.grade_a_cost:
+        targets = {"grade_a": _target("ERP Grade A", quote.grade_a_cost, quote.selling_price, cfg), "as_is": as_is}
+    else:
+        targets = {**({"grade_a": priced.targets["grade_a"]} if "grade_a" in priced.targets else {}), "as_is": as_is}
     flags = (priced.flags if priced.status == "priced" else []) + quote.flags  # an engine that couldn't price: its flags go
-    if "grade_a" in targets:
+    if "grade_a" in targets and not quote.grade_a_cost:
         flags.append("grade_a_from_engine")
     return priced.model_copy(update={"status": "priced", "targets": targets, "missing_fields": [], "reason": None,
                                      "flags": list(dict.fromkeys(flags))})

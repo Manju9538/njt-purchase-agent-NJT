@@ -985,7 +985,7 @@ def test_erp_asks_what_the_trader_hasnt_given():
 
 # --- The ERP's price in the pipeline (DEC-195, DEC-196, DEC-198): a stand-in for the API, invented names ------------
 
-def _erp_pricing(on=True, unavailable=False):
+def _erp_pricing(on=True, unavailable=False, grade_a=None):
     from purchase_agent.njt import erp_map as em
     from purchase_agent.njt import erp_pricing as ep
     names = {"version": "t", "models": {"5490": {"brand": "Dell", "uses": 4}},
@@ -997,7 +997,8 @@ def _erp_pricing(on=True, unavailable=False):
         calls.append(payloads)
         if unavailable:
             raise ep.ErpUnavailable("the ERP didn't answer (ConnectTimeout)")
-        return [{"status": "success", "base_cost": 20000.0, "selling_price": 33899.0} for _ in payloads]
+        return [{"status": "success", "base_cost": 20000.0, "selling_price": 33899.0,
+                 **({"grade_a_cost": grade_a} if grade_a else {})} for _ in payloads]
 
     erp = ep.ErpPricing(get_settings(), price_batch=price_batch, load_names=lambda: names)
     erp.cfg["source"] = "erp" if on else "engine"
@@ -1030,6 +1031,26 @@ def test_the_erps_as_is_price_replaces_the_engines(engine):
     assert "erp_priced" in r.flags and r.target_grade_a_inr == alone.target_grade_a_inr and len(calls) == 1
     a, alone_a = _priced(engine, erp, condition_norm="grade_a")
     assert (a.target_inr, a.price_source) == (alone_a.target_inr, "engine: Grade A isn't in the ERP yet")
+
+
+@pytest.mark.parametrize("switched_on", [True, False])
+def test_the_erps_grade_a_price_replaces_the_engines_once_the_api_gives_it(engine, switched_on):
+    """DEC-233 (1 Dec): once NJT's API returns a Grade A price, a Grade A offer's target is the ERP's, taken as its As Is
+    price is (cash: the quote / the cash factor), and an As Is offer shows it as its Grade A target too; with
+    erp_pricing.grade_a false, or an API that doesn't give it (the test above), Grade A stays the engine's."""
+    erp, _ = _erp_pricing(grade_a=23000.0)
+    erp.cfg["grade_a"] = switched_on
+    a, alone_a = _priced(engine, erp, condition_norm="grade_a")
+    r, alone = _priced(engine, erp)
+    assert alone_a.target_inr and alone.target_grade_a_inr, "the engine didn't price the invented offer"
+    erps = round(23000.0 / CFG.cash_gst_factor, 2)
+    if switched_on:
+        assert (a.price_source, a.quote_inr, a.target_inr) == ("ERP", 23000.0, erps)
+        assert "grade_a_from_engine" not in a.flags and r.target_grade_a_inr == erps
+    else:
+        assert (a.price_source, a.target_inr) == ("engine: Grade A isn't in the ERP yet", alone_a.target_inr)
+        assert "grade_a_from_engine" in a.flags and r.target_grade_a_inr == alone.target_grade_a_inr
+    assert r.target_inr == round(20000.0 / CFG.cash_gst_factor, 2) and r.price_source == "ERP"
 
 
 @pytest.mark.parametrize("on, unavailable, model, source, flag, gap", [
