@@ -10,6 +10,8 @@ Tests skip when the sheets are absent. No sheet values are stored or printed her
 """
 
 import copy
+import tempfile
+from pathlib import Path
 import math
 
 import pytest
@@ -999,6 +1001,8 @@ def _erp_pricing(on=True, unavailable=False):
 
     erp = ep.ErpPricing(get_settings(), price_batch=price_batch, load_names=lambda: names)
     erp.cfg["source"] = "erp" if on else "engine"
+    # never the agent's own cache: these invented names would stand in for the ERP's whenever it doesn't answer
+    erp.cfg["names_cache"] = str(Path(tempfile.mkdtemp()) / "erp_names.json")
     return erp, calls
 
 

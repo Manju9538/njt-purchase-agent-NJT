@@ -39,7 +39,7 @@ watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing a
   account_event_hours: 48             # Meta's account events (a number added, the phone link changed) shown this long
 
 erp_pricing:                           # DEC-195 to DEC-209: target prices from NJT's ERP, through our API inside it
-  source: engine                      # engine until NJT deploys the API and the ERP's prices are checked; erp: the ERP's
+  source: erp                         # DEC-231 (1 Dec, Vishal): on, for Sikandar to check on the live agent; until NJT's API answers (and ERP_MCP_API_KEY is in .env) the engine prices everything, and the ERP is tried again every refresh_minutes; engine: off. erp: the ERP's
   # As Is price, the engine for the rest (a barebone, no model, a value the ERP lacks, Grade A, the ERP not answering)
   base_url: https://erp.newjaisa.com  # the key: ERP_MCP_API_KEY in .env (the internal MCP's, which the API takes)
   timeout_seconds: 8                  # an ERP that takes longer: the engine prices the offer, the Control tab says so
@@ -518,4 +518,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.106.1"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.106.2"             # on every record, with the model, prompt version and config hash

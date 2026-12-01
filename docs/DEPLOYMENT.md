@@ -157,7 +157,7 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 1. NJT deploys the pricing API in its ERP (NJ-P1-Features, `api/agent_pricing.py` and `doctype/item_wizards/shopify_price_core.py`). Nothing to configure there: it takes the internal MCP's key.
 2. `ERP_MCP_API_KEY` in the server's `.env` (the internal MCP's key).
-3. `erp_pricing.source: erp` in `config/njt.yaml`; restart the agent.
+3. `erp_pricing.source: erp` in `config/njt.yaml` (on since 0.106.2); restart the agent. It may go on before steps 1 and 2: until the API answers with the key, the engine prices every offer, the Control tab says why, and the ERP is tried again every `erp_pricing.refresh_minutes` (60), so its prices start within the hour after NJT's deploy, with no restart.
 4. Check: the Offers Log's `price_source` says `ERP` on priced offers; no `ERP:` warning on the Control tab; new values the ERP lacks appear on Escalations as `ERP value missing`.
 5. Back to the engine at any time: `erp_pricing.source: engine` and a restart.
 

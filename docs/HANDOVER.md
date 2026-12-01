@@ -135,7 +135,7 @@ Every rule is a setting, with a comment saying what it does.
 |---|---|---|
 | `channel.live_sending` | on (every trader, 18 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
 | `channel.pilot_traders_only` | off (every trader, 18 Nov) | on: replies only to traders ticked `pilot` (everyone is still recorded) |
-| `erp_pricing.source` | engine | `erp`: an offer's As Is target is NJT's ERP's price, through its pricing API (`docs/pricing_logic.md`); the engine prices the rest. Switch on once NJT has deployed the API and checked its prices; `ERP_MCP_API_KEY` in `.env` |
+| `erp_pricing.source` | erp | an offer's As Is target is NJT's ERP's price, through its pricing API (`docs/pricing_logic.md`); the engine prices the rest. Needs `ERP_MCP_API_KEY` in `.env`; while the API doesn't answer, the engine prices everything (the Control tab says so) and the ERP is tried again every `erp_pricing.refresh_minutes`. `engine`: off |
 | `erp_pricing.ask_only_what_it_prices`, `also_ask` | on; none (a model's ERP value covers its graphics card) | while the ERP prices, an offer naming a model it holds is asked only the processor, RAM, storage and the deal terms (touch only for a model with a touch row of its own), plus these; off: the engine's questions first |
 | `erp_pricing.timeout_seconds`, `refresh_minutes`, `max_offers` | 8, 60, 500 | an ERP slower than this: the engine prices the offer; how often the ERP's names are read; a longer stock list goes in parts |
 | `watchdog.*` | on; 10:00-20:00, 3 h, 3 sends | the Control tab warns of a quiet day, of messages sent with no delivery status back, of the app off the WhatsApp account and of Meta's account changes |
@@ -245,7 +245,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
-- Target prices from NJT's ERP are built but off (`erp_pricing.source: engine`): they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`) and its prices checked. Until then prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until NJT adds it to the ERP.
+- Target prices from NJT's ERP are switched on (`erp_pricing.source: erp`), to be checked on the live agent; they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`). Until it answers, prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until NJT adds it to the ERP.
 - Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
 - Several screenshots of one list are read as separate lots.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
