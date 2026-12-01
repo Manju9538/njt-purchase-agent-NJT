@@ -111,6 +111,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
          "number": ("who_reply", replies.NUMBER_REPLY),  # "how did you get my number?": who we are, and from where (DEC-161)
          "email": ("who_reply", replies.EMAIL_REPLY),  # "your email id?", "your details": who we are and our email (DEC-175)
          "stock": ("stock_reply", replies.STOCK_REPLY),  # "stock hai" with no model: which models (DEC-134)
+         "no_stock": ("no_stock_reply", replies.NO_STOCK_REPLY),  # "stock nahi hai": let us know, or the list (DEC-232)
          "mail": ("offer_hold", replies.MAIL_SENT_REPLY),  # sent by email: "will check the mail" (DEC-181)
          "email_noted": ("offer_hold", replies.EMAIL_NOTED),  # their email address: "Noted sir, thanks." (DEC-181)
          "lot_answer": ("lot_ack", replies.LOT_ACK),  # their answers about a lot: "Noted sir, thanks" (DEC-151)
@@ -120,7 +121,7 @@ HOLDS = {"question": ("escalation_hold", replies.ESCALATION_HOLD), "offer": ("of
 BURST_HOLDS = {"list_hold", "offer_hold", "escalation_hold", "handover_reply"}  # DEC-115: one covers the others in a burst
 # who we are first (DEC-133); the list's next: it asks the lot's facts (DEC-091)
 # "stock hai"'s models question before any "noted": it covers that (one reply, 28 Nov)
-HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "stock": 1, "offer": 2, "mail": 2, "email_noted": 2, "question": 3}
+HOLD_ORDER = {"who": 0, "number": 0, "email": 0, "list": 1, "stock": 1, "no_stock": 1, "offer": 2, "mail": 2, "email_noted": 2, "question": 3}
 MAIL_FLAGS = {"mail_sent": "mail", "trader_email": "email_noted"}  # DEC-176's records: their reply (DEC-181)
 # DEC-177: a draft left for a buyer's tick: the holding reply the trader hears meanwhile, by what the draft is
 AWAITED = {"llm_reply": "question", "counter_at_target": "offer"}
@@ -660,6 +661,10 @@ class Conversation:
         elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \
                 and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE):
             self.store.set_hold(m.chat_id, "stock", m.message_id)  # which models they have (DEC-134)
+        elif free and not asks and self.s.conversation.get("no_stock_reply") and replies.NO_STOCK.match(m.text or "") \
+                and not a_list and not any(r.get("item_index") is not None for r in out) \
+                and not self.store.offers(m.chat_id, ACTIVE):  # no offer of theirs under way: a decline has its own
+            self.store.set_hold(m.chat_id, "no_stock", m.message_id)  # let us know, or share the list (DEC-232)
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         lot_answer = (any(r.get("outcome") == "lot_note" for r in out) and not a_list and not text_list
                       and not any(r.get("tab") == ESCALATIONS or r.get("lot") for r in out))
@@ -1949,6 +1954,11 @@ class Conversation:
                                                       == now.astimezone(IST).date()
                                                       for r in self.store.outgoing(EVERY_SEND, chat)):
                 texts = replies.HELLO  # mid-conversation: just "Hello sir!"
+        if kind == "no_stock":  # DEC-232: once per requirement round (pushes.every_days), not after every list
+            days = float((getattr(self.s, "pushes", None) or {}).get("every_days", 3))
+            if any(r["action"] == action and now - datetime.fromisoformat(r["created_at"]) < timedelta(days=days)
+                   for r in self.store.outgoing(EVERY_SEND, chat)):
+                return False
         within = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
         sent = self.store.outgoing(EVERY_SEND, chat)
         covering = BURST_HOLDS if action in BURST_HOLDS else {action}

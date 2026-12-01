@@ -100,7 +100,7 @@ ACTIONS = {
     "llm_reply": "Reply to their question", "faq_reply": "NJT's FAQ answer", "ask_best_price": "Asked for their best price",
     "escalation_hold": "Holding reply", "offer_hold": "Holding reply", "list_hold": "Holding reply",
     "acknowledge": "Hello back", "greeting": "Greeting", "accepted_reply": "Recap",
-    "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "not_bought": "Not bought reply", "lot_quote": "Our offer for a lot", "handover_reply": "Closing message (to a person)", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation", "who_reply": "Who we are", "stock_reply": "Asked which models they have", "lot_ack": "Noted (lot details)", "call_reply": "We'll call you", "referral_reply": "Noted (another number)",
+    "declined_reply": "Closing reply", "winning_reply": "Recap", "not_needed": "Not needed reply", "not_bought": "Not bought reply", "lot_quote": "Our offer for a lot", "handover_reply": "Closing message (to a person)", "requirement_list": "Requirement list", "opt_out_confirmation": "Opt-out confirmation", "who_reply": "Who we are", "stock_reply": "Asked which models they have", "no_stock_reply": "No stock: let us know or share the list", "lot_ack": "Noted (lot details)", "call_reply": "We'll call you", "referral_reply": "Noted (another number)",
 }
 MODES = {"auto": "Sent by the agent", "approve": "Needs your approval", "suggest": "For you to send from the app"}
 SEND_STATUS = {

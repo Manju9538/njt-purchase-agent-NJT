@@ -244,7 +244,7 @@ EMAIL_REPLY = {"en": [f"This is NewJaisa Technologies, Bangalore. Our email is {
                "hi": [f"Ye NewJaisa Technologies, Bangalore hai. Hamara email {NJT_EMAIL} hai, aur ye hamara purchase "
                       "number hai requirements aur dealings ke liye."]}
 # DEC-134: "stock hai" (the requirement message's button), "lot available", with no model: which models they have.
-# "Stock nahi hai" never matches: it gets nothing, as before
+# "Stock nahi hai" never matches: it has NO_STOCK (DEC-232)
 STOCK = re.compile(
     r"^\W*((yes|haan?|ji)\W*)?((ready\s*)?stock\s*(hai|he|h|available|availble|avl|ready)?|(lot|maal|material)\s*(hai|available|availble|avl)"
     r"|available(\s*(hai|he|h))?|in\s*stock|we\s*have\s*(the\s*)?stock|we\s*supply\s*in\s*bulk)(\s+(sir|ji|bhai|bhaiya))*\W*$",
@@ -311,6 +311,15 @@ def contact_asked(text: str, own: str = "") -> tuple[str, str | None] | None:
     return None
 
 
+# DEC-232 (Sikandar's feedback, 1 Dec): no stock, said on its own ("stock nahi hai", "abhi material nahi hai", "no
+# stock", "not available", "sold out"): let us know when it comes in, or share the list. A longer message isn't one
+NO_STOCK = re.compile(
+    r"^\W*((sir|ji|bhai|bhaiya|no|nahi|nhi)\W*)*((abhi|filhaal|currently|right\s*now|as\s*of\s*now|today)\W*)?"
+    r"((stock|maal|material|items?|laptops?)\s*(abhi\s*)?(nahi|nhi|nai|nahin|ni|not)\s*(hai|he|h|hain|available|availble|avl)?"
+    r"|(no|out\s*of|nil)\s*stock|not\s*(available|availble|avl|in\s*stock)|sold\s*out)"
+    r"(\s+(sir|ji|bhai|bhaiya|abhi|now|currently|filhaal))*\W*$", re.IGNORECASE)
+NO_STOCK_REPLY = {"en": ["No problem sir. Whenever you have stock, do let us know or share the list."],
+                  "hi": ["Koi baat nahi ji. Jab stock aaye to bata dijiye ya list share kar dijiye."]}
 LOT_ACK = {"en": ["Noted sir, thanks."], "hi": ["Note kar liya ji, thanks."]}  # DEC-151: their answers about a lot
 # DEC-191 (NJT's feedback, G1, 21 Nov): photos too
 STOCK_REPLY = {"en": ["Thank you sir, which models do you have? Please share model, specs, quantity, rate and photos."],

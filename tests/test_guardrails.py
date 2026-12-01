@@ -662,6 +662,37 @@ def test_pictures_of_one_list_sent_together_are_one_lot(tmp_path, second, joined
         assert "one list in 2 pictures" in _lot_row(lot)["status"]
 
 
+@pytest.mark.parametrize("text, replied", [
+    ("Stock nahi hai", True), ("Sir abhi material nahi hai", True), ("No sir not available", True), ("No stock", True),
+    ("Sold out sir", True), ("Stock hai", False), ("Stock nahi hai, 5490 available at 17k", False), ("Nahi", False),
+])
+def test_no_stock_hears_let_us_know_or_share_the_list(tmp_path, text, replied):
+    """DEC-232 (Sikandar's feedback, 1 Dec): "Stock nahi hai" after our requirement list got no reply. Said on its own,
+    it now hears "let us know when you have stock, or share the list", in their language, once per requirement round
+    (pushes.every_days): not again two days later, again after the round. A message that says more isn't one."""
+    c = Chat(tmp_path)
+    c.says("n1", 0, text)
+    sent = [r for r in c.step(1) if r["action"] == "no_stock_reply"]
+    assert bool(sent) == replied, (text, sent)
+    if not replied:
+        return
+    hinglish = "nahi" in text.lower()
+    assert sent[0]["text"] == replies.NO_STOCK_REPLY["hi" if hinglish else "en"][0], sent[0]["text"]
+    c.sent(1)
+    c.says("n2", 2 * 24 * 60, text)
+    assert len([r for r in c.step(2 * 24 * 60 + 1) if r["action"] == "no_stock_reply"]) == 1  # not twice in a round
+    c.says("n3", 4 * 24 * 60, text)
+    assert len([r for r in c.step(4 * 24 * 60 + 1) if r["action"] == "no_stock_reply"]) == 2  # the next round's
+
+
+def test_no_stock_reply_switched_off(tmp_path):
+    """DEC-232: conversation.no_stock_reply false: nothing, as before."""
+    c = Chat(tmp_path)
+    c.talk.s = c.s.model_copy(update={"conversation": {**c.s.conversation, "no_stock_reply": False}})
+    c.says("n1", 0, "Stock nahi hai")
+    assert not [r for r in c.step(1) if r["action"] == "no_stock_reply"]
+
+
 def test_a_lot_is_quoted_to_the_trader_once_a_buyer_approves(tmp_path, monkeypatch):
     """DEC-116: a lot's price went to no trader (DEC-026, DEC-091), so a list seller heard only "will get back to
     you". NJT's price for a lot is drafted for a buyer in Approve Replies, never sent on its own: the buyer's offer
@@ -2333,13 +2364,13 @@ def _not_an_offer() -> list[dict]:
     ("how did you get my number", "who_reply"), ("which company laptop chahiye", None), ("Stock hai", "stock_reply"),
     ("who gave you my number", "who_reply"), ("mera number kisne diya", "who_reply"), ("Which company?", "who_reply"),
     ("kaun si company hai", "who_reply"),
-    ("Lot available sir", "stock_reply"), ("Stock nahi hai", None), ("ok", None),
+    ("Lot available sir", "stock_reply"), ("Stock nahi hai", "no_stock_reply"), ("ok", None),
 ])
 def test_who_is_this_and_stock_hai_get_their_fixed_answers(tmp_path, text, action):
     """DEC-133, DEC-134 (18 Nov, the first day on real traders): "who is this?" got only "Good evening sir!" while the
     LLM's answer waited for a buyer's approval nobody gave; "Stock hai" (the requirement message's button) got silence.
     Each now gets a fixed answer of its own, sent by the agent, never a reply in its own words, and nothing is left
-    for a person. "Stock nahi hai" still gets nothing, not even a greeting."""
+    for a person. "Stock nahi hai" has its own since DEC-232 (Sikandar, 1 Dec): let us know, or share the list."""
     c = Chat(tmp_path, greetings=True)
     c.says("m", 0, text, _not_an_offer(), asks=("other",) if action == "who_reply" else ())
     out = c.step(2)
