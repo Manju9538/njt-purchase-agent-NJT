@@ -24,7 +24,7 @@ Moving the sum into `shopify_price_core.py` left the website's prices unchanged.
 ### The target
 
 - **As Is target:** the ERP's buy price, GST included, is the As Is quote. The cash target is that quote / `pricing.cash_gst_factor`, as for the engine's quote (DEC-054).
-- **Grade A:** the ERP's Grade A buy price once our API returns one (`grade_a_cost`, DEC-233), taken as the As Is quote is (the cash target: the quote / `pricing.cash_gst_factor`). The API works it out from the selling price the Item Wizard gives for As Is, with the Grade A K and C NJT added to NJ Settings' ROCE item group table on 30 Nov (the formula as NJT confirms it). Until the API returns it, or with `erp_pricing.grade_a: false`, the engine's target (DEC-198, flagged `grade_a_from_engine`). A Grade A offer neither can price goes to a person. A Grade A offer is still asked the engine's questions first (DEC-215 covers As Is offers only).
+- **Grade A:** the ERP's Grade A buy price once our API returns one (`grade_a_cost`, DEC-233), GST included at 18%, so its cash target is the quote / 1.18 (`erp_pricing.grade_a_cash_factor`; NJT, 2 Dec), where As Is's is the quote / 1.09. The API works it out from the selling price the Item Wizard gives for As Is, with the Grade A K and C NJT added to NJ Settings' ROCE item group table on 30 Nov (the formula NJT confirmed on 2 Dec; NJT's API commit `67a7563`). Until the API returns it, or with `erp_pricing.grade_a: false`, the engine's target (DEC-198, flagged `grade_a_from_engine`). A Grade A offer neither can price goes to a person. A Grade A offer is still asked the engine's questions first (DEC-215 covers As Is offers only).
 
 ### Naming an offer as the ERP does (`njt/erp_map.py`)
 

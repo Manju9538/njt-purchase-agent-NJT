@@ -1035,15 +1035,16 @@ def test_the_erps_as_is_price_replaces_the_engines(engine):
 
 @pytest.mark.parametrize("switched_on", [True, False])
 def test_the_erps_grade_a_price_replaces_the_engines_once_the_api_gives_it(engine, switched_on):
-    """DEC-233 (1 Dec): once NJT's API returns a Grade A price, a Grade A offer's target is the ERP's, taken as its As Is
-    price is (cash: the quote / the cash factor), and an As Is offer shows it as its Grade A target too; with
+    """DEC-233 (1-2 Dec): once NJT's API returns a Grade A price, a Grade A offer's target is the ERP's (cash: the quote
+    / 1.18, GST at 18% as NJT said, where As Is is / 1.09), and an As Is offer shows it as its Grade A target too; with
     erp_pricing.grade_a false, or an API that doesn't give it (the test above), Grade A stays the engine's."""
     erp, _ = _erp_pricing(grade_a=23000.0)
     erp.cfg["grade_a"] = switched_on
     a, alone_a = _priced(engine, erp, condition_norm="grade_a")
     r, alone = _priced(engine, erp)
     assert alone_a.target_inr and alone.target_grade_a_inr, "the engine didn't price the invented offer"
-    erps = round(23000.0 / CFG.cash_gst_factor, 2)
+    erps = round(23000.0 / 1.18, 2)
+    assert get_settings().erp_pricing["grade_a_cash_factor"] == 1.18 != CFG.cash_gst_factor
     if switched_on:
         assert (a.price_source, a.quote_inr, a.target_inr) == ("ERP", 23000.0, erps)
         assert "grade_a_from_engine" not in a.flags and r.target_grade_a_inr == erps

@@ -44,7 +44,7 @@ class ErpQuote:
     status: str  # "priced": the ERP's price; "engine": the engine prices it (reason says why)
     base_cost: float | None = None  # the ERP's As Is buy price, GST included (the target's quote)
     selling_price: float | None = None
-    grade_a_cost: float | None = None  # the ERP's Grade A buy price, as base_cost is As Is's (DEC-233); None: the engine's
+    grade_a_cost: float | None = None  # the ERP's Grade A buy price, GST included at 18% (DEC-233); None: the engine's
     reason: str = ""
     problems: list[Problem] = field(default_factory=list)  # values NJT is asked to add (DEC-196)
     flags: list[str] = field(default_factory=list)
@@ -246,9 +246,9 @@ def _problem(error: dict, req: ErpRequest) -> Problem | None:
     return Problem(attribute, str(error.get("value") or req.model or "?"), issue, req.column)
 
 
-def _target(grade: str, quote_inr: float, selling_price: float | None, cfg) -> Target:
-    """One of the ERP's prices as a target: the cash target is the quote ÷ the cash factor, as for the engine's (DEC-054)."""
-    cash = quote_inr / cfg.cash_gst_factor if cfg.target_includes_gst else quote_inr
+def _target(grade: str, quote_inr: float, cash_factor: float, selling_price: float | None, cfg) -> Target:
+    """One of the ERP's prices as a target: the cash target is the quote ÷ the grade's cash factor."""
+    cash = quote_inr / cash_factor if cfg.target_includes_gst else quote_inr
     return Target(grade=grade, sp_config="erp", base_sp=float(selling_price or 0), k=0.0, c=0.0, base_cp=quote_inr,
                   cp_adj=0.0, cp=quote_inr, std_ram=0.0, std_ssd=0.0, processor_value=0.0, ram_value=0.0,
                   storage_value=0.0, quote_inr=quote_inr, cash_target_inr=cash, at_floor=False)
@@ -256,11 +256,14 @@ def _target(grade: str, quote_inr: float, selling_price: float | None, cfg) -> T
 
 def apply(priced: PriceResult, quote: ErpQuote, s: Settings) -> PriceResult:
     """The engine's result with the ERP's As Is price in place of its own (DEC-195), and the ERP's Grade A price in
-    place of the engine's once the API gives one (DEC-233); until then Grade A stays the engine's (DEC-198)."""
+    place of the engine's once the API gives one (DEC-233); until then Grade A stays the engine's (DEC-198). The cash
+    target: As Is ÷ pricing.cash_gst_factor (1.09, DEC-054); Grade A ÷ erp_pricing.grade_a_cash_factor (1.18: GST at
+    18%, NJT 2 Dec)."""
     cfg = s.pricing
-    as_is = _target("ERP As Is", float(quote.base_cost or 0), quote.selling_price, cfg)
+    as_is = _target("ERP As Is", float(quote.base_cost or 0), cfg.cash_gst_factor, quote.selling_price, cfg)
     if quote.grade_a_cost:
-        targets = {"grade_a": _target("ERP Grade A", quote.grade_a_cost, quote.selling_price, cfg), "as_is": as_is}
+        factor = float((getattr(s, "erp_pricing", None) or {}).get("grade_a_cash_factor", 1.18))
+        targets = {"grade_a": _target("ERP Grade A", quote.grade_a_cost, factor, quote.selling_price, cfg), "as_is": as_is}
     else:
         targets = {**({"grade_a": priced.targets["grade_a"]} if "grade_a" in priced.targets else {}), "as_is": as_is}
     flags = (priced.flags if priced.status == "priced" else []) + quote.flags  # an engine that couldn't price: its flags go
