@@ -1,6 +1,6 @@
 # NJT Purchase Agent: handover
 
-For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 26 Nov 2026 for the code as committed that day (`pipeline_version` 0.91.0, 531 tests passing).
+For whoever runs or changes the agent: what it is, how it works, where everything is and how to run it. Updated 2 Dec 2026 for the code live on NJT's server that day (`pipeline_version` 0.108.1, 687 tests passing).
 
 Installing, running and updating it on NJT's server is in `DEPLOYMENT.md`.
 
@@ -48,7 +48,7 @@ It is assistive only. It never accepts an offer, never promises a payment, a pur
 - **What is kept.** Once a chat has been quiet for 10 minutes, a second model (`gpt-6-luna`, prompt `memory_v3`) reads its new messages and keeps the facts the trader said that matter later: GST terms or grade for all their stock, what they deal in or don't, stock they have, don't have or have coming (kept 7 days), their language, city and how to reach them, and what they promised to send or do ("kal list bhejta hu"). Each fact is dated and quotes the trader's own words; one whose quote isn't in the message it cites is dropped. Never a price, an offer or an amount, and nothing from NJT's or the agent's own messages.
 - **How it is used.** The reader sees the trader's memory with every message. GST terms or a grade a trader said for all their stock fill what a later offer leaves out: said back to them ("Grade A (as you mentioned)"), flagged, and a counter never goes on its own on a remembered term. The requirement messages leave out what memory heard a trader doesn't deal in or doesn't have this week (section 2b).
 - **Promises.** Each gets up to two reminders, the first 2 days after its time (or after it was said, when it had none), the second 2 days later; then it is dropped. A new time ("Monday tak") moves it, twice at most. Inside the 24-hour window the reminder is text ("Hello sir, any update on the stock list you mentioned?"); outside it, the approved template `njt_promise_followup` (`njt_promise_followup_hi` in Hinglish); in a group, or when it can't go, a row on Trader Questions for a person. Never at night (21:00 to 08:00), on Sundays or Karnataka bank holidays, while a buyer has the chat, to a trader who opted out, or within 3 hours of the trader's last message.
-- **In the sheet.** The Traders tab's `memory` column shows what the agent remembers about each trader, rewritten as it changes. It is locked: only the agent's account and the sheet's owner can edit it, and every 30 minutes the agent writes back any cell that differs from what it holds.
+- **In the sheet.** The Traders tab's `memory` column shows what the agent remembers about each trader, rewritten as it changes. It is locked: only the agent's account and the sheet's owner can edit it, and every 30 minutes the agent writes back any cell that differs from what it holds. So a whole Traders row pasted or written by any other account is refused (its `memory` cell is part of it): fill in the other cells only.
 - **Buyers' notes.** A note typed in `memory_notes` is shown to the reader with the trader's messages, and read once by a small model (prompt `note_facts_v1`) into the same facts: language, GST terms or grade for all their stock, singles or lots, what they deal in or don't, calls and the best time to reach them. Each fact quotes the note; amounts are hidden from it and never kept, nor another number, a promise or stock. A note's fact replaces what the chats gave before it; what the trader says afterwards replaces it again. Clearing the note keeps its facts; a new note changes only what it restates. A term a note gave is said back "(as discussed)". `memory.read_notes`.
 - **Holidays.** Karnataka's bank holidays come from RBI's site (its Bengaluru office), fetched by the agent at most every 14 days (`njt/holidays.py`); the `holidays` list in config is the fallback. The Control tab warns when the current year has none.
 
@@ -187,7 +187,7 @@ Every rule is a setting, with a comment saying what it does.
 | `pushes.list_template`, `pushes.free_form_in_window`, `groups.list_template` | njt_requirement_list, on, njt_group_list | the requirement message one numbered line each: the template for its number of lines outside the 24-hour window, the same words as plain text inside it; a group's own text-only templates |
 | `pushes.full_list_on_reply` | off | on: the full requirement list also goes after a trader's first reply to a list cut short; off, only when they ask ("LIST", or a question about what NJT is buying) |
 | `capture.enabled`, `capture.destinations` | on; Vero's bucket | the data capture: an add-only record of everything the agent sees and does (messages, every AI call in full, prices, decisions, replies, buyers' edits, outside calls), one file per hour on the server under `data/capture/`, never deleted, uploaded to the listed buckets under 10-year retention; tables built from it each night at 02:00. A destination with `enabled: false` gets nothing (its files stay on the disk). `capture.backup_days` (2): the database's daily copy also goes there, under `backups/`, deleted after 2 days by the bucket's lifecycle rule |
-| `versions.pipeline_version` | 0.104.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
+| `versions.pipeline_version` | 0.108.1 | on every record, with the model, prompt and config hash; shown on the Control tab |
 
 Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, the sending switch, the data capture's upload key) live in `.env`, never in the code (`DEPLOYMENT.md` §2).
 
@@ -245,9 +245,9 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 
 ## 10. Not in this version
 
-- Target prices from NJT's ERP are switched on (`erp_pricing.source: erp`), to be checked on the live agent; they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`). Until it answers, prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until our API returns the ERP's Grade A price (DEC-233): the agent takes it then, with no deploy of its own.
+- Target prices from NJT's ERP are switched on (`erp_pricing.source: erp`), to be checked on the live agent; they need NJT's pricing API deployed in its ERP (`api/agent_pricing.py`; not yet deployed on 2 Dec). Until it answers, prices come from the master quotation sheet as `pricing_logic.md` describes. Grade A stays the engine's until our API returns the ERP's Grade A price (DEC-233): the agent takes it then, with no deploy of its own.
 - Group chats are built (each trader's own group, on a second number) but not live: they need NJT's groups number on the Cloud API with Meta's green tick. Voice notes are stored and linked, not transcribed; photos of devices are linked, not read.
-- Several screenshots of one list are read as separate lots.
+- Screenshots of one list are joined only when sent together (each within a minute of the one before, nothing else between them); otherwise each picture is its own lot, a picture showing a single line too.
 - A processor and RAM type that can't go together goes to a person; the trader isn't asked to recheck it.
 - Taking over a chat by replying from the WhatsApp Business app: Meta's echoes are read as documented (DEC-126), but few have arrived from NJT's number so far; to be confirmed. Replies from WhatsApp for Windows or WearOS never reach the agent, so they don't pause it.
 - The pilot report.

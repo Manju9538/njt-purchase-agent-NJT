@@ -1,6 +1,6 @@
 # Deploying and running the NJT Purchase Agent
 
-For whoever at NJT runs the agent. Updated 26 Nov 2026 for the code as committed that day (`pipeline_version` 0.91.0). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip); since 25 Nov the server is reached through AWS Session Manager in the browser (section 7). Section 9 covers a laptop, for testing.
+For whoever at NJT runs the agent. Updated 2 Dec 2026 for the code live on the server that day (`pipeline_version` 0.108.1). Since 12 Nov the agent runs on NJT's AWS server (EC2, Ubuntu, Mumbai region); since 16 Nov the purchase number is on Meta's WhatsApp Cloud API directly (NJT no longer uses Infobip); since 25 Nov the server is reached through AWS Session Manager in the browser (section 7). Section 9 covers a laptop, for testing.
 
 ## 1. What runs where
 
@@ -146,6 +146,8 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 
 ## 8b. After deploying 0.104 (once)
 
+Done on NJT's server on 2 Dec 2026, with 0.108.1.
+
 1. **The sheet's column notes:** `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>` writes the new notes (the Traders tab's `memory_notes` and `memory`) and adds any missing column. It changes nothing else.
 2. **The memory column's lock:** on the Traders tab, `memory` shows as a protected range (Data, Protect sheets and ranges), and the agent still writes it: the Control tab shows no sheet error.
 3. **The capture's history before 25 Nov:** `uv run python -m purchase_agent.capture_backfill --db data/processed/live.db` (once: a second run adds nothing). Then the daily tables for those days: `uv run python -m purchase_agent.njt.shaping --date 2026-11-24 --days 7`.
@@ -156,7 +158,15 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 ## 8a. Switching on the ERP's prices
 
 1. NJT deploys the pricing API in its ERP (NJ-P1-Features, `api/agent_pricing.py` and `doctype/item_wizards/shopify_price_core.py`). Nothing to configure there: it takes the internal MCP's key.
-2. `ERP_MCP_API_KEY` in the server's `.env` (the internal MCP's key).
+2. `ERP_MCP_API_KEY` in the server's `.env` (the internal MCP's key). To check for it and add it without the key ever showing on screen or in the shell's history, in the agent's folder:
+   ```
+   cut -d= -f1 .env | grep -n ERP_MCP_API_KEY       # the name and its line, never the value
+   grep -E '^ERP_MCP_API_KEY=' .env | cut -d= -f2- | awk '{print "key length: " length($0)}'
+   read -rsp 'Paste the key, then Enter: ' K; echo   # only if it is missing
+   [ -n "$(tail -c1 .env)" ] && echo >> .env
+   printf 'ERP_MCP_API_KEY=%s\n' "$K" >> .env; unset K
+   ```
+   A line that is there but empty, or there twice: `sed -i '/^ERP_MCP_API_KEY=/d' .env`, then add it. The agent reads `.env` when it starts: restart it after.
 3. `erp_pricing.source: erp` in `config/njt.yaml` (on since 0.106.2); restart the agent. It may go on before steps 1 and 2: until the API answers with the key, the engine prices every offer, the Control tab says why, and the ERP is tried again every `erp_pricing.refresh_minutes` (60), so its prices start within the hour after NJT's deploy, with no restart.
 4. Check: the Offers Log's `price_source` says `ERP` on priced offers; no `ERP:` warning on the Control tab; new values the ERP lacks appear on Escalations as `ERP value missing`.
 5. Back to the engine at any time: `erp_pricing.source: engine` and a restart.
