@@ -9,7 +9,7 @@ It mirrors the Proposal Form row formulas exactly:
 Every number comes from the sheet at load time: table values and constants from Lists, and the
 deduction and divisor literals parsed out of the I and J formulas. If NJT changes any of these
 formulas, loading fails (SheetChanged) rather than pricing with stale logic.
-The pipeline now uses the ROCE engine (pricing.py, described in docs/pricing_logic.md); this module is kept as legacy (DEC-019).
+The pipeline now uses the ROCE engine (pricing.py, described in handover/pricing_logic.md); this module is kept as legacy (DEC-019).
 """
 
 from __future__ import annotations

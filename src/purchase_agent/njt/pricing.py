@@ -22,7 +22,7 @@ master (test copies), every number comes from the template.
 The template's Summary formulas are checked against the ones mirrored here; if NJT changes them,
 loading fails (SheetChanged) rather than pricing with stale logic. The quote includes GST (answered): cash target = quote ÷ (1 + the master's GST %). The old Proposal Form's RAM check still
 rejects impossible CPU/RAM combinations. NJT's interim Mac and Chromebook rule lives in
-pricing_extras.py. See docs/pricing_logic.md.
+pricing_extras.py. See handover/pricing_logic.md.
 """
 
 from __future__ import annotations

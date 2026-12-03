@@ -137,7 +137,7 @@ Every rule is a setting, with a comment saying what it does.
 |---|---|---|
 | `channel.live_sending` | on (every trader, 18 Nov) | off: no message to any trader, every offer goes to a person; only the test numbers (`allowed_test_recipients`, and `ALLOWED_TEST_RECIPIENTS` in `.env`) get messages. On: the agent messages traders ticked in the Traders tab |
 | `channel.pilot_traders_only` | off (every trader, 18 Nov) | on: replies only to traders ticked `pilot` (everyone is still recorded) |
-| `erp_pricing.source` | erp | an offer's As Is target is NJT's ERP's price, through its pricing API (`docs/pricing_logic.md`); the engine prices the rest. Needs `ERP_MCP_API_KEY` in `.env`; while the API doesn't answer, the engine prices everything (the Control tab says so) and the ERP is tried again every `erp_pricing.refresh_minutes`. `engine`: off |
+| `erp_pricing.source` | erp | an offer's As Is target is NJT's ERP's price, through its pricing API (`handover/pricing_logic.md`); the engine prices the rest. Needs `ERP_MCP_API_KEY` in `.env`; while the API doesn't answer, the engine prices everything (the Control tab says so) and the ERP is tried again every `erp_pricing.refresh_minutes`. `engine`: off |
 | `erp_pricing.ask_only_what_it_prices`, `also_ask` | on; none (a model's ERP value covers its graphics card) | while the ERP prices, an offer naming a model it holds is asked only the processor, RAM, storage and the deal terms (touch only for a model with a touch row of its own), plus these; off: the engine's questions first |
 | `erp_pricing.timeout_seconds`, `refresh_minutes`, `max_offers` | 8, 60, 500 | an ERP slower than this: the engine prices the offer; how often the ERP's names are read; a longer stock list goes in parts |
 | `watchdog.*` | on; 10:00-20:00, 3 h, 3 sends | the Control tab warns of a quiet day, of messages sent with no delivery status back, of the app off the WhatsApp account and of Meta's account changes |
@@ -233,20 +233,24 @@ These are enforced in code and covered by tests:
 | `njt/pricing_legacy.py`, `njt/erp.py` | the first engine, on the Price Finder sheet (its RAM check and rounding still used, and its tests); a read-only look at NJT's ERP, not part of pricing |
 | `config.py`, `core/message.py`, `core/whatsapp_export.py`, `profile.py`, `simulate.py` | the settings and their hash; the message record both paths share; exported chats and their profile; an invented conversation on the fake Meta |
 
-Code comments cite decision numbers (DEC-…); each comment states the rule itself.
+Code comments cite decision numbers (DEC-…); each comment states the rule itself, and `DECISION_LOG.md` lists every decision the code uses. Changing the code safely: `DEVELOPMENT.md`.
 
 ## 8. Tests
 
-`uv run pytest`: five files, 687 tests, covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
+`uv run pytest`: five files (687 tests on 3 Dec, with NJT's pricing files present), covering pricing against NJT's own sheets, outcomes, coverage, the chat-export parser, and the conversation and guardrails. The pricing tests read NJT's files from `data/raw/pricing/` and are skipped without them.
 
 ## 9. Other documents
 
 | File | Holds |
 |---|---|
-| `docs/DEPLOYMENT.md` | the server, installing, updating, troubleshooting |
-| `docs/reply_templates.md` | every message the agent can send, in English and Hinglish |
-| `docs/pricing_logic.md` | how an offer is priced: by NJT's ERP (the method, its fallbacks) and by the engine that reproduces NJT's sheets, for offers and lots |
-| `docs/WHATSAPP_TEMPLATES.md` | the templates Meta must approve (pushes, alerts) |
+| `handover/BUYER_GUIDE.md` | for NJT's buyers: the sheet day to day, taking over a chat, the Traders tab |
+| `handover/DEPLOYMENT.md` | the server, installing, updating, troubleshooting |
+| `handover/DEVELOPMENT.md` | changing the agent: setting up, the rules the code keeps, versions, tests, shipping |
+| `handover/DECISION_LOG.md` | the decisions the code uses, one line each |
+| `handover/ERP_PRICING_API.md` | the pricing API inside NJT's ERP: deploying, the key, its methods, how the agent uses it |
+| `handover/reply_templates.md` | every message the agent can send, in English and Hinglish |
+| `handover/pricing_logic.md` | how an offer is priced: by NJT's ERP (the method, its fallbacks) and by the engine that reproduces NJT's sheets, for offers and lots |
+| `handover/WHATSAPP_TEMPLATES.md` | the templates Meta must approve (pushes, alerts) |
 
 ## 10. Not in this version
 

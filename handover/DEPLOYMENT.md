@@ -180,7 +180,7 @@ With Python 3.11+ and uv (`powershell -ExecutionPolicy ByPass -c "irm https://as
 
 ## 10. More
 
-- `docs/HANDOVER.md`: how the agent works, the sheet, the settings and the code;
-- `docs/reply_templates.md`: every message it may send;
-- `docs/pricing_logic.md`: how target prices are worked out;
-- `docs/WHATSAPP_TEMPLATES.md`: the templates Meta must approve.
+- `handover/HANDOVER.md`: how the agent works, the sheet, the settings and the code;
+- `handover/reply_templates.md`: every message it may send;
+- `handover/pricing_logic.md`: how target prices are worked out;
+- `handover/WHATSAPP_TEMPLATES.md`: the templates Meta must approve.

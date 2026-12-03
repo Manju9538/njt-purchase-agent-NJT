@@ -667,7 +667,7 @@ def test_pictures_of_one_list_sent_together_are_one_lot(tmp_path, second, joined
     ("Sold out sir", True), ("Stock hai", False), ("Stock nahi hai, 5490 available at 17k", False), ("Nahi", False),
 ])
 def test_no_stock_hears_let_us_know_or_share_the_list(tmp_path, text, replied):
-    """DEC-232 (Sikandar's feedback, 1 Dec): "Stock nahi hai" after our requirement list got no reply. Said on its own,
+    """DEC-232 (NJT's feedback, 1 Dec): "Stock nahi hai" after our requirement list got no reply. Said on its own,
     it now hears "let us know when you have stock, or share the list", in their language, once per requirement round
     (pushes.every_days): not again two days later, again after the round. A message that says more isn't one."""
     c = Chat(tmp_path)
@@ -2370,7 +2370,7 @@ def test_who_is_this_and_stock_hai_get_their_fixed_answers(tmp_path, text, actio
     """DEC-133, DEC-134 (18 Nov, the first day on real traders): "who is this?" got only "Good evening sir!" while the
     LLM's answer waited for a buyer's approval nobody gave; "Stock hai" (the requirement message's button) got silence.
     Each now gets a fixed answer of its own, sent by the agent, never a reply in its own words, and nothing is left
-    for a person. "Stock nahi hai" has its own since DEC-232 (Sikandar, 1 Dec): let us know, or share the list."""
+    for a person. "Stock nahi hai" has its own since DEC-232 (NJT, 1 Dec): let us know, or share the list."""
     c = Chat(tmp_path, greetings=True)
     c.says("m", 0, text, _not_an_offer(), asks=("other",) if action == "who_reply" else ())
     out = c.step(2)

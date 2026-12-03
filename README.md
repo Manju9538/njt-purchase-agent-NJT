@@ -6,21 +6,28 @@ It runs on NJT's AWS server as the systemd service `njt-purchase-agent`, behind 
 
 ## Start here
 
-- `docs/HANDOVER.md`: what the agent does, how a message goes through, how to run it, the sheet, the settings and the code
-- `docs/DEPLOYMENT.md`: the server, installing, updating and troubleshooting
-- `docs/reply_templates.md`: every message it may send
-- `docs/pricing_logic.md`: how target prices are worked out, for offers and lots
-- `docs/WHATSAPP_TEMPLATES.md`: the templates Meta must approve
+Everything for running, using and changing the agent is in `handover/`:
+
+- `handover/HANDOVER.md`: what the agent does, how a message goes through, how to run it, the sheet, the settings and the code
+- `handover/BUYER_GUIDE.md`: for NJT's buyers: working with the agent day to day, in the sheet and the WhatsApp Business app
+- `handover/DEPLOYMENT.md`: the server, installing, updating and troubleshooting
+- `handover/DEVELOPMENT.md`: changing the agent safely: setting up, the rules the code keeps, versions, tests, shipping
+- `handover/DECISION_LOG.md`: the decisions the code uses (the DEC-… its comments cite)
+- `handover/pricing_logic.md`: how target prices are worked out, for offers and lots
+- `handover/ERP_PRICING_API.md`: the pricing API inside NJT's ERP that the agent prices with
+- `handover/reply_templates.md`: every message it may send
+- `handover/WHATSAPP_TEMPLATES.md`: the templates Meta must approve
 
 ## Quick start (development)
 
-From the code folder, with `uv` installed (`DEPLOYMENT.md` §3, §9):
+From the code folder, with `uv` installed (`handover/DEVELOPMENT.md` §1):
 
 ```
 uv sync
-cp .env.example .env
+cp .env.example .env        # fill it in; AGENT_SENDING_ENABLED=false on a laptop
 uv run pytest
-uv run python -m purchase_agent.simulate
 ```
 
-Fill in `.env` first: reading messages calls OpenAI, even on the fake Meta (`DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.
+To play an invented conversation on a fake Meta (`purchase_agent.simulate`), follow `handover/DEVELOPMENT.md` §1: it needs the fake channel, and `--no-sheet` to keep it off NJT's sheet.
+
+Fill in `.env` first: reading messages calls OpenAI, even on the fake Meta (`handover/DEPLOYMENT.md` §2). `data/` and `.env` hold NJT's data and keys: they stay on the machine and are never committed.

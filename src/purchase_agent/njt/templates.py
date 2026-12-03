@@ -3,7 +3,7 @@
     uv run python -m purchase_agent.njt.templates --status    # read only: each template's status and category
     uv run python -m purchase_agent.njt.templates --submit    # submits the ones not on the account yet
 
-The wording is docs/WHATSAPP_TEMPLATES.md's, word for word, and must stay so: a change there is a change here, and a
+The wording is handover/WHATSAPP_TEMPLATES.md's, word for word, and must stay so: a change there is a change here, and a
 template already on the account is changed in WhatsApp Manager, not resubmitted. Meta's rules (templates/overview and
 template-categorization, checked 16 Nov 2026): POST /{whatsapp-account-id}/message_templates with name, language,
 category, parameter_format positional and components, sample values for each {{n}}; a body may not end with a

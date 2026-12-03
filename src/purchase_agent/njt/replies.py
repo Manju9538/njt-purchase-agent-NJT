@@ -1,6 +1,6 @@
 """The agent's reply templates (spec §10): fixed wording filled with structured fields. The LLM never writes an
 outgoing message's price, and every price in one comes from `counter_prices`, never above the walk-away (Hard
-rule 3). The wording is in docs/reply_templates.md.
+rule 3). The wording is in handover/reply_templates.md.
 
 Written the way NJT's buyers write on WhatsApp (DEC-056): short and plain, in English, or in Hinglish (Roman script)
 when the trader writes Hinglish (`language`). A message about one item quotes the trader's own message and names
@@ -311,7 +311,7 @@ def contact_asked(text: str, own: str = "") -> tuple[str, str | None] | None:
     return None
 
 
-# DEC-232 (Sikandar's feedback, 1 Dec): no stock, said on its own ("stock nahi hai", "abhi material nahi hai", "no
+# DEC-232 (NJT's feedback, 1 Dec): no stock, said on its own ("stock nahi hai", "abhi material nahi hai", "no
 # stock", "not available", "sold out"): let us know when it comes in, or share the list. A longer message isn't one
 NO_STOCK = re.compile(
     r"^\W*((sir|ji|bhai|bhaiya|no|nahi|nhi)\W*)*((abhi|filhaal|currently|right\s*now|as\s*of\s*now|today)\W*)?"
@@ -676,9 +676,9 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
     return pick(COUNTER_MANY.get(move, COUNTER_MANY["first"]), lang, seed).format(confirmation=confirmation) + "\n" + body
 
 
-# --- pushes (B3, spec §12): the templates' wording lives in Meta (docs/WHATSAPP_TEMPLATES.md); these previews are
+# --- pushes (B3, spec §12): the templates' wording lives in Meta (handover/WHATSAPP_TEMPLATES.md); these previews are
 # what the outbox and the Pushes tab record. The free-text replies below are sent inside the 24-hour window.
-# DEC-096: the requirement templates as approved (docs/WHATSAPP_TEMPLATES.md), for the outbox and the guardrails
+# DEC-096: the requirement templates as approved (handover/WHATSAPP_TEMPLATES.md), for the outbox and the guardrails
 PUSH_PREVIEW = ("Good morning {name} ji! Aaj ki requirements: {summary}. Stock ho to model, config, condition (Grade A ya "
                 "as-is), qty aur rate bhejiye. Aaj kuch units close karte hain!")
 NEW_PREVIEW = "Hi {name} ji, {greeting}! Nayi requirement: {summary}. Stock ho to rate aur qty bhejiye, jaldi close karna hai."
