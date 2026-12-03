@@ -75,13 +75,13 @@ Quick-reply buttons: `Stock hai` · `Stock nahi hai` · `Stop messages`
 | {{2}} | the time of day's greeting | good evening (17:00) |
 | {{3}} | one-line list of what's new | (Urgent) HP 840 G6 i5 8th 30 pcs \| Lenovo T480 i5 8th 20 pcs |
 
-The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the next morning's list is the reminder. It stays out of the submission unless NJT wants it.
+The earlier follow-up (`njt_requirement_followup`, sent once a day after a push nobody answered) is no longer needed: the trader's next list is the reminder (at most once in 3 days since 25 Nov, DEC-163). It stays out of the submission unless NJT wants it.
 
 ## 2a. `njt_requirement_list_1` to `njt_requirement_list_7` (one requirement per line)
 
 Submitted 18 Nov 2026, because NJT found the one-line list hard to read, and approved by Meta the same day as marketing. Since DEC-142 the agent sends them for the requirement message (the 10:00 one until 25 Nov, each trader's own hour since, DEC-163) to a trader outside the 24-hour window (`pushes.list_template`); a trader who wrote in the last 24 hours gets the same words as plain text, with no template to pay for (`pushes.free_form_in_window`). Traders' groups keep their one-line templates (groups have their own number), and get numbered lines when their window is open.
 
-A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. The 10:00 and 17:00 messages share one wording, with the time of day in {{2}}.
+A variable can't hold a line break, and can't be sent empty. So the numbered lines are part of the template's own text, and there is one template for each list length, from 1 to 7 (`pushes.max_requirements_per_push`). A list of 3 goes as `njt_requirement_list_3`. A list longer than 7 shows its first 7, and the last sentence points to LIST for the rest. Every list has the same wording, with the time of day in {{2}} (the 17:00 message isn't sent since 19 Nov).
 
 Header: `NewJaisa requirements`
 
@@ -156,7 +156,7 @@ Hinglish, when the trader writes Hinglish: "Theek hai, ab requirement messages n
 
 ## 5. `njt_buyer_alert` (to NJT's buyers, DEC-049)
 
-Sent at most every 30 minutes, only when something new needs a person. Counts and the sheet's link only: never a price, a trader's name or a message. Expected category: utility.
+**Not sent:** buyer alerts are switched off (`alerts.enabled: false`). When on: sent at most every 30 minutes, only when something new needs a person. Counts and the sheet's link only: never a price, a trader's name or a message. Expected category: utility.
 
 Body:
 > NJT purchase agent: {{1}} need you. Open the sheet {{2}} to see them.
@@ -168,7 +168,7 @@ Body:
 
 ## 6. `njt_daily_summary` (to NJT's buyers, DEC-049)
 
-Once a day at 09:00, for the day before; none after a day with nothing in it.
+**Not sent:** switched off with the buyer alerts. When on: once a day at 09:00, for the day before; none after a day with nothing in it.
 
 Body:
 > Good morning! NJT purchase agent summary for {{1}}: {{2}}. Open the sheet {{3}} to see the details.

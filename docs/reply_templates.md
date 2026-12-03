@@ -67,7 +67,7 @@ Every question quotes the trader's offer, not their last answer (DEC-065).
 
 ## Grade A checks (`grade_a_check`, DEC-027; autonomy: as ask_missing, so auto)
 
-Asked of Grade A offers right after the grade is known, one per message, each quoting where the trader said Grade A (DEC-064, DEC-065, DEC-069: grouped, one reply let a trader skip some). Any reply settles the check it answers. A Winning offer stays Winning while they are asked; the answers are added to it. NJT may change the wording.
+Asked of Grade A offers right after the grade is known, one per message, each quoting where the trader said Grade A (DEC-064, DEC-065, DEC-069: grouped, one reply let a trader skip some). Any reply settles the check it answers. Only the checks the item has (DEC-182): no battery question for a desktop or an all-in-one, no screen question for a desktop (an all-in-one keeps it). A Winning offer stays Winning while they are asked; the answers are added to it. NJT may change the wording.
 
 | Check | English | Hinglish |
 |---|---|---|
@@ -151,7 +151,7 @@ Hinglish: "Sir, aapne jo bola tha uska kya update hai?" Outside the 24 hours the
 
 ## Opt-out confirmation (`opt_out_confirmation`, autonomy: auto; B3)
 
-Once, after STOP (or a variant in `pushes.stop_words`, the "Stop messages" button among them), or a message asking not to be messaged anywhere in it ("wrong number", "don't message me", "message mat karo"; DEC-150), quoting it. The trader gets no more pushes or follow-ups. It is the only reply: the message isn't also read as a question, and no greeting goes with it (DEC-136).
+Once, after STOP (or a variant in `pushes.stop_words`, the "Stop messages" button among them), or a message asking not to be messaged anywhere in it ("wrong number", "wrong person", "don't message me", "don't share me", "message mat karo"; DEC-150, DEC-179; the reading's own summary of such a message too, but not a complaint about the agent's questions), quoting it. The trader gets no more pushes or follow-ups. It is the only reply: the message isn't also read as a question, and no greeting goes with it (DEC-136).
 
 > Ok, no more requirement messages from us. You can still send offers here anytime.
 
