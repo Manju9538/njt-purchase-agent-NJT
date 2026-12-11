@@ -221,7 +221,67 @@ class Jobs:
         records += self.upload_media()
         records += self.upload_quotations()
         self.took["uploads"] = time.monotonic() - mark
+        self._safely("erp sync", lambda: self._sync_erp_messages(records))
         return records
+
+    def _sync_erp_messages(self, records: list[Record] | None = None) -> None:
+        from purchase_agent.njt import erp_sync
+        from purchase_agent.njt.decide import TRADER_GROUPS_TAB
+
+        traders = getattr(self, "_traders", None) or []
+        trader_groups = []
+        if self.sheet and hasattr(self.sheet, "rows"):
+            try:
+                trader_groups = self.sheet.rows(TRADER_GROUPS_TAB) or []
+            except Exception:
+                trader_groups = []
+
+        reviews: list[dict] = []
+        for rec in (records or []):
+            d = rec.model_dump() if hasattr(rec, "model_dump") else dict(rec)
+            out_val = str(d.get("outcome") or "").lower()
+            if out_val in ("needs_human", "escalated"):
+                reviews.append({
+                    "review_type": "Escalation",
+                    "phone_number": str(d.get("trader_phone") or d.get("chat_id") or ""),
+                    "reason": str(d.get("reason") or out_val),
+                    "summary": str(d.get("item") or d.get("config") or ""),
+                    "channel": "WhatsApp",
+                })
+        if hasattr(self.store, "pending_replies"):
+            try:
+                for pr in (self.store.pending_replies() or []):
+                    reviews.append({
+                        "review_type": "Approval",
+                        "phone_number": str(pr.get("chat_id") or pr.get("trader_phone") or ""),
+                        "reason": str(pr.get("reason") or "Pending reply approval"),
+                        "summary": str(pr.get("summary") or ""),
+                        "draft_text": str(pr.get("text") or pr.get("draft_text") or ""),
+                        "channel": "WhatsApp",
+                    })
+            except Exception:
+                pass
+
+        out = erp_sync.run_shadow_mirror(
+            self.s,
+            self.store,
+            records=records,
+            traders=traders,
+            trader_groups=trader_groups,
+            reviews=reviews or None,
+        )
+        msgs = out.get("messages") or {}
+        if isinstance(msgs, dict) and msgs.get("pushed"):
+            self.counts["erp messages synced"] += msgs["pushed"]
+        recs = out.get("records") or {}
+        if isinstance(recs, dict) and recs.get("synced"):
+            self.counts["erp offers mirrored"] += recs["synced"]
+        tgs = out.get("trader_groups") or {}
+        if isinstance(tgs, dict) and tgs.get("synced"):
+            self.counts["erp groups mirrored"] += tgs["synced"]
+        revs = out.get("reviews") or {}
+        if isinstance(revs, dict) and revs.get("synced"):
+            self.counts["erp reviews mirrored"] += revs["synced"]
 
     def process_events(self, now: datetime) -> list[Record]:
         records: list[Record] = []
@@ -1326,10 +1386,15 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
                         _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None,
                         check_specs=True, erp=erp_pricing.shared(s))
 
+    from purchase_agent.njt import erp_sync
+    use_erp_primary = erp_sync.get_bot_data_source(s) == "ERP Primary"
     jobs = Jobs(s, store, channel(s), pipeline, media_folder(s))
     lap("start")
     with ThreadPoolExecutor(1) as pool:  # the sheet is read while the messages are read (DEC-070)
-        reading = pool.submit(_timed, fetch_sheet, sheet) if sheet else None
+        if use_erp_primary:
+            reading = pool.submit(_timed, erp_sync.fetch_erp_tabs, s)
+        else:
+            reading = pool.submit(_timed, fetch_sheet, sheet) if sheet else None
 
         def approvals() -> list[dict]:
             if not reading:

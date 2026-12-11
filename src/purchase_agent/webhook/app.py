@@ -157,3 +157,45 @@ async def receive_meta(request: Request) -> dict:
 @app.get("/health")
 async def health() -> dict:
     return {"ok": True, "pending_events": await run_in_threadpool(_pending)}
+
+
+@app.post("/erp/send")
+async def erp_send(request: Request) -> dict:
+    """Send a WhatsApp text message on behalf of an ERP Purchase Command Center buyer."""
+    secrets = get_secrets()
+    expected = secrets.erp_mcp_api_key
+    provided = (request.headers.get("x-purchase-agent-key") or "").strip()
+    if not expected or not provided or not compare_digest(
+        provided.encode(), expected.get_secret_value().encode()
+    ):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Purchase-Agent-Key")
+
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    phone = "".join(ch for ch in str((payload or {}).get("phone") or "") if ch.isdigit())
+    message = str((payload or {}).get("message") or "").strip()
+    if not phone or not message:
+        raise HTTPException(status_code=400, detail="phone and message are required")
+    if len(phone) == 10:
+        phone = f"91{phone}"
+
+    token = secrets.meta_access_token
+    if not token:
+        raise HTTPException(status_code=503, detail="META_ACCESS_TOKEN is not configured")
+
+    s = get_settings()
+    meta_cfg = (s.channel or {}).get("meta", {}) if isinstance(s.channel, dict) else getattr(s.channel, "meta", {})
+    if not isinstance(meta_cfg, dict):
+        meta_cfg = vars(meta_cfg)
+    channel = meta_cloud.MetaCloud(
+        graph_url=meta_cfg.get("graph_url") or "https://graph.facebook.com",
+        api_version=meta_cfg.get("api_version") or "v27.0",
+        phone_number_id=meta_cfg.get("phone_number_id") or "",
+        token=token.get_secret_value(),
+    )
+    msg_id = await run_in_threadpool(channel.send_text, phone, message)
+    _log(f"erp/send: sent to {phone[-4:] if len(phone) >= 4 else phone}")
+    return {"ok": True, "message_id": msg_id}
